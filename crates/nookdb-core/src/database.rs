@@ -271,7 +271,7 @@ mod tests {
     fn list_collection_returns_empty_for_unknown_collection() {
         let (_dir, db) = fresh_db();
         let entries = db.read(|tx| tx.list_collection("nope")).unwrap();
-        assert!(entries.is_empty());
+        assert_eq!(entries, vec![]);
     }
 
     // ---- rollback semantics ----

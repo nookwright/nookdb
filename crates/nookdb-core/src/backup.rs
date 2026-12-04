@@ -581,7 +581,7 @@ mod tests {
         match read_entry(&mut r).unwrap() {
             ReadEntry::Entry { key, value } => {
                 assert_eq!(key, b"k");
-                assert!(value.is_empty());
+                assert_eq!(value, b"");
             }
             ReadEntry::Sentinel => panic!("expected entry"),
         }
