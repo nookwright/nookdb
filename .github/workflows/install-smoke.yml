@@ -21,7 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-13, macos-14, windows-2022]
+        # macos-13 and macos-14 were retired; macos-15-intel covers darwin-x64
+        # and macos-15 covers darwin-arm64.
+        os: [ubuntu-22.04, macos-15-intel, macos-15, windows-2022]
         node: [20, 22, 24]
     steps:
       - uses: actions/setup-node@v4
