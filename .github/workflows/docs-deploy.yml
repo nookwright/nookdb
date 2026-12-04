@@ -50,5 +50,8 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Install wrangler with npm: pnpm refuses to add it to the workspace root.
+          packageManager: npm
+          wranglerVersion: "4"
           command: pages deploy docs/dist --project-name=nookdb --branch=main
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
