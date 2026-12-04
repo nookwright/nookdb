@@ -57,7 +57,8 @@ jobs:
   js:
     name: JS (build + test + lint + typecheck)
     needs: rust
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.60 has no browsers for ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

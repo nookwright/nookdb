@@ -17,6 +17,16 @@ jobs:
       contents: read
       deployments: write
     steps:
+      - name: Check Cloudflare secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "::error::Set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets in this repository (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
@@ -34,12 +44,12 @@ jobs:
       - name: Build docs
         run: pnpm --filter @nookdb/docs build
 
+      # Run wrangler from outside the pnpm workspace: wrangler-action cannot
+      # install it into this repo's workspace root.
       - name: Publish to Cloudflare Pages
-        uses: cloudflare/pages-action@v1
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: nookdb
-          directory: docs/dist
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          branch: main
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DIST: ${{ github.workspace }}/docs/dist
+        working-directory: ${{ runner.temp }}
+        run: npx --yes wrangler@4 pages deploy "$DIST" --project-name=nookdb --branch=main
