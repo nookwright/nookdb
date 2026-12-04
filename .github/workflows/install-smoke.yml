@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-13, macos-14, windows-2022]
+        # macos-13 was retired; macos-15-intel keeps the darwin-x64 binding covered.
+        os: [ubuntu-22.04, macos-15-intel, macos-14, windows-2022]
         node: [20, 22, 24]
     steps:
       - uses: actions/setup-node@v4
