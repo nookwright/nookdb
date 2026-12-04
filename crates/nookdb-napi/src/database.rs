@@ -391,7 +391,7 @@ impl JsDatabase {
     // Async signature kept for JS-surface uniformity (every typed op is
     // `Promise<T>` even when the Rust body is sync); see the surrounding
     // tx_* methods.
-    #[allow(clippy::unused_async)]
+    #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn begin_write_txn(&self) -> napi::Result<i64> {
         // Validate the open-with-schema invariant up front so the
         // failure mode is "[schema] no schema" at begin, not later at
@@ -426,7 +426,7 @@ impl JsDatabase {
     #[napi(js_name = "txInsert")]
     // Async signature kept for JS-surface uniformity; the body is a pure
     // in-memory buffer push (no awaits).
-    #[allow(clippy::unused_async)]
+    #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn tx_insert(
         &self,
         tx_handle: i64,
@@ -462,7 +462,7 @@ impl JsDatabase {
     #[napi(js_name = "txDeleteMany")]
     // Async signature kept for JS-surface uniformity; the body is a pure
     // in-memory buffer push (no awaits).
-    #[allow(clippy::unused_async)]
+    #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn tx_delete_many(
         &self,
         tx_handle: i64,
@@ -655,7 +655,7 @@ impl JsDatabase {
     #[napi(js_name = "rollbackWriteTxn")]
     // Async signature kept for JS-surface uniformity; the body is a pure
     // in-memory `HashMap::remove` (no awaits).
-    #[allow(clippy::unused_async)]
+    #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn rollback_write_txn(&self, tx_handle: i64) -> napi::Result<()> {
         let mut guard = self
             .tx_states
