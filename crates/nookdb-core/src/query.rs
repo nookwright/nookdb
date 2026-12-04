@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn none_and_empty_decode_to_default() {
         assert_eq!(QueryOptions::parse(None).unwrap().offset, 0);
-        assert!(QueryOptions::parse(Some("")).unwrap().sort.is_empty());
+        assert_eq!(QueryOptions::parse(Some("")).unwrap().sort.len(), 0);
         assert!(QueryOptions::parse(Some("  ")).unwrap().limit.is_none());
     }
 
@@ -317,15 +317,19 @@ mod tests {
     #[test]
     fn limit_zero_is_empty_and_offset_past_end_is_empty() {
         let z = QueryOptions::parse(Some(r#"{"limit":0}"#)).unwrap();
-        assert!(z
-            .apply(vec![json!({"id":"a"})], "id", num_ty)
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            z.apply(vec![json!({"id":"a"})], "id", num_ty)
+                .unwrap()
+                .len(),
+            0
+        );
         let past = QueryOptions::parse(Some(r#"{"offset":9}"#)).unwrap();
-        assert!(past
-            .apply(vec![json!({"id":"a"})], "id", num_ty)
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            past.apply(vec![json!({"id":"a"})], "id", num_ty)
+                .unwrap()
+                .len(),
+            0
+        );
     }
 
     #[test]

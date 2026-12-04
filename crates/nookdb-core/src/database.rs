@@ -416,8 +416,9 @@ mod tests {
                 panic!("boom");
             });
         }));
-        assert!(
-            spy.0.lock().unwrap().is_empty(),
+        assert_eq!(
+            spy.0.lock().unwrap().len(),
+            0,
             "no dispatch on rollback/panic"
         );
     }
@@ -428,8 +429,9 @@ mod tests {
         let spy = Arc::new(Spy::default());
         let _h = db.add_observer(spy.clone());
         db.write(|_tx| Ok(())).unwrap(); // committed but touched nothing
-        assert!(
-            spy.0.lock().unwrap().is_empty(),
+        assert_eq!(
+            spy.0.lock().unwrap().len(),
+            0,
             "empty CommitEvent suppressed"
         );
     }

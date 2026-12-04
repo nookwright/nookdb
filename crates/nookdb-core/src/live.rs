@@ -414,7 +414,7 @@ mod tests {
         // write to a different collection through the bytes API
         db.write(|tx| tx.put("other", b"x", b"y")).unwrap();
         std::thread::sleep(Duration::from_millis(50));
-        assert!(sink.0.lock().unwrap().is_empty());
+        assert_eq!(sink.0.lock().unwrap().len(), 0);
     }
 
     #[test]
@@ -431,10 +431,7 @@ mod tests {
         engine.cancel(sub);
         insert(&db, &ir, &serde_json::json!({"id":"9","role":"user"}));
         std::thread::sleep(Duration::from_millis(50));
-        assert!(
-            sink.0.lock().unwrap().is_empty(),
-            "no emission after cancel"
-        );
+        assert_eq!(sink.0.lock().unwrap().len(), 0, "no emission after cancel");
     }
 
     #[test]
