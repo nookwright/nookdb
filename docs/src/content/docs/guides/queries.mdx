@@ -1,11 +1,11 @@
 ---
 title: Queries
-description: find, findOne, count, update, delete — the shipped query surface for v0.x.
+description: find, findOne, count, update, delete — filters, operators, and sort / limit / offset.
 ---
 
 After [opening a database with a schema](/quick-start/), every collection exposes a typed query API.
 
-## Shipped surface
+## The surface
 
 ```ts
 await db.users.find();                                  // all rows
@@ -15,27 +15,65 @@ await db.users.count({ role: 'admin' });                // number
 await db.users.delete({ role: 'user' });                // returns count removed
 
 await db.users.update(
-  { id: '0193…' },                                      // filter (must match ≤ 1)
-  { role: 'admin' },                                    // partial patch
+  { id: '0193…' },                                      // filter
+  { role: 'admin' },                                    // shallow patch
 );                                                      // returns count updated
 ```
 
-Each method returns its result type inferred from the schema — `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, the mutating methods return `number`.
+Each method returns its result type inferred from the schema — `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, the mutating methods return `number`. `update` patches every matching document in one atomic transaction.
 
-The filter is a plain `Record<string, unknown>` of field-value pairs: every key is interpreted as **strict equality** against that field. Compound filters narrow with logical AND.
+## Filters
+
+A filter is a plain object. A bare value means **strict equality**; every key must match (logical AND).
 
 ```ts
 await db.users.find({ role: 'admin', active: true });   // role='admin' AND active=true
 ```
 
-Indexed fields (declared with `.index(...)` / `.uniqueIndex(...)` in the schema) are looked up via the secondary index. Non-indexed filters fall back to a full scan — fine for small collections, expensive at scale; index the fields you query.
+A field can instead take an operator object:
+
+```ts
+await db.todos.find({ priority: { $gte: 2 } });
+await db.users.find({ role: { $in: ['admin', 'owner'] } });
+await db.users.find({ deletedAt: { $exists: false } });
+await db.users.count({ age: { $gte: 18, $lt: 65 } });   // operators on one field AND together
+```
+
+| Operator | Matches when |
+| --- | --- |
+| `$ne` | the field is missing or not equal to the value |
+| `$in` / `$nin` | the field's value is / is not in the array (`$nin` also matches a missing field) |
+| `$gt` `$gte` `$lt` `$lte` | both sides are numbers and the comparison holds |
+| `$exists` | the field is present (`true`) or absent (`false`) |
+
+Comparison operators are numeric only: a string or date field never matches `$gt` and friends. An operator nookdb doesn't know matches no documents, so check the spelling if a query unexpectedly returns nothing.
+
+### What uses an index
+
+Indexed fields (declared with `.index(...)` / `.uniqueIndex(...)` in the schema) are looked up via the secondary index when the filter has a **plain equality** on that field, as does an equality on the id field. Operator filters and filters on non-indexed fields fall back to a full scan — fine for small collections, expensive at scale. Index the fields you filter on by equality.
+
+## Sort, limit, offset
+
+`find`, `findOne`, `count` and `live` take an options object as their second argument:
+
+```ts
+await db.todos.find({ done: false }, { sort: { priority: 'desc' }, limit: 20 });
+await db.todos.find({}, { sort: { createdAt: 'asc' }, offset: 20, limit: 20 }); // page 2
+
+// several keys: the array form guarantees priority order for any field name
+await db.todos.find({}, { sort: [['done', 'asc'], ['title', 'asc']] });
+```
+
+- Sort fields must exist in the schema and can't be array fields; anything else throws `NookSchemaError`.
+- `null` and missing values sort last in both directions; ties break by id, so ordering is stable.
+- `count` ignores `sort` (but still rejects an invalid one) and applies `offset` / `limit` to the total — handy for "are there more than N?".
 
 ## Reactive sibling
 
-Every read above has a live counterpart:
+Every read above has a live counterpart that takes the same filter and options:
 
 ```ts
-const lq = db.users.live({ role: 'admin' });
+const lq = db.users.live({ role: 'admin' }, { sort: { name: 'asc' } });
 const unsub = lq.subscribe((users) => render(users));
 // later: unsub(); lq.dispose();
 ```
@@ -55,12 +93,10 @@ await db.transaction(async (tx) => {
 
 Inside the callback, `tx.users` is a transaction-scoped proxy with the same surface as `db.users` (`insert`, `find`, `findOne`, `count`, `delete`). Throw to roll back; return to commit. Nested `db.transaction(...)` calls are rejected.
 
-## Not yet shipped
+## Not supported
 
-The following are on the roadmap (post-v0.x) and **not callable today** — listed here so you don't reach for them and find a TypeError:
+- **`$regex`, `$or`, `$and`, `$not`** and other operators not listed above.
+- **A fluent builder** (`.where(...).orderBy(...)`). Use the filter object and the options argument.
+- **Aggregations** (`groupBy`, `sum`, `avg`). Aggregate in JS over `find` / `live` results, or — if your dataset outgrows that — this is a sign you want SQLite, not NookDB.
 
-- **Comparison operators** (`$gt`, `$gte`, `$lt`, `$lte`, `$ne`, `$in`, `$nin`, `$exists`, `$regex`). For now: pull the rows with an equality filter and narrow in JS, or add an index and use multiple `count` / `findOne` calls.
-- **Fluent builder** (`.where(...).orderBy(...).limit(...)`). For now: filter via the equality-object form and sort/slice the array client-side.
-- **Aggregations** (`groupBy`, `sum`, `avg`). For now: stream rows with `live({...})` and aggregate in JS, or — if your dataset outgrows that — this is a sign you want SQLite, not NookDB.
-
-When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md). The shipped surface above is stable across v0.x.
+New query features are announced in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md).

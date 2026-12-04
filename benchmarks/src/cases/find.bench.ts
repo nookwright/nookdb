@@ -70,7 +70,7 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
     rows: bench.tasks.map((t) => ({
       name: t.name,
       hz: t.result?.hz ?? 0,
-      meanMs: (t.result?.mean ?? 0) * 1000,
+      meanMs: t.result?.mean ?? 0, // tinybench 2.x already reports mean in ms
       samples: t.result?.samples.length ?? 0,
     })),
   };

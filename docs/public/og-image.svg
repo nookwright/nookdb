@@ -43,13 +43,13 @@
         font-size="24" font-weight="400"
         fill="#F2EFEA" opacity="0.65">A schema-first reactive database for Electron, built on a Rust core.</text>
 
-  <!-- pre-1.0 chip — rounded rect + label, matches the live header pill -->
-  <rect x="120" y="540" width="140" height="44" rx="8"
+  <!-- license chip — rounded rect + label, matches the live header pill -->
+  <rect x="120" y="540" width="200" height="44" rx="8"
         fill="none" stroke="#F2EFEA" stroke-width="2"/>
   <!-- mint pulse dot (cosmetic; static in static export) -->
   <circle cx="140" cy="562" r="4" fill="#A8C97F"/>
-  <text x="195" y="568"
+  <text x="156" y="568"
         font-family="'Geist Mono', ui-monospace, monospace"
         font-size="20" font-weight="500"
-        fill="#F2EFEA" text-anchor="middle">pre-1.0</text>
+        fill="#F2EFEA">MIT licensed</text>
 </svg>

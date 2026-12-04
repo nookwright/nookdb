@@ -1,3 +1,5 @@
+import pkg from '../../../packages/nookdb/package.json';
+
 export type FamilyStatus = 'active' | 'planned' | 'concept';
 
 export interface FamilyEntry {
@@ -17,6 +19,10 @@ export interface FaqEntry {
 // lands and every reference updates with it.
 const SITE_URL = 'https://nookdb.pages.dev';
 
+// The published package version, read at build time so the header pill and
+// hero note can never fall behind a release.
+const VERSION = `v${pkg.version}`;
+
 export const copy = {
   site: {
     url: SITE_URL,
@@ -34,9 +40,9 @@ export const copy = {
     secondaryCta: 'Read the architecture →',
     quickStartCta: 'Quick start →',
     quickStartHref: '/quick-start/',
-    versionPill: 'v1.0.0',
+    versionPill: VERSION,
     preReleaseNote:
-      'v1.0.0 — public API stable under strict SemVer. Breaking changes require a major bump.',
+      `${VERSION} — public API stable under strict SemVer. Breaking changes require a major bump.`,
   },
   story: {
     schema: {
@@ -126,7 +132,6 @@ await db.migrateListApplied()
       { label: 'llms.txt', href: '/llms.txt' },
       { label: 'llms-full.txt', href: '/llms-full.txt' },
     ],
-    upcoming: 'MCP server planned — so Claude / Cursor can pull live schema context natively.',
   },
   whenToUse: {
     heading: 'When NookDB. When not.',
@@ -179,13 +184,13 @@ await db.migrateListApplied()
     heading: 'Honest numbers.',
     subhead: "Two bars. One we win. One we don't.",
     tradeoff:
-      'Durable fsync’d writes are where NookDB shines — every commit hits disk before resolving. The cost: better-sqlite3 still leads raw reads by roughly 3–13× depending on op. We show one of each.',
+      'Durable fsync’d writes are where NookDB shines — every commit hits disk before resolving. Reads are where better-sqlite3 still leads: about 1.5–2× on indexed finds and full scans, and 4–20× on counts, which NookDB currently answers by reading the matching documents. Primary-key lookups are a tie.',
     // Footnote is built from results.json at compile time (see component);
     // this line is only the static methodology preamble.
     methodologyPrefix: 'Methodology:',
     methodologyCommand: 'pnpm --filter @nookdb/benchmarks run',
     methodologySuffix:
-      'tinybench orchestrates each case; we report hz (ops/sec) and mean (ms/op). Canonical numbers come from the GitHub Actions Ubuntu CI matrix; the dev-machine numbers below are advisory.',
+      'tinybench orchestrates each case and reports ops/sec. These numbers come from one developer machine with a 1,000-row seed — run the command on yours to compare.',
     linkLabel: 'Compare deep-dive: vs better-sqlite3 →',
     linkHref: '/compare/better-sqlite3/',
   },
@@ -224,7 +229,7 @@ await db.migrateListApplied()
       },
       {
         q: 'Is it production-ready?',
-        a: 'Pre-1.0. The core (Rust + redb) is tested with crash-injection. The TypeScript surface is still settling. Pin exact versions if you ship.',
+        a: 'The 1.x API follows strict SemVer, and the Rust core is crash-tested in CI by killing the process mid-write. It is young and maintained by one person, so read the changelog and test with your own data before you ship.',
       },
       {
         q: 'Why redb, not SQLite?',

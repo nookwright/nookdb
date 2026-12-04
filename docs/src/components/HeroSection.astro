@@ -397,7 +397,13 @@ import HeroRepl from './HeroRepl.astro';
   /* ── Tablet: 880–1079px (two equal columns) ─────────────────────── */
   @media (max-width: 1079px) and (min-width: 880px) {
     .hero__inner {
-      grid-template-columns: 1fr 1fr;
+      /* minmax(0, …) so the install line can't widen its column past the
+         viewport and push the headline off the left edge. */
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .hero__install-code {
+      white-space: normal;
+      font-size: 14px;
     }
     .hero__headline {
       font-size: 36px;
@@ -449,7 +455,8 @@ import HeroRepl from './HeroRepl.astro';
       font-size: 14px;
       padding: 12px 16px;
       white-space: normal;
-      word-break: break-all;
+      /* wrap between words only — break-all split "@nookdb/electron" */
+      word-break: normal;
     }
   }
 </style>

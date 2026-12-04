@@ -31,14 +31,14 @@ function findRow(
   caseKey: string,
   seed: number,
   nameFrag: string,
-): { hz: number; meanMs: number } | null {
+): { hz: number } | null {
   try {
     const block = data.results.find(
       (r) => r.case === caseKey && r.seed === seed,
     );
     if (!block) return null;
     const row = block.rows.find((r) => r.name.includes(nameFrag));
-    return row ? { hz: row.hz, meanMs: row.meanMs } : null;
+    return row ? { hz: row.hz } : null;
   } catch {
     return null;
   }
@@ -56,11 +56,6 @@ function chooseWinner(
 }
 
 const fmtInt = (n: number) => Math.round(n).toLocaleString('en');
-const fmtMs = (n: number) => {
-  // 28.8 → "28.8", 208.85 → "209", 2791 → "2,791"
-  if (n < 100) return n.toFixed(1);
-  return Math.round(n).toLocaleString('en');
-};
 
 // ---------------------------------------------------------------------------
 // Metric A — writes/sec (NookDB wins; honest about why: fsync per commit)
@@ -81,20 +76,22 @@ const metricA: BarMetric = {
 };
 
 // ---------------------------------------------------------------------------
-// Metric B — indexed-read latency (NookDB LOSES; surfacing it is the point)
+// Metric B — indexed-read throughput (NookDB LOSES; surfacing it is the point)
+// Reported as queries/sec (higher is better) so both bars read the same way:
+// a longer bar is always the faster side.
 // ---------------------------------------------------------------------------
 const nookFind = findRow(results, 'find', insertSeed, 'nookdb · find by indexed role');
 const bsqlFind = findRow(results, 'find', insertSeed, 'better-sqlite3 · by indexed role');
 
 const metricB: BarMetric = {
-  label: 'indexed lookup · ms/op',
-  direction: 'lower',
-  nookdbValue: nookFind?.meanMs ?? null,
-  bsqlValue: bsqlFind?.meanMs ?? null,
-  unit: 'ms',
-  winner: chooseWinner(nookFind?.meanMs ?? null, bsqlFind?.meanMs ?? null, false),
-  nookdbDisplay: nookFind ? fmtMs(nookFind.meanMs) : null,
-  bsqlDisplay:   bsqlFind ? fmtMs(bsqlFind.meanMs) : null,
+  label: 'indexed find · queries/sec',
+  direction: 'higher',
+  nookdbValue: nookFind?.hz ?? null,
+  bsqlValue: bsqlFind?.hz ?? null,
+  unit: 'queries/sec',
+  winner: chooseWinner(nookFind?.hz ?? null, bsqlFind?.hz ?? null, true),
+  nookdbDisplay: nookFind ? fmtInt(nookFind.hz) : null,
+  bsqlDisplay:   bsqlFind ? fmtInt(bsqlFind.hz) : null,
 };
 
 const metrics: BarMetric[] = [metricA, metricB];
