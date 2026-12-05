@@ -59,7 +59,7 @@ const onAdd = async (t) =&gt; {'{'}
         <div class="br__side br__side--after">
           <div class="br__head">
             <span class="br__label br__label--after">{c.afterLabel}</span>
-            <span class="br__cost br__cost--after">1 file · 1 line · auto-synced across windows</span>
+            <span class="br__cost br__cost--after">one-time setup · no per-query IPC</span>
           </div>
 
           <div class="br__lanes">
@@ -75,16 +75,18 @@ const onAdd = async (t) =&gt; {'{'}
             <div class="br__col">
               <div class="br__lane br__lane--after">
                 <span class="br__tag">main</span>
-                <pre class="br__code br__code--dim">// your schema lives here
-// nothing to wire</pre>
+                <pre class="br__code">const host = await <span class="br__fn br__fn--mint">openHost</span>('app.db', {'{ schema }'})
+<span class="br__comment">// once per window:</span>
+host.<span class="br__fn br__fn--mint">connectPort</span>(port, sender)</pre>
               </div>
               <div class="br__lane br__lane--after">
                 <span class="br__tag">preload</span>
-                <pre class="br__code br__code--dim">// bridge — automatic</pre>
+                <pre class="br__code"><span class="br__fn br__fn--mint">exposeNookBridge</span>()</pre>
               </div>
               <div class="br__lane br__lane--after">
                 <span class="br__tag">renderer · react</span>
-                <pre class="br__code">await db.todos.<span class="br__fn br__fn--mint">insert</span>({'{ title }'})
+                <pre class="br__code">const db = await <span class="br__fn br__fn--mint">connectNook</span>({'{ schema }'})
+await db.todos.<span class="br__fn br__fn--mint">insert</span>({'{ title }'})
 const todos = <span class="br__fn br__fn--mint">useLive</span>(() =&gt;
   db.todos.<span class="br__fn br__fn--mint">live</span>()
 )</pre>
@@ -305,6 +307,7 @@ const todos = <span class="br__fn br__fn--mint">useLive</span>(() =&gt;
   .br__fn { color: var(--text-primary); font-weight: 600; }
   .br__fn--mint { color: var(--mint); font-weight: 600; }
   .br__warn { color: var(--error); opacity: 0.85; }
+  .br__comment { color: var(--text-muted); opacity: 0.55; font-style: italic; }
 
   /* the after renderer line — make the one-liner the hero of its lane */
   .br__lane--after:last-child .br__code {

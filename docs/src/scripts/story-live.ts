@@ -1,6 +1,6 @@
 // Drives the "query that re-renders itself" demo in StoryCardLive.
 //
-// A live query `db.todos.where(t => !t.done).live()` is subscribed once.
+// A live query `db.todos.live({ done: false })` is subscribed once.
 // Mutations re-render the result panel without a refetch. The demo plays a
 // short scripted teaser when it scrolls into view, then hands the controls to
 // the visitor: insert / complete / reset buttons let *them* drive the query

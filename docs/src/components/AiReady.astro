@@ -41,7 +41,6 @@ const c = copy.aiReady;
             ))}
           </span>
         </div>
-        <p class="ai__upcoming"><span class="ai__upcoming-mark" aria-hidden="true">◇</span>{c.upcoming}</p>
       </div>
 
       <!-- ── Why it works with AI ───────────────────────────────────── -->
@@ -195,22 +194,6 @@ const c = copy.aiReady;
   }
   .ai__link::before { content: '/'; opacity: 0.5; margin-right: 1px; }
   .ai__link:hover { color: var(--accent); }
-
-  /* upcoming-work foreshadow inside the prompt card */
-  .ai__upcoming {
-    margin: 14px 20px 18px;
-    padding: 10px 12px;
-    border-top: 1px dashed var(--border-subtle);
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    line-height: 1.5;
-    color: var(--text-muted);
-    letter-spacing: 0.02em;
-  }
-  .ai__upcoming-mark {
-    color: var(--mint);
-    margin-right: 7px;
-  }
 
   /* ── Points ──────────────────────────────────────────────────────── */
   .ai__points {

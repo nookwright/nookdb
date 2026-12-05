@@ -23,7 +23,11 @@ function getMarkForEntry(name: string): 'nookdb' | 'nookjs' | 'nooksecurity' {
   }
 }
 
-const entries = copy.family.entries;
+// Only shipped products are listed. Planned ones stay in copy.ts and appear
+// here automatically once their status flips to 'active'; until there is
+// more than one, the family menu is not rendered at all.
+const entries = copy.family.entries.filter((e) => e.status === 'active');
+const showFamily = entries.length > 1;
 ---
 
 <div class:list={['wordmark-lockup', `wordmark-lockup--${size}`, className]}>
@@ -31,13 +35,13 @@ const entries = copy.family.entries;
     href="/"
     class="wordmark-lockup__anchor"
     aria-label={`${copy.brand.parent} — home`}
-    aria-haspopup="menu"
+    aria-haspopup={showFamily ? 'menu' : undefined}
   >
     <span class="wordmark-lockup__parent">{copy.brand.parent}</span>
     <span class="wordmark-lockup__product">{copy.brand.product}</span>
   </a>
 
-  <div class="family" role="menu" aria-label="Nookwright product family">
+  {showFamily && <div class="family" role="menu" aria-label="Nookwright product family">
     <div class="family__head" aria-hidden="true">Nookwright family</div>
 
     {entries.map((entry) => {
@@ -82,7 +86,7 @@ const entries = copy.family.entries;
         Follow Nookwright on GitHub →
       </a>
     </div>
-  </div>
+  </div>}
 </div>
 
 <style>

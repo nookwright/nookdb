@@ -17,8 +17,8 @@ const { nav, hero } = copy;
       <a
         href="/architecture/overview/"
         class="version-pill"
-        title="v1.0.0 — public API stable under strict SemVer"
-        aria-label="NookDB v1.0.0 — click for the architecture overview"
+        title={`${hero.versionPill} — public API stable under strict SemVer`}
+        aria-label={`NookDB ${hero.versionPill} — click for the architecture overview`}
       >
         <span class="version-pill__dot" aria-hidden="true"></span>
         <span class="version-pill__label">{hero.versionPill}</span>
@@ -154,11 +154,11 @@ const { nav, hero } = copy;
 
   /* ─── Narrow (<600px) ──────────────────────────────────────────────────────
    * The two-line wordmark + 3 nav links + pill don't fit on phone widths and
-   * collide. Hide the secondary nav links (Docs, Architecture) — both remain
-   * one tap away via the GitHub repo / the version pill linking to /architecture.
+   * collide. Hide only Architecture — the version pill links there too — and
+   * keep Docs, the link most visitors on a phone are looking for.
    */
   @media (max-width: 599px) {
-    .site-header__nav > a:nth-child(-n + 2) {
+    .site-header__nav > a:nth-child(2) {
       display: none;
     }
     .site-header__nav {

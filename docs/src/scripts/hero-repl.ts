@@ -11,9 +11,9 @@ const WORKER_SRC = `
 self.onmessage = function (e) {
   var code = String(e.data || '').trim().replace(/;+$/, '');
   var SEED = { todos: [
-    { id: 1, title: 'buy milk',     done: false },
-    { id: 2, title: 'walk dog',     done: true  },
-    { id: 3, title: 'water plants', done: false }
+    { id: 't1', title: 'buy milk',     done: false, priority: 2 },
+    { id: 't2', title: 'walk dog',     done: true,  priority: 1 },
+    { id: 't3', title: 'water plants', done: false, priority: 3 }
   ] };
   var logs = [];
 
@@ -41,32 +41,89 @@ self.onmessage = function (e) {
     error: function () { logs.push({ level: 'error', text: [].map.call(arguments, fmtTop).join(' ') }); }
   };
 
-  function makeQuery(rows) {
-    var arr = rows.slice();
-    function def(name, fn) { Object.defineProperty(arr, name, { value: fn, enumerable: false }); }
-    def('where',   function (p) { return makeQuery(arr.filter(p)); });
-    def('orderBy', function (f, dir) {
-      var s = arr.slice().sort(function (a, b) { return a[f] < b[f] ? -1 : a[f] > b[f] ? 1 : 0; });
-      if (dir === 'desc') s.reverse();
-      return makeQuery(s);
+  // Mirrors the real Collection surface: find / findOne / count / insert /
+  // update / delete / live, with the same filter operators and the same
+  // QueryOptions (sort, limit, offset) the Rust core implements.
+  function eq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function has(arr, v) { return arr.some(function (x) { return eq(x, v); }); }
+  function cmp(actual, op, want) {
+    if (typeof actual !== 'number' || typeof want !== 'number') return false;
+    return op === '$gt' ? actual > want : op === '$gte' ? actual >= want : op === '$lt' ? actual < want : actual <= want;
+  }
+  function matches(doc, filter) {
+    return Object.keys(filter || {}).every(function (field) {
+      var cond = filter[field];
+      var present = Object.prototype.hasOwnProperty.call(doc, field);
+      var actual = doc[field];
+      if (cond && typeof cond === 'object' && !Array.isArray(cond) && Object.keys(cond).some(function (k) { return k[0] === '$'; })) {
+        return Object.keys(cond).every(function (op) {
+          var want = cond[op];
+          switch (op) {
+            case '$ne': return !present || !eq(actual, want);
+            case '$exists': return (want !== false) === present;
+            case '$in': return Array.isArray(want) && present && has(want, actual);
+            case '$nin': return Array.isArray(want) && (!present || !has(want, actual));
+            case '$gt': case '$gte': case '$lt': case '$lte': return cmp(actual, op, want);
+            default: return false; // like the core: an unknown operator matches nothing
+          }
+        });
+      }
+      return present && eq(actual, cond);
     });
-    def('limit',   function (n) { return makeQuery(arr.slice(0, n)); });
-    def('toArray', function () { return arr.slice(); });
-    def('live',    function () { return makeQuery(arr); });
-    def('first',   function () { return arr[0]; });
-    def('count',   function () { return arr.length; });
-    return arr;
+  }
+  function applyOptions(rows, opts) {
+    opts = opts || {};
+    var out = rows.slice();
+    var keys = Array.isArray(opts.sort) ? opts.sort : Object.entries(opts.sort || {});
+    if (keys.length) {
+      out.sort(function (a, b) {
+        for (var i = 0; i < keys.length; i++) {
+          var f = keys[i][0], dir = keys[i][1] === 'desc' ? -1 : 1;
+          var x = a[f], y = b[f];
+          var xn = x === undefined || x === null, yn = y === undefined || y === null;
+          if (xn || yn) { if (xn && yn) continue; return xn ? 1 : -1; } // null/missing sort last
+          if (x < y) return -dir;
+          if (x > y) return dir;
+        }
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; // ties break by id
+      });
+    }
+    var start = opts.offset || 0;
+    return out.slice(start, opts.limit === undefined ? undefined : start + opts.limit);
   }
 
   function buildCollection(name, store, seq) {
-    var q = makeQuery(store[name]);
-    Object.defineProperty(q, 'insert', { enumerable: false, value: function (obj) {
-      var id = seq[name]++;
-      var row = Object.assign({ id: id, done: false }, obj);
-      store[name].push(row);
-      return Promise.resolve({ id: id });
-    } });
-    return q;
+    function select(filter) { return store[name].filter(function (d) { return matches(d, filter); }); }
+    return {
+      find: function (filter, opts) { return Promise.resolve(applyOptions(select(filter), opts)); },
+      findOne: function (filter, opts) {
+        var r = applyOptions(select(filter), Object.assign({}, opts, { limit: 1 }));
+        return Promise.resolve(r.length ? r[0] : null);
+      },
+      count: function (filter) { return Promise.resolve(select(filter).length); },
+      insert: function (doc) {
+        var row = Object.assign({ id: 't' + seq[name]++, done: false }, doc);
+        store[name].push(row);
+        return Promise.resolve(undefined);
+      },
+      update: function (filter, patch) {
+        var n = 0;
+        store[name] = store[name].map(function (d) {
+          if (!matches(d, filter)) return d;
+          n++;
+          return Object.assign({}, d, patch);
+        });
+        return Promise.resolve(n);
+      },
+      delete: function (filter) {
+        var before = store[name].length;
+        store[name] = store[name].filter(function (d) { return !matches(d, filter); });
+        return Promise.resolve(before - store[name].length);
+      },
+      live: function (filter, opts) {
+        return { subscribe: function (cb) { cb(applyOptions(select(filter), opts)); return function () {}; } };
+      }
+    };
   }
 
   function buildDb(store, seq) {
@@ -81,11 +138,14 @@ self.onmessage = function (e) {
   var s = { collection: function (f) { return { __schema: f }; },
             id: noop, string: noop, boolean: noop, number: noop, timestamp: noop, json: noop, array: noop };
 
-  var store = JSON.parse(JSON.stringify(SEED));
-  var seq = {};
-  Object.keys(store).forEach(function (n) {
-    seq[n] = store[n].reduce(function (m, r) { return Math.max(m, r.id); }, 0) + 1;
-  });
+  // State lives on the worker so an insert is visible to the next command.
+  if (!self.__store) {
+    self.__store = JSON.parse(JSON.stringify(SEED));
+    self.__seq = {};
+    Object.keys(self.__store).forEach(function (n) { self.__seq[n] = self.__store[n].length + 1; });
+  }
+  var store = self.__store;
+  var seq = self.__seq;
   var db = buildDb(store, seq);
 
   function toDisplay(result) {
@@ -159,7 +219,7 @@ if (logEl && formEl && inputEl) {
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const TOKEN =
-    /('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)|\b(const|let|var|await|async|return|true|false|null|new)\b|\b(db|s|console)\b|\.(where|orderBy|limit|toArray|live|first|count|insert|forEach|map|filter|log|warn|error)\b|\b(\d+)\b/g;
+    /('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)|\b(const|let|var|await|async|return|true|false|null|new)\b|\b(db|s|console)\b|\.(find|findOne|count|insert|update|delete|live|subscribe|forEach|map|filter|log|warn|error)\b|\b(\d+)\b/g;
 
   function highlight(src: string): string {
     return esc(src).replace(TOKEN, (m, str, kw, builtin, method, num) => {
@@ -307,14 +367,14 @@ if (logEl && formEl && inputEl) {
 
   // ── Built-in commands (handled on the main thread, not the worker) ────
   const HELP_ROWS: { cmd: string; desc: string }[] = [
-    { cmd: 'db.todos.toArray()', desc: 'every row' },
-    { cmd: "db.todos.where(t => !t.done)", desc: 'filter with a predicate' },
-    { cmd: "db.todos.orderBy('title', 'desc')", desc: 'sort by a field' },
-    { cmd: 'db.todos.limit(2)', desc: 'take the first N' },
-    { cmd: 'db.todos.first()', desc: 'the first row' },
-    { cmd: 'db.todos.count()', desc: 'how many rows' },
+    { cmd: 'db.todos.find()', desc: 'every row' },
+    { cmd: 'db.todos.find({ done: false })', desc: 'equality filter' },
+    { cmd: 'db.todos.find({ priority: { $gte: 2 } })', desc: 'operators: $ne $in $nin $gt $gte $lt $lte $exists' },
+    { cmd: "db.todos.find({}, { sort: { title: 'desc' }, limit: 2 })", desc: 'sort / limit / offset' },
+    { cmd: 'db.todos.findOne({ done: true })', desc: 'first match or null' },
+    { cmd: 'db.todos.count({ done: false })', desc: 'how many match' },
+    { cmd: "db.todos.update({ id: 't1' }, { done: true })", desc: 'shallow patch, returns count' },
     { cmd: "await db.todos.insert({ title: 'ship v1' })", desc: 'add a row' },
-    { cmd: "console.log('hi', db.todos.count())", desc: 'print to output' },
   ];
 
   function appendHelp(): void {

@@ -27,14 +27,14 @@
     <div class="repl__entry">
       <div class="repl__cmd">
         <span class="repl__prompt">nook&gt;</span>
-        <code><span class="t-builtin">db</span>.todos.<span class="t-method">where</span>(t =&gt; !t.done).<span class="t-method">orderBy</span>(<span class="t-string">'title'</span>)</code>
+        <code><span class="t-builtin">db</span>.todos.<span class="t-method">find</span>{'({ done: '}<span class="t-keyword">false</span>{' }, { sort: { title: '}<span class="t-string">'asc'</span>{' } })'}</code>
       </div>
       <div class="repl__result">
         <table class="repl__table">
-          <thead><tr><th>id</th><th>title</th><th>done</th></tr></thead>
+          <thead><tr><th>id</th><th>title</th><th>done</th><th>priority</th></tr></thead>
           <tbody>
-            <tr><td>1</td><td>buy milk</td><td>false</td></tr>
-            <tr><td>3</td><td>water plants</td><td>false</td></tr>
+            <tr><td>t1</td><td>buy milk</td><td>false</td><td>2</td></tr>
+            <tr><td>t3</td><td>water plants</td><td>false</td><td>3</td></tr>
           </tbody>
         </table>
         <div class="repl__meta">2 rows · 0 network requests</div>
@@ -45,8 +45,8 @@
   <!-- Example chips — click to run, kills the blank-page problem -->
   <div class="repl__examples" data-examples>
     <button type="button" class="repl__ex repl__ex--help" data-ex="help">help</button>
-    <button type="button" class="repl__ex" data-ex="db.todos.toArray()">all rows</button>
-    <button type="button" class="repl__ex" data-ex="db.todos.where(t => !t.done).count()">open count</button>
+    <button type="button" class="repl__ex" data-ex="db.todos.find()">all rows</button>
+    <button type="button" class="repl__ex" data-ex="db.todos.count({ done: false })">open count</button>
     <button type="button" class="repl__ex" data-ex="await db.todos.insert({ title: 'ship v1' })">insert</button>
   </div>
 
@@ -61,7 +61,7 @@
       autocapitalize="off"
       autocorrect="off"
       spellcheck="false"
-      placeholder="db.todos.where(t => !t.done).orderBy('title')"
+      placeholder="db.todos.find({ priority: { $gte: 2 } })"
       aria-label="NookDB shell command — press Enter to run"
     />
   </form>
