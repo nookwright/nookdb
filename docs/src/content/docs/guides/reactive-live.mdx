@@ -3,18 +3,24 @@ title: 'Reactive: live()'
 description: Snapshot semantics, subscribe vs AsyncIterator, useLive() for React.
 ---
 
-Every collection's `find`-style query has a `.live(...)` sibling that emits a new snapshot on every committed write that touches a matching document.
+Every collection has a `.live(filter?, options?)` sibling of `find` that emits a new snapshot on every committed write that touches a matching document. It takes the same [filters and options](/guides/queries/) as `find`, including `sort`, `limit` and `offset`.
 
 ## Subscribe pattern
 
 ```ts
-const lq = db.users.live({ role: 'admin' });
+const lq = db.users.live({ role: 'admin' }, { sort: { email: 'asc' } });
 const off = lq.subscribe((admins) => {
   console.log(`current admins: ${admins.length}`);
 });
 // ... later
 off();        // unsubscribe one callback
 lq.dispose(); // tear down the subscription entirely
+```
+
+`subscribe` calls your function with the current snapshot as soon as there is one, then again after every change. It takes an optional second function that receives a `NookError` if a recompute fails:
+
+```ts
+lq.subscribe(render, (err) => console.error(err));
 ```
 
 ## AsyncIterator pattern
@@ -31,7 +37,7 @@ The iterator yields the same snapshots the `subscribe()` callback would receive.
 
 ```ts
 const lq = db.users.live({ role: 'admin' });
-lq.value;       // current snapshot (undefined until first emission)
+lq.value;       // current snapshot; an empty array until the first one arrives
 ```
 
 ## React: `useLive`
@@ -47,11 +53,11 @@ function AdminList({ db }) {
 }
 ```
 
-The hook handles subscription + cleanup; the result is the current snapshot.
+The hook handles subscription and cleanup, and returns the current snapshot. It is always an array: empty on the first render, then the data. The live query is recreated when a value in the dependency array changes, so list anything the filter depends on. A recompute error is rethrown during render, where a React error boundary can catch it.
 
 ## Coalescing
 
-Rapid writes produce a single emission per "burst" — the engine coalesces and the subscriber sees only the latest snapshot. This protects backpressured renderers from update storms.
+Rapid writes produce a single emission per "burst": the engine coalesces and the subscriber sees only the latest snapshot. This protects backpressured renderers from update storms.
 
 ## What live() does NOT do
 

@@ -1,66 +1,122 @@
 ---
 title: Queries
-description: find, findOne, count, update, delete — the shipped query surface for v0.x.
+description: find, findOne, count, update, delete, filter operators, sort, limit and offset.
 ---
 
 After [opening a database with a schema](/quick-start/), every collection exposes a typed query API.
 
-## Shipped surface
+## The methods
 
 ```ts
-await db.users.find();                                  // all rows
-await db.users.find({ role: 'admin' });                 // equality filter
-await db.users.findOne({ email: 'ali@example.com' });   // first or null
+await db.users.find();                                  // every document
+await db.users.find({ role: 'admin' });                 // the ones that match
+await db.users.findOne({ email: 'ali@example.com' });   // first match, or null
 await db.users.count({ role: 'admin' });                // number
-await db.users.delete({ role: 'user' });                // returns count removed
-
-await db.users.update(
-  { id: '0193…' },                                      // filter (must match ≤ 1)
-  { role: 'admin' },                                    // partial patch
-);                                                      // returns count updated
+await db.users.insert({ email: 'ali@example.com' });    // id and defaults filled in
+await db.users.update({ role: 'user' }, { role: 'admin' }); // returns how many changed
+await db.users.delete({ role: 'user' });                // returns how many were removed
 ```
 
-Each method returns its result type inferred from the schema — `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, the mutating methods return `number`.
+Each method's result type is inferred from the schema: `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, `insert()` returns nothing, and `count()`, `update()` and `delete()` return a `number`.
 
-The filter is a plain `Record<string, unknown>` of field-value pairs: every key is interpreted as **strict equality** against that field. Compound filters narrow with logical AND.
+`insert()` rejects a document that does not fit the schema, including one with a field the schema does not declare, with a `NookSchemaError`.
+
+## Filters
+
+A filter is a plain object. Each key is a field, and a plain value means "equals". Several keys narrow with AND.
 
 ```ts
-await db.users.find({ role: 'admin', active: true });   // role='admin' AND active=true
+await db.users.find({ role: 'admin', active: true });   // role = 'admin' AND active = true
 ```
 
-Indexed fields (declared with `.index(...)` / `.uniqueIndex(...)` in the schema) are looked up via the secondary index. Non-indexed filters fall back to a full scan — fine for small collections, expensive at scale; index the fields you query.
+A field can take operators instead of a value:
+
+```ts
+await db.products.find({ price: { $gte: 10, $lt: 100 } });
+await db.users.find({ role: { $in: ['admin', 'owner'] } });
+await db.users.find({ nickname: { $exists: false } });
+```
+
+| Operator | Matches when the field |
+| --- | --- |
+| `$ne` | is not equal to the value |
+| `$in` | is one of the values in the array |
+| `$nin` | is none of the values in the array (a missing field matches) |
+| `$gt`, `$gte`, `$lt`, `$lte` | is a number greater or smaller than the value |
+| `$exists` | is present (`true`) or absent (`false`) |
+
+Three things to know:
+
+- **The range operators compare numbers only.** On a string or a date field they match nothing. Dates are stored as ISO-8601 strings; see the [Schema DSL guide](/guides/schema-dsl/#dates).
+- **An operator nookdb does not know matches nothing.** `$or`, `$and`, `$not` and `$regex` are not supported, and a filter that uses one returns an empty result instead of throwing.
+- **Indexes serve equality.** A plain-value filter on the id field or on a field declared with `.index(...)` / `.uniqueIndex(...)` uses the index. Every other filter, including an operator on an indexed field, reads the whole collection. That is fine for small collections and slow for large ones.
+
+## Sort, limit and offset
+
+`find`, `findOne`, `count` and [`live`](/guides/reactive-live/) take an options object as their second argument.
+
+```ts
+const page = await db.posts.find(
+  { published: true },
+  { sort: { createdAt: 'desc' }, limit: 20, offset: 40 },
+);
+
+const newest = await db.posts.findOne({}, { sort: { createdAt: 'desc' } });
+```
+
+- `sort` orders by one or more schema fields, `'asc'` or `'desc'`. Documents where the field is missing or `null` come last in both directions, and ties are broken by id so the order is stable.
+- `limit` caps the number of results and `offset` skips that many first. Both are non-negative integers. `count` honours them too.
+- To sort by several fields, either give an object, where key order is the priority, or an array of pairs:
+
+```ts
+await db.posts.find({}, { sort: [['authorId', 'asc'], ['createdAt', 'desc']] });
+```
+
+Use the array form when you sort by several fields and one of their names looks like an integer (`"2024"`). JavaScript reorders such keys in an object, so nookdb throws a `NookInvalidArgError` instead of guessing the priority.
+
+## Update
+
+```ts
+const changed = await db.users.update({ role: 'user' }, { role: 'admin' });
+```
+
+`update` applies a shallow patch, `{ ...doc, ...patch }`, to **every** document that matches the filter and returns how many it changed. The whole update is one transaction: if any patched document fails validation, none of them change.
+
+The patch cannot change a document's id; that throws a `NookSchemaError`. There are no `$set` / `$inc` style operators.
+
+## Transactions
+
+Several writes that must succeed or fail together:
+
+```ts
+await db.transaction(async (tx) => {
+  await tx.users.insert({ email: 'ali@example.com', role: 'admin' });
+  await tx.posts.update({ authorId: oldId }, { authorId: newId });
+}); // commits when the callback returns, rolls back if it throws
+```
+
+Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update` and `delete`. The read methods take a filter but no sort/limit options. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
+
+`db.transaction` works where the database was opened with `open()`. It is not available through the [Electron bridge](/guides/electron-bridge/#what-a-renderer-cannot-do-yet) yet.
 
 ## Reactive sibling
 
-Every read above has a live counterpart:
+Every read has a live counterpart that takes the same filter and options:
 
 ```ts
-const lq = db.users.live({ role: 'admin' });
+const lq = db.users.live({ role: 'admin' }, { sort: { email: 'asc' } });
 const unsub = lq.subscribe((users) => render(users));
 // later: unsub(); lq.dispose();
 ```
 
 See the [Reactive guide](/guides/reactive-live/) for the full subscription model (`subscribe`, `for await`, React's `useLive`).
 
-## Transactions
+## Not shipped
 
-Multi-document writes commit atomically:
+These are **not callable today**. They are listed so you don't reach for them:
 
-```ts
-await db.transaction(async (tx) => {
-  await tx.users.insert({ email: 'ali@example.com', role: 'admin' });
-  await tx.posts.insert({ authorId: '0193…', title: 'Hi' });
-}); // commit on return, rollback on throw
-```
+- **Logical and pattern operators** (`$or`, `$and`, `$not`, `$regex`). For now, run the queries separately or narrow the result in JS.
+- **A fluent builder** (`.where(...).orderBy(...).limit(...)`). Use the filter object and the options object above.
+- **Aggregations and joins** (`groupBy`, `sum`, `avg`). Aggregate in JS, or, if your data outgrows that, it is a sign you want SQLite, not NookDB.
 
-Inside the callback, `tx.users` is a transaction-scoped proxy with the same surface as `db.users` (`insert`, `find`, `findOne`, `count`, `delete`). Throw to roll back; return to commit. Nested `db.transaction(...)` calls are rejected.
-
-## Not yet shipped
-
-The following are on the roadmap (post-v0.x) and **not callable today** — listed here so you don't reach for them and find a TypeError:
-
-- **Comparison operators** (`$gt`, `$gte`, `$lt`, `$lte`, `$ne`, `$in`, `$nin`, `$exists`, `$regex`). For now: pull the rows with an equality filter and narrow in JS, or add an index and use multiple `count` / `findOne` calls.
-- **Fluent builder** (`.where(...).orderBy(...).limit(...)`). For now: filter via the equality-object form and sort/slice the array client-side.
-- **Aggregations** (`groupBy`, `sum`, `avg`). For now: stream rows with `live({...})` and aggregate in JS, or — if your dataset outgrows that — this is a sign you want SQLite, not NookDB.
-
-When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md). The shipped surface above is stable across v0.x.
+When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md).
