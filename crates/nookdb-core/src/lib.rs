@@ -20,6 +20,7 @@ pub mod migrate;
 pub mod notify;
 pub mod planner;
 pub mod query;
+pub mod relations;
 pub mod schema;
 pub mod storage;
 pub mod timestamps;

@@ -115,6 +115,17 @@ await db.posts.find({}, { sort: [['authorId', 'asc'], ['createdAt', 'desc']] });
 
 Use the array form when you sort by several fields and one of their names looks like an integer (`"2024"`). JavaScript reorders such keys in an object, so nookdb throws a `NookInvalidArgError` instead of guessing the priority.
 
+### Include
+
+On a collection with [references](/guides/relations/), `find`, `findOne`, `live` and `liveOne` also take `include`, a list of relation names. Each adds the referenced document under the relation name (`null` when there is none), typed from the schema:
+
+```ts
+const posts = await db.posts.find({ published: true }, { include: ['author'], limit: 20 });
+posts[0].author.name;
+```
+
+Each distinct referenced document is read once per query. See [Relations: include](/guides/relations/#reading-related-documents-include).
+
 ## Indexes
 
 Fields declared with `.index(...)` or `.uniqueIndex(...)` in the [schema](/guides/schema-dsl/#indexes) are read through the index instead of reading every document:
@@ -259,6 +270,6 @@ These are **not callable today**. They are listed so you don't reach for them:
 
 - **Negation and pattern operators** (`$not`, `$nor`, `$regex`). Narrow the result in JS, or use `$startsWith` for a prefix.
 - **A fluent builder** (`.where(...).orderBy(...).limit(...)`). Use the filter object and the options object above.
-- **Aggregations and joins** (`groupBy`, `sum`, `avg`). Aggregate in JS, or, if your data outgrows that, it is a sign you want SQLite, not NookDB.
+- **Aggregations and general joins** (`groupBy`, `sum`, `avg`). Documents linked by [`s.ref`](/guides/relations/) can be read together with `include`. Aggregate in JS, or, if your data outgrows that, it is a sign you want SQLite, not NookDB.
 
 When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md).

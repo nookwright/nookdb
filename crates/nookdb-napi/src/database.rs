@@ -13,6 +13,7 @@ use nookdb_core::collection::{Collection, UpsertOutcome};
 use nookdb_core::index::sync_indexes;
 use nookdb_core::live::{LiveEngine, LiveKind, SubId};
 use nookdb_core::migrate::{is_reserved_collection, Runner};
+use nookdb_core::relations::verify_references;
 use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::{
     backup_to_path, restore_from_path, Database as CoreDatabase, NookError, Overlay,
@@ -1043,8 +1044,11 @@ impl JsDatabase {
             // backup taken without a schema), this returns the conflict
             // although the restore itself has committed; every typed open
             // of the file then fails the same way until the data is fixed.
+            // References are verified again over the restored documents,
+            // with the same caveat.
             if let Some(schema) = &schema {
                 sync_indexes(&db, schema)?;
+                verify_references(&db, schema)?;
             }
             Ok::<_, NookError>(stats)
         })
@@ -1055,6 +1059,26 @@ impl JsDatabase {
             entry_count: i64::try_from(stats.entry_count).unwrap_or(i64::MAX),
             bytes_read: i64::try_from(stats.bytes_read).unwrap_or(i64::MAX),
         })
+    }
+
+    /// Verifies the references the schema declares against the stored
+    /// documents, once per reference: a reference added since the last
+    /// verification (or retargeted) is checked by reading its collection,
+    /// and recorded as verified. Costs one small read when nothing is new.
+    /// The `nookdb` package calls it from `open`, after the migrations.
+    ///
+    /// Fails with `[reference]`, recording nothing, when a stored document
+    /// references a document that does not exist; the message lists the
+    /// first such documents.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi(js_name = "verifyReferences")]
+    pub async fn verify_references(&self) -> napi::Result<()> {
+        let (db, schema) = self.get_db_and_schema()?;
+        tokio::task::spawn_blocking(move || verify_references(&db, &schema).map(|_| ()))
+            .await
+            .map_err(map_join_error)?
+            .map_err(map_nook_error)
     }
 
     /// Registers a live query on `collection` filtered by `filter_json`.

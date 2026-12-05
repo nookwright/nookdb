@@ -17,6 +17,7 @@ use crate::schema::validate::validate_document;
 use crate::storage::{Entry, ReadTx, WriteTx};
 use crate::timestamps::Clock;
 
+mod refs;
 mod replace;
 pub use replace::UpsertOutcome;
 
@@ -183,6 +184,8 @@ type PreparedInsert<'d> = (Cow<'d, Value>, Vec<u8>, Vec<u8>);
 /// *before* a document reaches `insert`.
 pub struct Collection<'a> {
     db: &'a Database,
+    /// The whole schema: references reach into other collections.
+    schema: &'a SchemaIr,
     ir: &'a CollectionIr,
     name: String,
     /// The storage value codec (identity by default). Boxed
@@ -206,6 +209,7 @@ impl<'a> Collection<'a> {
         })?;
         Ok(Self {
             db,
+            schema,
             ir,
             name: name.to_string(),
             codec: Box::new(IdentityCodec),
@@ -420,6 +424,18 @@ impl<'a> Collection<'a> {
         Ok((docs, explain))
     }
 
+    /// Runs a read and adds the documents of the relations `opts`
+    /// includes (see [`crate::relations`]), read from the same `src`.
+    fn read_hits<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Vec<Hit>, NookError> {
+        let hits = self.execute(src, filter, opts)?.0;
+        self.attach_includes(src, hits, &opts.include)
+    }
+
     /// Shared body of every `find*` variant over any [`DocSource`].
     fn find_from<S: DocSource + ?Sized>(
         &self,
@@ -427,8 +443,7 @@ impl<'a> Collection<'a> {
         filter: &Value,
         opts: &QueryOptions,
     ) -> Result<Vec<Value>, NookError> {
-        self.execute(src, filter, opts)?
-            .0
+        self.read_hits(src, filter, opts)?
             .into_iter()
             .map(Hit::into_value)
             .collect()
@@ -441,7 +456,7 @@ impl<'a> Collection<'a> {
         filter: &Value,
         opts: &QueryOptions,
     ) -> Result<String, NookError> {
-        let hits = self.execute(src, filter, opts)?.0;
+        let hits = self.read_hits(src, filter, opts)?;
         json_array(hits.into_iter().map(|h| h.json).collect())
     }
 
@@ -466,7 +481,7 @@ impl<'a> Collection<'a> {
     ) -> Result<Option<String>, NookError> {
         let mut one = opts.clone();
         one.limit = Some(1);
-        let hit = self.execute(src, filter, &one)?.0.into_iter().next();
+        let hit = self.read_hits(src, filter, &one)?.into_iter().next();
         hit.map(|h| {
             String::from_utf8(h.json).map_err(|_| NookError::Corruption {
                 msg: "stored document is not UTF-8 JSON".to_string(),
@@ -775,7 +790,10 @@ impl<'a> Collection<'a> {
         if victims.is_empty() {
             return Ok(0);
         }
-        self.delete_victims_in_tx(tx, &victims)
+        if self.schema.inbound_refs(&self.name).is_empty() {
+            return self.delete_victims_in_tx(tx, &victims);
+        }
+        self.delete_referenced_in_tx(tx, victims)
     }
 
     /// The id of `doc` as bytes, rejecting a NUL byte.
@@ -839,8 +857,10 @@ impl<'a> Collection<'a> {
     /// - storage errors propagated from the write transaction.
     pub fn insert(&self, doc: &Value) -> Result<(), NookError> {
         let (doc, id, bytes) = self.prepare_insert(doc, self.write_time().as_deref())?;
-        self.db
-            .write(|tx| self.insert_validated_in_tx(tx, &doc, &id, &bytes))
+        self.db.write(|tx| {
+            self.insert_validated_in_tx(tx, &doc, &id, &bytes)?;
+            self.check_references(tx, &doc, None)
+        })
     }
 
     /// Performs the in-txn write portion of [`Self::insert`] against the
@@ -896,7 +916,8 @@ impl<'a> Collection<'a> {
     /// Same as [`Self::insert`].
     pub fn insert_in_tx(&self, tx: &mut WriteTx<'_>, doc: &Value) -> Result<(), NookError> {
         let (doc, id, bytes) = self.prepare_insert(doc, self.write_time().as_deref())?;
-        self.insert_validated_in_tx(tx, &doc, &id, &bytes)
+        self.insert_validated_in_tx(tx, &doc, &id, &bytes)?;
+        self.check_references(tx, &doc, None)
     }
 
     /// Inserts every document of `docs` in one write transaction (one
@@ -935,9 +956,24 @@ impl<'a> Collection<'a> {
         docs: &[Value],
     ) -> Result<usize, NookError> {
         let now = self.write_time();
+        let check_refs = self.ir.references().next().is_some();
+        let mut stored = Vec::with_capacity(if check_refs { docs.len() } else { 0 });
         for (i, doc) in docs.iter().enumerate() {
-            self.prepare_insert(doc, now.as_deref())
-                .and_then(|(doc, id, bytes)| self.insert_validated_in_tx(tx, &doc, &id, &bytes))
+            let doc = self
+                .prepare_insert(doc, now.as_deref())
+                .and_then(|(doc, id, bytes)| {
+                    self.insert_validated_in_tx(tx, &doc, &id, &bytes)?;
+                    Ok(doc)
+                })
+                .map_err(|e| e.in_document(i))?;
+            if check_refs {
+                stored.push(doc);
+            }
+        }
+        // References are checked once the whole batch is stored, so a
+        // document may reference one that comes later in the batch.
+        for (i, doc) in stored.iter().enumerate() {
+            self.check_references(tx, doc, None)
                 .map_err(|e| e.in_document(i))?;
         }
         Ok(docs.len())

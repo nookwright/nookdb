@@ -19,6 +19,7 @@
 
 import {
   NookInvalidArgError,
+  relationsOf,
   type QueryOptions,
   type SchemaDatabase,
   type SchemaShape,
@@ -26,7 +27,14 @@ import {
 } from 'nookdb';
 import { type Authorizer, type SenderInfo } from '../shared/authorizer.js';
 import { canonicalize } from '../shared/canonical.js';
-import type { BridgeOp, Envelope, LiveKind, QueryOp, SerializedError } from '../shared/wire.js';
+import type {
+  BridgeOp,
+  Envelope,
+  IncludedRelation,
+  LiveKind,
+  QueryOp,
+  SerializedError,
+} from '../shared/wire.js';
 import { parseRequest } from './validate.js';
 
 /**
@@ -70,6 +78,7 @@ const NAME_TO_KIND: Readonly<Record<string, string>> = Object.freeze({
   NookTransactionError: 'transaction',
   NookClosedError: 'closed',
   NookMigrationError: 'migration',
+  NookReferenceError: 'reference',
 });
 
 const PREFIX_RE = /^\[([a-z_]+)\] (.*)$/s;
@@ -118,6 +127,9 @@ interface LiveQueryHandle {
   dispose(): void;
 }
 
+/** Ops that read documents and so may include relations. */
+const INCLUDE_OPS: ReadonlySet<BridgeOp['kind']> = new Set(['find', 'findOne', 'subscribe']);
+
 /** Ops whose payload is a document rather than a filter. */
 const DOC_OPS: ReadonlySet<BridgeOp['kind']> = new Set(['insert', 'upsert']);
 /** Ops that take sort / limit / offset. */
@@ -131,6 +143,7 @@ function bridgeOp(
   update?: Record<string, unknown>,
   docs?: Record<string, unknown>[],
   liveKind?: LiveKind,
+  include?: IncludedRelation[],
 ): BridgeOp {
   let op: BridgeOp;
   if (kind === 'insertMany') op = { collection, kind, docs: docs ?? [] };
@@ -139,6 +152,7 @@ function bridgeOp(
   if (kind === 'update' && update !== undefined) op.update = update;
   if (options !== undefined && OPTION_OPS.has(kind)) op.options = options;
   if (kind === 'subscribe') op.liveKind = liveKind ?? 'list';
+  if (include !== undefined && include.length > 0 && INCLUDE_OPS.has(kind)) op.include = include;
   return op;
 }
 
@@ -284,6 +298,8 @@ export class Host<TSchema extends SchemaShape> {
         req.options,
         req.update,
         req.docs,
+        undefined,
+        this.#includes(req.collection, req.options),
       );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
@@ -318,6 +334,7 @@ export class Host<TSchema extends SchemaShape> {
         undefined,
         undefined,
         req.liveKind,
+        this.#includes(req.collection, req.options),
       );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
@@ -390,6 +407,33 @@ export class Host<TSchema extends SchemaShape> {
         state.cancelledWhileRegistering.delete(subscriptionId);
       }
     }
+  }
+
+  /**
+   * Resolves the relations `options.include` names to the collections their
+   * documents come from, so the authorizer sees them.
+   *
+   * @throws {NookInvalidArgError} when `include` is not an array of
+   *   relation names of `collection`.
+   */
+  #includes(collection: string, options: QueryOptions | undefined): IncludedRelation[] | undefined {
+    const include: unknown = options?.include;
+    if (include === undefined) return undefined;
+    if (!Array.isArray(include)) {
+      throw new NookInvalidArgError('include must be an array of relation names');
+    }
+    const builder = this.#schema[collection];
+    const relations: ReadonlyMap<string, { collection: string }> =
+      builder === undefined ? new Map() : relationsOf(builder);
+    return (include as unknown[]).map((name) => {
+      const rel = typeof name === 'string' ? relations.get(name) : undefined;
+      if (rel === undefined) {
+        throw new NookInvalidArgError(
+          `cannot include ${JSON.stringify(name)}: collection ${JSON.stringify(collection)} has no such relation`,
+        );
+      }
+      return { relation: name as string, collection: rel.collection };
+    });
   }
 
   /** Retrieves a collection handle; only names declared in the schema qualify. */

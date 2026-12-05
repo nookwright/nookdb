@@ -11,6 +11,7 @@ import {
 import type {
   Collection,
   CollectionBuilderLike,
+  RelationsOf,
   Filter,
   InsertDoc,
   QueryOptions,
@@ -34,7 +35,10 @@ function serialize(options?: QueryOptions): string | undefined {
  * {@link Collection} without `explain()`, which runs in the main process
  * only.
  */
-export type RemoteCollection<TDoc> = Omit<Collection<TDoc>, 'explain'>;
+export type RemoteCollection<TDoc, TRel = Record<never, never>> = Omit<
+  Collection<TDoc, TRel>,
+  'explain'
+>;
 
 /**
  * The handle returned by `connectNook` in a renderer: one typed
@@ -45,7 +49,7 @@ export type RemoteCollection<TDoc> = Omit<Collection<TDoc>, 'explain'>;
  * part of this type.
  */
 export type RemoteDatabase<TSchema extends SchemaShape> = {
-  readonly [K in keyof TSchema]: RemoteCollection<TSchema[K]['$type']>;
+  readonly [K in keyof TSchema]: RemoteCollection<TSchema[K]['$type'], RelationsOf<TSchema, K>>;
 } & {
   /** Closes the bridge transport. Same as {@link disconnect}. */
   close(): void;
@@ -89,7 +93,7 @@ export function makeRemoteCollection<TDoc>(
   // Fixes `TDoc` for the returned collection; `liveOne` reads its id field.
   builder: CollectionBuilderLike<TDoc>,
 ): RemoteCollection<TDoc> {
-  return {
+  const impl = {
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
       await rpc<void>(dispatcher, 'insert', collName, JSON.stringify(doc));
     },
@@ -135,6 +139,8 @@ export function makeRemoteCollection<TDoc>(
       return new LiveQuery<TDoc, number>(live, collName, filter, undefined, 'count');
     },
   };
+  // The typed signatures (generic over `include`) are on `Collection`.
+  return impl as unknown as RemoteCollection<TDoc>;
 }
 
 /**

@@ -31,6 +31,7 @@ const schema = {
 - `s.boolean()` — Chain `.nullable()`, `.optional()`, `.default(true | false)`.
 - `s.date()` — a date. Chain `.nullable()`, `.optional()`, `.default(...)`. Read [Dates](#dates) before you use one.
 - `s.enum([...] as const)` — string literal union. The literal types flow through to `$type`, not just `string`. Chain `.default(...)`.
+- `s.ref('users', { onDelete?, as? })` — the id of a document in another collection (typed `string`). Writes are checked, deletes follow `onDelete` (`'restrict'`, `'cascade'` or `'setNull'`), and reads can bring the referenced document with `include`. Chain `.optional()`, `.nullable()`, `.default(...)`. See [Relations](/guides/relations/).
 - `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array).
 - `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`, or pass a list of fields for a [composite index](#composite-indexes), and `.timestamps()` for [creation and modification times](#timestamps). A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
 
@@ -174,6 +175,7 @@ The first `open()` of a file written by nookdb 1.x rebuilds every index once, be
 - **A new optional field or a new collection** just works.
 - **A new required field** is missing from documents written before it existed. Reads return them as they are.
 - **Adding `.timestamps()`** works the same way; see [Adding timestamps to an existing collection](#adding-timestamps-to-an-existing-collection).
+- **A new `s.ref`, or a reference pointed at another collection,** is checked against the stored documents when `open()` runs, after the migrations; see [Relations: existing data](/guides/relations/#existing-data).
 - **A removed field** stays in the stored documents and still comes back on reads. Updating such a document fails with a `NookSchemaError` (unknown field) until the field is gone: `update({}, { $unset: { oldField: true } } as never)` removes it (`$unset` accepts a field the schema no longer declares; the cast is needed because the field is not in the document type).
 
 To rewrite stored documents when the schema changes, write a [migration](/guides/migrations/): it runs once per database, when `open` is called, in its own transaction.
@@ -192,7 +194,6 @@ Use `$type` in app code to keep handwritten types and runtime validation in lock
 These are sometimes asked for but are **not callable today** — listed here so you don't reach for them and find a `TypeError`:
 
 - **`s.object({...})`** — nested struct fields. Currently `s.collection` is the only structured-record builder.
-- **`s.ref(() => schema.users)`** — typed foreign-key references. The same query-time joining can be done by storing the parent id as `s.string()` and querying both collections.
 - **`{ sparse: true }` index option** — null-skipping indexes. Indexed fields are required and non-null, so there is nothing to skip yet.
 
 When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md). The shipped surface above follows semver from 1.0.

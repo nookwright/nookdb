@@ -1,0 +1,167 @@
+---
+title: Relations
+description: s.ref references between collections, integrity checks, onDelete rules (restrict, cascade, setNull), include on reads and live queries, existing data.
+---
+
+A field declared with `s.ref('users')` holds the id of a document in the `users` collection. nookdb keeps that true: a write cannot store an id that names no document, deleting a referenced document follows the reference's `onDelete` rule, and reads can bring the referenced documents along with `include`.
+
+```ts
+import { s } from 'nookdb';
+
+const schema = {
+  users: s.collection({ id: s.id(), name: s.string() }),
+  posts: s.collection({
+    id: s.id(),
+    title: s.string(),
+    authorId: s.ref('users'),                                         // required
+    editorId: s.ref('users', { onDelete: 'setNull' }).nullable().optional(),
+  }),
+  comments: s.collection({
+    id: s.id(),
+    body: s.string(),
+    postId: s.ref('posts', { onDelete: 'cascade' }),
+  }),
+};
+```
+
+## Declaring a reference
+
+`s.ref(collection, options?)` takes the name of a collection in the same schema. The stored value is the target document's id, so its type is `string`. Chain `.optional()`, `.nullable()` and `.default(...)` like any other field.
+
+- `onDelete`: `'restrict'` (the default), `'cascade'` or `'setNull'`. See [Deleting referenced documents](#deleting-referenced-documents).
+- `as`: the name of the relation, used by `include`. Without it the name is the field name without a trailing `Id` or `_id` (`authorId` is `author`, `owner_id` is `owner`), or the field name itself when it has neither suffix.
+
+`open()` rejects a schema with a `NookSchemaError` when:
+
+- the target collection is not in the schema (the message names the field, its collection and the target);
+- `onDelete: 'setNull'` is used on a reference that is not `.nullable()`;
+- a relation name is also the name of another field, or two references have the same relation name (rename one with `as`).
+
+Every reference field is indexed automatically, so finding the documents that reference a given document is fast. A reference that is the first field of an index you declare uses that index instead.
+
+### Many-to-many
+
+A reference holds one id; there are no arrays of references. Model a many-to-many relation with a collection in between, whose documents reference both sides:
+
+```ts
+const schema = {
+  posts: s.collection({ id: s.id(), title: s.string() }),
+  tags: s.collection({ id: s.id(), label: s.string() }),
+  postTags: s
+    .collection({
+      id: s.id(),
+      postId: s.ref('posts', { onDelete: 'cascade' }),
+      tagId: s.ref('tags', { onDelete: 'cascade' }),
+    })
+    .uniqueIndex(['postId', 'tagId']),
+};
+
+const tagged = await db.postTags.find({ postId }, { include: ['tag'] });
+```
+
+## Integrity checks
+
+`insert`, `insertMany`, `update` and `upsert` check every reference they write, in the same transaction as the write. A reference to a document that does not exist rejects the write with a `NookReferenceError` naming the document, the field and the missing id, and nothing is written:
+
+```ts
+await db.posts.insert({ title: 'Hi', authorId: 'nobody' });
+// NookReferenceError: posts "0193…": field "authorId" references users "nobody", which does not exist
+```
+
+- An absent optional reference and a `null` one are not checked.
+- The check sees the transaction's own writes, so inside `db.transaction` you can insert a user and then a post referencing it.
+- `insertMany` checks after every document of the batch is in place, so a batch can contain documents that reference each other in any order. The error's `index` is the position of the first document with a missing reference.
+- `update` and a replacing `upsert` check only the references they change, so updating other fields of a document never fails because of a reference.
+- A document can reference itself.
+
+The checks are always on. To import data whose references are not all valid yet, store the ids in an `s.string()` field and switch it to `s.ref` once the data is fixed (see [Existing data](#existing-data)).
+
+## Deleting referenced documents
+
+Deleting a document that other documents reference applies each reference's `onDelete` rule, in the same transaction as the delete:
+
+| `onDelete`   | The referencing documents                                    |
+| ------------ | ------------------------------------------------------------ |
+| `'restrict'` | stop the delete: it rejects with a `NookReferenceError`       |
+| `'cascade'`  | are deleted too, and their own references apply in turn      |
+| `'setNull'`  | keep existing, with the field set to `null`                  |
+
+```ts
+await db.users.delete({ id: 'u1' });
+// NookReferenceError: cannot delete users "u1": posts "p1" references it through field "authorId" (onDelete: restrict)
+
+await db.posts.delete({ id: 'p1' }); // also deletes every comment of p1
+```
+
+- `delete(filter)` and its count cover the documents the filter matched, including the documents cascades removed from the same collection.
+- A restricting reference from a document that is itself being deleted (by the same filter or by a cascade) does not stop the delete.
+- Cascades follow chains (`users` → `posts` → `comments`) and cycles, including a collection that references itself, and delete each document once.
+- If any document anywhere in the chain is protected by `restrict`, nothing is deleted.
+- In a collection with `.timestamps()`, `setNull` sets `updatedAt`.
+
+## Reading related documents: `include`
+
+`find`, `findOne`, `live` and `liveOne` take `include`, a list of relation names. Each included relation adds the referenced document to the result under the relation name, or `null` when the reference is absent, `null`, or names a deleted document:
+
+```ts
+const posts = await db.posts.find({}, { include: ['author', 'editor'] });
+// [{ id, title, authorId: 'u1', editorId: null, author: { id: 'u1', name: 'Ada' }, editor: null }]
+```
+
+The result type follows the schema: `author` is the user document and `editor`, an optional and nullable reference, is the user document `| null`. Without `include` the result type is the plain document. Naming something that is not a relation of the collection is a type error, and at run time a `NookInvalidArgError` that lists the collection's relations.
+
+When the relation has the same name as its field (`parent: s.ref('nodes')`), the included document replaces the id in the result.
+
+Related documents are read in one pass after the query: each distinct id is read once, however many documents reference it, and no query runs per document. `include` reads only the documents a reference names, one level deep; to go further, query again with the ids you got. `count` does not take `include`.
+
+Inside `db.transaction`, `find` and `findOne` take `include` too, and see the transaction's own writes.
+
+### Live queries
+
+A live query with `include` re-emits when its own collection changes and also when a document of an included collection changes:
+
+```ts
+const lq = db.posts.live({}, { include: ['author'] });
+lq.subscribe((posts) => render(posts));
+await db.users.update({ id: 'u1' }, { name: 'Ada Lovelace' }); // lq emits the renamed author
+```
+
+In React, Vue, Svelte and Solid pass the same query to `useLive`, `liveStore` or `createLive`.
+
+## Existing data
+
+Adding `s.ref` to a field of a collection that already has documents, or pointing an existing reference at another collection, is checked when the database opens: after the [migrations](/guides/migrations/) have run, every stored value of that field must name an existing document. If one does not, `open()` closes the file and rejects with a `NookReferenceError` that lists the first offending documents. Nothing is changed.
+
+Fix the data in a migration, which runs before the check:
+
+```ts
+const db = await open(path, {
+  schema,
+  migrations: [
+    {
+      version: 3,
+      name: 'remove posts of deleted users',
+      up: async (tx) => {
+        const ids = new Set((await tx.users.find()).map((u) => u.id));
+        for (const post of await tx.posts.find()) {
+          if (!ids.has(post.authorId)) await tx.posts.delete({ id: post.id });
+        }
+      },
+    },
+  ],
+});
+```
+
+The check runs once per new or changed reference: nookdb records which references it has verified, and later opens cost one small read. Removing `s.ref` (going back to `s.string()`) or changing only `onDelete` needs no check. `db.restore(path)` checks every reference of the restored data.
+
+## Electron renderers
+
+Renderers use `include` the same way, typed the same way. The host resolves the included relations before it asks the [authorizer](/guides/electron-bridge/#authorizer), so `op.include` lists each relation with the collection its documents come from, and an authorizer can refuse a read that would reveal documents of a collection the window may not see. `allowCollections` does that: it allows a read with `include` only when every included collection is in its list.
+
+## Errors
+
+| Error                 | When                                                                                           |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `NookSchemaError`     | the schema declares a reference wrongly (unknown target, `setNull` without `.nullable()`, ...) |
+| `NookReferenceError`  | a write stores a missing id, a delete hits `restrict`, or `open()` finds invalid stored data   |
+| `NookInvalidArgError` | `include` names something that is not a relation of the collection                            |

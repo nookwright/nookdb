@@ -25,6 +25,10 @@
  * array items. Silently turning them into `null` hides bugs, so they are
  * reported instead.
  *
+ * A reference (`s.ref`) validates as its id type, a string: whether the
+ * referenced document exists is checked by the database when the document
+ * is written, never here.
+ *
  * This module reads builder state structurally and imports nothing from
  * `s.ts` at runtime, so `s.ts` can import it without a cycle.
  */
@@ -226,6 +230,9 @@ function checkValue(st: FieldStateView, v: unknown, path: Path, issues: Issues):
   switch (st.type) {
     case 'id':
     case 'string':
+    // A reference holds the target document's id. Whether that document
+    // exists can only be checked by the database, on write.
+    case 'ref':
       checkString(st, v, path, issues);
       return;
     case 'number':

@@ -5,6 +5,7 @@ import {
   NookCorruptionError,
   NookInvalidArgError,
   NookMigrationError,
+  NookReferenceError,
   NookSchemaError,
   NookStorageError,
   NookTransactionError,
@@ -38,6 +39,7 @@ const KIND_TO_CLASS: Readonly<Record<string, new (message: string) => NookError>
   closed: NookClosedError,
   schema: NookSchemaError,
   migration: NookMigrationError,
+  reference: NookReferenceError,
 });
 
 /**

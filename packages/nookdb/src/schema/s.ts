@@ -18,6 +18,7 @@
  * collection's literal field map.
  */
 
+import { NookSchemaError } from '../errors.js';
 import { fromSchema } from './from.js';
 import type { FromOptions, FromSchema, FromSchemaInput } from './from.js';
 import type { StandardSchemaV1 } from './standard-schema.js';
@@ -37,6 +38,14 @@ interface RawField {
   regex?: string;
   variants?: string[];
   items?: RawField;
+  ref?: RawRef;
+}
+
+/** Target of a `ref` field (mirror of `RawRef` in ir.rs). */
+interface RawRef {
+  collection: string;
+  onDelete?: OnDelete;
+  as?: string;
 }
 
 /** `{ field }` for a single-field index, `{ fields }` for a composite one. */
@@ -76,6 +85,8 @@ interface FieldState {
    * `.default()`, which return a plain `FieldBuilder`.
    */
   itemBuilder?: FieldBuilder<unknown, boolean, boolean>;
+  /** Target of an `s.ref(...)` field. */
+  ref?: RawRef;
 }
 
 // ── Shared chainable builder methods ─────────────────────────────────────────
@@ -234,6 +245,61 @@ class DateBuilder extends FieldBuilder<string> {
 }
 
 /**
+ * What deleting a referenced document does to the documents that reference
+ * it: `'restrict'` (the default) refuses the delete, `'cascade'` deletes them
+ * too, `'setNull'` sets their reference to `null` (needs `.nullable()`).
+ */
+export type OnDelete = 'restrict' | 'cascade' | 'setNull';
+
+/** Options of {@link s.ref}. */
+export interface RefOptions<TAs extends string = string> {
+  /** What deleting the referenced document does (default `'restrict'`). */
+  onDelete?: OnDelete;
+  /**
+   * The relation name, used by `include` and as the key the related
+   * document is returned under. Defaults to the field name without a
+   * trailing `Id` / `_id` (`authorId` → `author`), or the field name itself.
+   */
+  as?: TAs;
+}
+
+/**
+ * A reference to a document of the collection `TTarget`: stores that
+ * document's id (a string). `TAs` is the relation name given with `as`
+ * (`never` when derived from the field name).
+ *
+ * `.optional()` / `.nullable()` keep the reference (they return a
+ * `RefBuilder`), so `include` types the related document as `T | null`.
+ */
+class RefBuilder<
+  TTarget extends string,
+  Opt extends boolean = false,
+  Null extends boolean = false,
+  TAs extends string = never,
+> extends FieldBuilder<string, Opt, Null> {
+  /** Compile-time phantom: the target collection and the explicit relation name. */
+  declare readonly _ref: { readonly target: TTarget; readonly as: TAs };
+
+  constructor(state: FieldState) {
+    super(state);
+  }
+
+  override optional(): RefBuilder<TTarget, true, Null, TAs> {
+    return new RefBuilder<TTarget, true, Null, TAs>({ ...this._state, optional: true });
+  }
+
+  override nullable(): RefBuilder<TTarget, Opt, true, TAs> {
+    return new RefBuilder<TTarget, Opt, true, TAs>({ ...this._state, nullable: true });
+  }
+
+  override default(val: unknown): RefBuilder<TTarget, Opt, Null, TAs> {
+    return new RefBuilder<TTarget, Opt, Null, TAs>({ ...this._state, defaultVal: val });
+  }
+}
+
+const ON_DELETE: readonly string[] = ['restrict', 'cascade', 'setNull'] satisfies OnDelete[];
+
+/**
  * `TItem` is the inner builder; the inferred TS value is `TItem['_out'][]`.
  */
 class ArrayBuilder<TItem extends FieldBuilder<unknown, boolean, boolean>>
@@ -305,6 +371,42 @@ export type DocOf<TFields> = Simplify<
 
 // ── CollectionBuilder ─────────────────────────────────────────────────────────
 
+/**
+ * The default relation name of a reference field `K` (mirror of
+ * `relation_name` in ir.rs): `K` without a trailing `_id` or `Id`, or `K`
+ * itself when it has no such suffix (or nothing would be left).
+ */
+export type RelationName<K extends string> = K extends `${infer B}_id`
+  ? B extends ''
+    ? K
+    : B
+  : K extends `${infer B}Id`
+    ? B extends ''
+      ? K
+      : B
+    : K;
+
+/**
+ * The relations of a collection's field map: relation name →
+ * `{ target, nullable }`, where `nullable` is `true` for an optional or
+ * nullable reference.
+ */
+export type RefsOf<TFields> = {
+  [K in keyof TFields & string as TFields[K] extends {
+    readonly _ref: { readonly as: infer A };
+  }
+    ? [A] extends [never]
+      ? RelationName<K>
+      : A & string
+    : never]: TFields[K] extends {
+    readonly _ref: { readonly target: infer T };
+    readonly _opt: infer O;
+    readonly _null: infer N;
+  }
+    ? { readonly target: T; readonly nullable: O extends true ? true : N extends true ? true : false }
+    : never;
+};
+
 /** A field name, or a non-empty list of field names for a composite index. */
 type IndexFields<TFields> =
   | (string & keyof TFields)
@@ -359,6 +461,12 @@ class CollectionBuilder<TFields extends Fields> {
    * proxy.
    */
   declare readonly $type: DocOf<TFields>;
+
+  /**
+   * Compile-time phantom: the collection's relations (see {@link RefsOf}).
+   * Read by the typed collection proxy to type `include`.
+   */
+  declare readonly $refs: RefsOf<TFields>;
 
   constructor(fields: TFields, indexes: RawIndex[] = [], timestamps?: RawTimestamps) {
     this._fields = fields;
@@ -499,6 +607,48 @@ export const s = {
   },
 
   /**
+   * A reference to a document of the collection `collection`: the field
+   * stores that document's id. The database keeps references valid: a
+   * write whose reference names no document fails with `NookReferenceError`,
+   * and deleting a referenced document follows `onDelete` (default
+   * `'restrict'`). Reference fields are indexed automatically.
+   *
+   * Read the referenced document with `include`:
+   * `posts.find({}, { include: ['author'] })` for `authorId: s.ref('users')`.
+   * The relation name defaults to the field name without a trailing `Id` /
+   * `_id`; set it with `{ as: 'writer' }`.
+   *
+   * @throws {NookSchemaError} when `collection` is not a non-empty string,
+   *   `onDelete` is not one of `'restrict' | 'cascade' | 'setNull'`, or `as`
+   *   is empty. Whether `collection` exists is checked when the schema is
+   *   opened.
+   */
+  ref<const TTarget extends string, const TAs extends string = never>(
+    collection: TTarget,
+    options: RefOptions<TAs> = {},
+  ): RefBuilder<TTarget, false, false, TAs> {
+    if (typeof collection !== 'string' || collection === '') {
+      throw new NookSchemaError('s.ref(collection): collection must be a non-empty string');
+    }
+    const ref: RawRef = { collection };
+    if (options.onDelete !== undefined) {
+      if (!ON_DELETE.includes(options.onDelete)) {
+        throw new NookSchemaError(
+          `s.ref('${collection}'): onDelete must be 'restrict', 'cascade' or 'setNull', got ${JSON.stringify(options.onDelete)}`,
+        );
+      }
+      ref.onDelete = options.onDelete;
+    }
+    if (options.as !== undefined) {
+      if (typeof options.as !== 'string' || options.as === '') {
+        throw new NookSchemaError(`s.ref('${collection}'): as must be a non-empty string`);
+      }
+      ref.as = options.as;
+    }
+    return new RefBuilder<TTarget, false, false, TAs>({ type: 'ref', ref });
+  },
+
+  /**
    * Preserves the *literal* `fields` object as `TFields` (generic is inferred
    * from the exact argument — never widened to `Fields`), so the resulting
    * `CollectionBuilder<{ id: …, email: … }>` keeps every field's concrete
@@ -530,7 +680,7 @@ export const s = {
   },
 } as const;
 
-export type { CollectionBuilder, FieldBuilder };
+export type { CollectionBuilder, FieldBuilder, RefBuilder };
 
 // ── toDescriptor ─────────────────────────────────────────────────────────────
 
@@ -558,6 +708,7 @@ function emitFieldDescriptor(
   if (st.type === 'array' && st.itemBuilder !== undefined) {
     raw.items = emitFieldDescriptor('__item__', st.itemBuilder);
   }
+  if (st.ref !== undefined) raw.ref = { ...st.ref };
   return raw;
 }
 

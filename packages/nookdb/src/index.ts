@@ -72,6 +72,12 @@ export async function open(path: string): Promise<Database>;
  * When `options.migrations` is given, pending migrations run before the
  * handle is returned. If one fails, the database is closed again and the
  * promise rejects with {@link NookMigrationError}.
+ *
+ * References (`s.ref`) that are new to the database (or point at another
+ * collection than before) are then checked against the stored documents,
+ * once. If a stored document references a document that does not exist,
+ * the database is closed again and the promise rejects with
+ * {@link NookReferenceError} naming it; repair such data in a migration.
  */
 export async function open<TSchema extends SchemaShape>(
   path: string,
@@ -107,11 +113,18 @@ export async function open<TSchema extends SchemaShape>(
   }
   try {
     await runMigrations(native, options.schema, migrations);
+    // After the migrations, which may repair data: references new to this
+    // database are checked against the stored documents.
+    try {
+      await native.verifyReferences();
+    } catch (err) {
+      throw mapNativeError(err);
+    }
   } catch (err) {
     try {
       native.close();
     } catch {
-      // Already closed; the migration error is what matters.
+      // Already closed; the original error is what matters.
     }
     throw err;
   }
@@ -138,6 +151,8 @@ export { backupToPath, restoreFromPath } from './backup.js';
 export type {
   Collection,
   CollectionBuilderLike,
+  IncludeOptions,
+  PlainOptions,
   InsertDoc,
   NativeSchemaDatabase,
   QueryOptions,
@@ -153,7 +168,22 @@ export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter
 export { LiveQuery, livePlaceholder } from './live.js';
 export type { LiveIdleValue, LiveKind, LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';
-export type { AnyBuilder, DocOf, TimestampsOptions } from './schema/s.js';
+export type {
+  AnyBuilder,
+  DocOf,
+  OnDelete,
+  RefOptions,
+  RelationName,
+  TimestampsOptions,
+} from './schema/s.js';
+export { relationName, relationsOf } from './relations.js';
+export type {
+  IncludeKey,
+  RelationInfo,
+  RelationMap,
+  RelationsOf,
+  WithIncluded,
+} from './relations.js';
 export type { FromOptions } from './schema/from.js';
 export type { StandardSchemaV1 } from './schema/standard-schema.js';
 export {
@@ -166,6 +196,7 @@ export {
   NookClosedError,
   NookSchemaError,
   NookMigrationError,
+  NookReferenceError,
   NookPlatformError,
   mapNativeError,
 } from './errors.js';

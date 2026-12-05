@@ -111,7 +111,7 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 ```
 
 - `sender` is `{ frameUrl, origin, webContentsId }` for the window. `attach` fills it in from the page URL; with `connectPort` it is the object you passed.
-- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, liveKind? }`, already parsed: `filter`, `doc`, `docs`, `update` and `options` are plain objects (`docs` an array of them), never JSON strings.
+- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, include?, liveKind? }`, already parsed: `filter`, `doc`, `docs`, `update` and `options` are plain objects (`docs` an array of them), never JSON strings.
 
 | `kind`       | `filter` | `doc` | `docs` | `update` | `options` (sort / limit / offset) |
 | ------------ | -------- | ----- | ------ | -------- | --------------------------------- |
@@ -140,6 +140,17 @@ const acl: Authorizer = {
 ```
 
 A renderer's `update(filter, ops)` arrives as one `update` op: `filter` selects the documents and `update` holds what the renderer sent, operators (`{ $set: {...}, $inc: {...} }`) or a plain patch. An `upsert(doc)` carries the whole replacement document in `doc`. Both run atomically in the main process. Treat `op`'s objects as read-only: the host runs the same objects after you allow them.
+
+A `find`, `findOne` or `subscribe` whose options name [relations](/guides/relations/) in `include` carries `op.include`: each relation with the collection its documents are read from (`[{ relation: 'author', collection: 'users' }]`). Allowing the op reveals those documents too, so check `op.include` when a window may not read every collection. `allowCollections` allows such a read only when every included collection is in its list. An `include` naming something that is not a relation of the collection is refused with `NookInvalidArgError` before the authorizer is asked.
+
+```ts
+const acl: Authorizer = {
+  authorize(_sender, op) {
+    const visible = ['posts', 'users'];
+    return visible.includes(op.collection) && (op.include ?? []).every((r) => visible.includes(r.collection));
+  },
+};
+```
 
 A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb/electron/renderer`. Requests that are not well-formed (wrong field types, a filter that is not an object, a collection the schema does not declare) are refused with `NookInvalidArgError` before the authorizer is asked.
 

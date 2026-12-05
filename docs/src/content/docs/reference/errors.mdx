@@ -18,6 +18,7 @@ Error
     ├── NookClosedError        // op on a closed database
     ├── NookSchemaError        // schema validation, schema hash mismatch
     ├── NookMigrationError     // ledger corruption, migration runner errors
+    ├── NookReferenceError     // s.ref integrity: missing referenced document, onDelete restrict
     └── NookPlatformError      // missing precompiled binary for current platform
 ```
 
@@ -32,6 +33,7 @@ Errors that originate in the Rust core cross the NAPI boundary as a plain messag
 [corruption] backup checksum mismatch
 [conflict] users.email = "ali@example.com" already exists
 [schema] backup schema hash mismatch
+[reference] posts "p1": field "authorId" references users "u9", which does not exist
 ```
 
 The TS surface reads the prefix, picks the matching subclass, and removes the prefix. So this form is internal: the `message` you see on a caught error has no `[kind]` in front.

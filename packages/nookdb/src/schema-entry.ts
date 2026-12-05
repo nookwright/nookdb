@@ -12,7 +12,22 @@
  */
 
 export { s, toDescriptor } from './schema/s.js';
-export type { AnyBuilder, DocOf, TimestampsOptions } from './schema/s.js';
+export type {
+  AnyBuilder,
+  DocOf,
+  OnDelete,
+  RefOptions,
+  RelationName,
+  TimestampsOptions,
+} from './schema/s.js';
+export { relationName, relationsOf } from './relations.js';
+export type {
+  IncludeKey,
+  RelationInfo,
+  RelationMap,
+  RelationsOf,
+  WithIncluded,
+} from './relations.js';
 export type { FromOptions } from './schema/from.js';
 export type { StandardSchemaV1 } from './schema/standard-schema.js';
 export { assertCollectionNamesAllowed, RESERVED_COLLECTION_NAMES } from './database.js';
@@ -29,6 +44,8 @@ export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter
 export type {
   Collection,
   CollectionBuilderLike,
+  IncludeOptions,
+  PlainOptions,
   InsertDoc,
   QueryOptions,
   SortKey,
@@ -50,6 +67,7 @@ export {
   NookClosedError,
   NookSchemaError,
   NookMigrationError,
+  NookReferenceError,
   NookPlatformError,
   mapNativeError,
   withDocumentIndex,

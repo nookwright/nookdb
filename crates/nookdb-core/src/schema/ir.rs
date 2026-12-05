@@ -63,6 +63,103 @@ pub struct FieldIr {
     /// own constraints, recursively for nested arrays. The item's `name` is
     /// not meaningful and its `optional` flag is ignored.
     pub items: Option<Box<Self>>,
+    /// Set when the field is a reference (`s.ref(...)`) to a document of
+    /// another (or the same) collection. A reference field has type
+    /// [`FieldType::String`]: it stores the target document's id.
+    pub reference: Option<RefIr>,
+}
+
+/// What happens to the documents that reference a document when that
+/// document is deleted (see [`crate::relations`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnDelete {
+    /// The delete fails while a document still references it.
+    Restrict,
+    /// The referencing documents are deleted too (in the same transaction).
+    Cascade,
+    /// The reference is set to `null` in the referencing documents. Requires
+    /// a nullable reference field.
+    SetNull,
+}
+
+impl OnDelete {
+    /// The descriptor spelling: `"restrict"`, `"cascade"` or `"setNull"`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Restrict => "restrict",
+            Self::Cascade => "cascade",
+            Self::SetNull => "setNull",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "restrict" => Some(Self::Restrict),
+            "cascade" => Some(Self::Cascade),
+            "setNull" => Some(Self::SetNull),
+            _ => None,
+        }
+    }
+}
+
+/// A reference field's target and behaviour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefIr {
+    /// The referenced collection.
+    pub collection: String,
+    /// What deleting a referenced document does to the referencing ones.
+    pub on_delete: OnDelete,
+    /// The relation name: the key `include` takes and the key the included
+    /// document is returned under. Defaults to the field name without a
+    /// trailing `Id` / `_id` (see [`relation_name`]).
+    pub relation: String,
+}
+
+/// The default relation name of a reference field.
+///
+/// The field name without a trailing `Id` or `_id` (`authorId` -> `author`,
+/// `owner_id` -> `owner`), or the field name itself when it has no such
+/// suffix (or nothing would be left).
+#[must_use]
+pub fn relation_name(field: &str) -> &str {
+    for suffix in ["_id", "Id"] {
+        if let Some(base) = field.strip_suffix(suffix) {
+            if !base.is_empty() {
+                return base;
+            }
+        }
+    }
+    field
+}
+
+/// Feeds a reference field's target into a schema digest: a marker byte,
+/// then the target collection, the `onDelete` rule and the relation name,
+/// each length-prefixed.
+fn feed_reference(h: &mut sha2::Sha256, r: &RefIr) {
+    use sha2::Digest;
+    h.update([0x30u8]);
+    for part in [
+        r.collection.as_str(),
+        r.on_delete.as_str(),
+        r.relation.as_str(),
+    ] {
+        let len = u64::try_from(part.len()).expect("schema component length fits in u64");
+        h.update(len.to_le_bytes());
+        h.update(part.as_bytes());
+    }
+}
+
+/// A reference pointing at a collection, seen from the target: the
+/// referencing collection and field, and its delete behaviour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboundRef {
+    /// The collection holding the reference field.
+    pub collection: String,
+    /// The reference field.
+    pub field: String,
+    /// What deleting a target document does.
+    pub on_delete: OnDelete,
 }
 
 /// Compiled representation of a secondary index.
@@ -132,6 +229,19 @@ impl CollectionIr {
     pub fn field(&self, name: &str) -> Option<&FieldIr> {
         self.fields.iter().find(|f| f.name == name)
     }
+
+    /// The reference fields of the collection, with their targets.
+    pub fn references(&self) -> impl Iterator<Item = (&FieldIr, &RefIr)> + '_ {
+        self.fields
+            .iter()
+            .filter_map(|f| f.reference.as_ref().map(|r| (f, r)))
+    }
+
+    /// The reference field whose relation name is `relation`.
+    #[must_use]
+    pub fn relation(&self, relation: &str) -> Option<(&FieldIr, &RefIr)> {
+        self.references().find(|(_, r)| r.relation == relation)
+    }
 }
 
 /// The compiled schema IR — a typed, validated representation of the
@@ -139,6 +249,9 @@ impl CollectionIr {
 #[derive(Debug, Clone)]
 pub struct SchemaIr {
     collections: BTreeMap<String, CollectionIr>,
+    /// Target collection -> the references pointing at it, in collection
+    /// then field order.
+    inbound: BTreeMap<String, Vec<InboundRef>>,
 }
 
 // ── Raw serde types (private) ─────────────────────────────────────────────────
@@ -171,6 +284,19 @@ struct RawField {
     variants: Vec<String>,
     /// Recursive descriptor for the item type of an `array` field.
     items: Option<Box<Self>>,
+    /// Target of a `ref` field.
+    #[serde(default, rename = "ref")]
+    reference: Option<RawRef>,
+}
+
+/// `{ "collection": name, "onDelete"?: "restrict" | "cascade" | "setNull", "as"?: relation }`.
+#[derive(Deserialize)]
+struct RawRef {
+    collection: String,
+    #[serde(default, rename = "onDelete")]
+    on_delete: Option<String>,
+    #[serde(default, rename = "as")]
+    relation: Option<String>,
 }
 
 /// An index entry of the descriptor: `{ field }` for a single-field index
@@ -221,7 +347,13 @@ impl SchemaIr {
     /// - an index targets a field that is `optional`, `nullable`, or absent,
     ///   or
     /// - `timestamps` names no field, the same field twice, or a field that
-    ///   is not a declared, required, non-null `date` field.
+    ///   is not a declared, required, non-null `date` field, or
+    /// - a `ref` field targets an undeclared collection, uses `setNull` without
+    ///   being nullable, sits inside an array, or has a relation name that
+    ///   clashes with another field or relation of its collection.
+    ///
+    /// Every reference field gets a non-unique index unless a declared index
+    /// already starts with it.
     pub fn compile(descriptor_json: &str) -> Result<Self, NookError> {
         let raw: BTreeMap<String, RawCollection> =
             serde_json::from_str(descriptor_json).map_err(|e| NookError::Schema {
@@ -254,7 +386,18 @@ impl SchemaIr {
                 },
             );
         }
-        Ok(Self { collections })
+        let inbound = crate::relations::schema::link(&mut collections)?;
+        Ok(Self {
+            collections,
+            inbound,
+        })
+    }
+
+    /// The references pointing at documents of `collection` (empty when
+    /// none do).
+    #[must_use]
+    pub fn inbound_refs(&self, collection: &str) -> &[InboundRef] {
+        self.inbound.get(collection).map_or(&[], Vec::as_slice)
     }
 
     /// Iterates over every collection, in name order.
@@ -376,6 +519,11 @@ impl SchemaIr {
                 if let Some(items) = &f.items {
                     feed_items(&mut h, items);
                 }
+                // Only reference fields feed this block, so the digests of
+                // schemas without references are unchanged.
+                if let Some(r) = &f.reference {
+                    feed_reference(&mut h, r);
+                }
             }
 
             let indexes_len =
@@ -450,6 +598,11 @@ impl SchemaIr {
             )?)),
             _ => None,
         };
+        let reference = f
+            .reference
+            .as_ref()
+            .map(|r| Self::compile_ref(cname, label, r))
+            .transpose()?;
         Ok(FieldIr {
             name: f.name.clone(),
             ty,
@@ -463,6 +616,37 @@ impl SchemaIr {
             compiled_regex,
             variants: f.variants.clone(),
             items,
+            reference,
+        })
+    }
+
+    /// Reads the target of a `ref` field. Whether the target exists is
+    /// checked once every collection is compiled.
+    fn compile_ref(cname: &str, label: &str, r: &RawRef) -> Result<RefIr, NookError> {
+        let on_delete = match r.on_delete.as_deref() {
+            None => OnDelete::Restrict,
+            Some(s) => OnDelete::parse(s).ok_or_else(|| NookError::Schema {
+                msg: format!(
+                    "field {label:?} in collection {cname:?} has unknown onDelete {s:?} \
+                     (expected \"restrict\", \"cascade\" or \"setNull\")"
+                ),
+            })?,
+        };
+        let relation = match &r.relation {
+            Some(name) if name.is_empty() => {
+                return Err(NookError::Schema {
+                    msg: format!(
+                        "field {label:?} in collection {cname:?} has an empty relation name"
+                    ),
+                })
+            }
+            Some(name) => name.clone(),
+            None => relation_name(label).to_string(),
+        };
+        Ok(RefIr {
+            collection: r.collection.clone(),
+            on_delete,
+            relation,
         })
     }
 
@@ -474,6 +658,18 @@ impl SchemaIr {
             "boolean" => Ok(FieldType::Bool),
             "enum" => Ok(FieldType::Enum),
             "date" => Ok(FieldType::Date),
+            // A reference stores the target document's id, a string.
+            "ref" => {
+                if raw.reference.is_none() {
+                    return Err(NookError::Schema {
+                        msg: format!(
+                            "ref field {:?} in collection {cname:?} missing 'ref' target",
+                            raw.name,
+                        ),
+                    });
+                }
+                Ok(FieldType::String)
+            }
             "array" => {
                 let items = raw.items.as_deref().ok_or_else(|| NookError::Schema {
                     msg: format!(

@@ -32,6 +32,14 @@ export type QueryOp =
 
 export type BridgeOpKind = QueryOp | 'subscribe';
 
+/** One relation a read includes, resolved by the host from the schema. */
+export interface IncludedRelation {
+  /** The relation name, as passed in `options.include`. */
+  relation: string;
+  /** The collection the related documents are read from. */
+  collection: string;
+}
+
 /**
  * One renderer operation, as the host's `Authorizer` sees it. Every field
  * is already parsed and validated; nothing is a raw JSON string.
@@ -48,6 +56,10 @@ export type BridgeOpKind = QueryOp | 'subscribe';
  * | `update`     | yes    |     |      | yes    |            |
  * | `subscribe`  | yes    |     |      |        | when given |
  *
+ * A `find`, `findOne` or `subscribe` whose options name relations in
+ * `include` also carries `include`: each relation with the collection its
+ * documents are read from, so an authorizer can refuse a read that would
+ * reveal documents of a collection it does not allow.
  * A `subscribe` also carries `liveKind`: `'list'` for `live()`, `'one'`
  * for `liveOne()` (an id is sent as a filter on the id field) and
  * `'count'` for `liveCount()` (never with options).
@@ -71,8 +83,14 @@ export interface BridgeOp {
    * a plain patch (shorthand for `$set`). Present for `update` only.
    */
   update?: Record<string, unknown>;
-  /** Sort / limit / offset, when the renderer passed any. */
+  /** Sort / limit / offset / include, when the renderer passed any. */
   options?: QueryOptions;
+  /**
+   * The relations `options.include` names, each with the collection its
+   * documents come from. Present for `find`, `findOne` and `subscribe`
+   * when the renderer included relations.
+   */
+  include?: IncludedRelation[];
   /**
    * What a `subscribe` computes: `'list'` (`live()`), `'one'` (`liveOne()`)
    * or `'count'` (`liveCount()`). Present for `subscribe` only.

@@ -37,6 +37,7 @@ import {
 import type { Filter, QueryPlan } from './filter.js';
 import { applyDefaults } from './schema/defaults.js';
 import { LiveQuery, type LiveNative } from './live.js';
+import type { IncludeKey, WithIncluded } from './relations.js';
 
 /** One `[field, direction]` sort key, used by the order-safe array form. */
 export type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
@@ -60,7 +61,28 @@ export interface QueryOptions {
   limit?: number;
   /** Rows to skip before returning (non-negative integer). */
   offset?: number;
+  /**
+   * Relations (`s.ref` fields) whose documents are added to each result,
+   * under the relation name: `{ include: ['author'] }` for
+   * `authorId: s.ref('users')`. Read in the same snapshot as the query, one
+   * read per distinct referenced document. Ignored by `count`.
+   */
+  include?: readonly string[];
 }
+
+/**
+ * {@link QueryOptions} whose `include` lists relations of the collection
+ * (`TRel`); the result type then carries the included documents.
+ */
+export type IncludeOptions<TRel, I extends readonly IncludeKey<TRel>[]> = Omit<
+  QueryOptions,
+  'include'
+> & {
+  include: I;
+};
+
+/** {@link QueryOptions} without `include`. */
+export type PlainOptions = Omit<QueryOptions, 'include'>;
 
 /**
  * Serializes {@link QueryOptions} to the wire `optionsJson`, or `undefined`
@@ -78,7 +100,12 @@ export interface QueryOptions {
  */
 export function serializeOptions(options?: QueryOptions): string | undefined {
   if (!options) return undefined;
-  const wire: { sort?: [string, string][]; limit?: number; offset?: number } = {};
+  const wire: {
+    sort?: [string, string][];
+    limit?: number;
+    offset?: number;
+    include?: string[];
+  } = {};
   if (options.sort) {
     let pairs: [string, string][];
     if (Array.isArray(options.sort)) {
@@ -97,7 +124,19 @@ export function serializeOptions(options?: QueryOptions): string | undefined {
   }
   if (options.limit !== undefined) wire.limit = options.limit;
   if (options.offset !== undefined) wire.offset = options.offset;
-  if (wire.sort === undefined && wire.limit === undefined && wire.offset === undefined) {
+  const include: unknown = options.include;
+  if (include !== undefined) {
+    if (!Array.isArray(include)) {
+      throw new NookInvalidArgError('include must be an array of relation names');
+    }
+    if (include.length > 0) wire.include = [...(include as string[])];
+  }
+  if (
+    wire.sort === undefined &&
+    wire.limit === undefined &&
+    wire.offset === undefined &&
+    wire.include === undefined
+  ) {
     return undefined;
   }
   return JSON.stringify(wire);
@@ -240,6 +279,11 @@ export interface NativeSchemaDatabase extends LiveNative {
   ): Promise<number>;
   txUpsert(txHandle: number, collection: string, docJson: string): Promise<string>;
   txRecordMigration(txHandle: number, version: number): Promise<void>;
+  /**
+   * Verifies references added since the last verification against the
+   * stored documents (`open` calls it after the migrations).
+   */
+  verifyReferences(): Promise<void>;
   backup(destPath: string): Promise<{ entryCount: number; bytesWritten: number }>;
   restore(
     srcPath: string,
@@ -283,8 +327,14 @@ export interface CollectionBuilderLike<TDoc> {
  */
 export type InsertDoc<TDoc> = Partial<TDoc>;
 
-/** The typed collection facade returned for each `db[collectionName]`. */
-export interface Collection<TDoc> {
+/**
+ * The typed collection facade returned for each `db[collectionName]`.
+ *
+ * `TRel` maps the collection's relation names (its `s.ref` fields) to the
+ * type `include` adds for each; it is empty for a collection without
+ * references.
+ */
+export interface Collection<TDoc, TRel = Record<never, never>> {
   /**
    * Validates (server-side) and stores one document, after filling the
    * `s.id()` field (UUID v7) and any `.default(...)` fields client-side.
@@ -302,10 +352,21 @@ export interface Collection<TDoc> {
    * batch as one change.
    */
   insertMany(docs: readonly InsertDoc<TDoc>[]): Promise<string[]>;
-  /** Returns every document matching `filter` (default: all documents). */
-  find(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc[]>;
+  /**
+   * Returns every document matching `filter` (default: all documents).
+   * `options.include` adds the documents of the named relations.
+   */
+  find<const I extends readonly IncludeKey<TRel>[]>(
+    filter: Filter<TDoc> | undefined,
+    options: IncludeOptions<TRel, I>,
+  ): Promise<WithIncluded<TDoc, TRel, I>[]>;
+  find(filter?: Filter<TDoc>, options?: PlainOptions): Promise<TDoc[]>;
   /** Returns the first document matching `filter`, or `null`. */
-  findOne(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc | null>;
+  findOne<const I extends readonly IncludeKey<TRel>[]>(
+    filter: Filter<TDoc> | undefined,
+    options: IncludeOptions<TRel, I>,
+  ): Promise<WithIncluded<TDoc, TRel, I> | null>;
+  findOne(filter?: Filter<TDoc>, options?: PlainOptions): Promise<TDoc | null>;
   /** Returns the number of documents matching `filter`. */
   count(filter?: Filter<TDoc>, options?: QueryOptions): Promise<number>;
   /**
@@ -336,9 +397,14 @@ export interface Collection<TDoc> {
   /**
    * Opens a reactive live query for this collection. The returned
    * {@link LiveQuery} fires its subscribers/async-iterator on every
-   * committed write that touches a document matching `filter`.
+   * committed write that touches a document matching `filter`. With
+   * `options.include` it also re-emits when an included document changes.
    */
-  live(filter?: Filter<TDoc>, options?: QueryOptions): LiveQuery<TDoc>;
+  live<const I extends readonly IncludeKey<TRel>[]>(
+    filter: Filter<TDoc> | undefined,
+    options: IncludeOptions<TRel, I>,
+  ): LiveQuery<WithIncluded<TDoc, TRel, I>>;
+  live(filter?: Filter<TDoc>, options?: PlainOptions): LiveQuery<TDoc>;
   /**
    * Opens a live query for one document: the document with id
    * `idOrFilter` (a string), or the first document matching the filter
@@ -350,7 +416,11 @@ export interface Collection<TDoc> {
    * @throws {NookInvalidArgError} when `idOrFilter` is neither a string nor
    *   a filter object.
    */
-  liveOne(idOrFilter: string | Filter<TDoc>, options?: QueryOptions): LiveQuery<TDoc, TDoc | null>;
+  liveOne<const I extends readonly IncludeKey<TRel>[]>(
+    idOrFilter: string | Filter<TDoc>,
+    options: IncludeOptions<TRel, I>,
+  ): LiveQuery<WithIncluded<TDoc, TRel, I>, WithIncluded<TDoc, TRel, I> | null>;
+  liveOne(idOrFilter: string | Filter<TDoc>, options?: PlainOptions): LiveQuery<TDoc, TDoc | null>;
   /**
    * Opens a live count of the documents matching `filter` (default: all
    * documents). The count is computed in the core, so no document is sent
@@ -430,12 +500,14 @@ export function prepareBatch(
  * @typeParam TDoc - the collection's inferred document type, recovered
  *   from `builder.$type` (so callers never restate the shape).
  */
-export function makeCollection<TDoc>(
+export function makeCollection<TDoc, TRel = Record<never, never>>(
   native: NativeSchemaDatabase,
   collName: string,
   builder: CollectionBuilderLike<TDoc>,
-): Collection<TDoc> {
-  return {
+): Collection<TDoc, TRel> {
+  // The typed signatures (generic over `include`) are on `Collection`; the
+  // implementation works on plain documents.
+  const impl = {
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
       const filled = applyDefaults(builder, doc as Record<string, unknown>);
       try {
@@ -553,6 +625,7 @@ export function makeCollection<TDoc>(
       return new LiveQuery<TDoc, number>(native, collName, filter, undefined, 'count');
     },
   };
+  return impl as unknown as Collection<TDoc, TRel>;
 }
 
 // ── Compile-time DX guard: `$type` consumption (zero runtime) ─────────

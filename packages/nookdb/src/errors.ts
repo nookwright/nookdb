@@ -34,6 +34,15 @@ export class NookMigrationError extends NookError {
   override readonly name = 'NookMigrationError';
 }
 
+/**
+ * A write would leave a reference (`s.ref`) pointing at no document, or a
+ * delete is refused because documents still reference the deleted one
+ * (`onDelete: 'restrict'`).
+ */
+export class NookReferenceError extends NookError {
+  override readonly name = 'NookReferenceError';
+}
+
 const PREFIX_RE = /^\[([a-z_]+)\] (.*)$/s;
 
 /** The `document {index}: ` marker the core puts on a failed batch insert. */
@@ -88,6 +97,7 @@ const KIND_TO_CLASS: Readonly<Record<string, new (msg: string) => NookError>> = 
   closed: NookClosedError,
   schema: NookSchemaError,
   migration: NookMigrationError,
+  reference: NookReferenceError,
 });
 
 /**

@@ -88,7 +88,7 @@ impl Collection<'_> {
         self.apply_update_in_tx(tx, filter, &spec)
     }
 
-    fn apply_update_in_tx(
+    pub(super) fn apply_update_in_tx(
         &self,
         tx: &mut WriteTx<'_>,
         filter: &Value,
@@ -162,6 +162,7 @@ impl Collection<'_> {
             None => {
                 let bytes = encode_document(self.ir, &inserted, self.codec.as_ref())?;
                 self.insert_validated_in_tx(tx, &inserted, &id, &bytes)?;
+                self.check_references(tx, &inserted, None)?;
                 Ok(UpsertOutcome::Inserted)
             }
             Some(stored) => {
@@ -197,6 +198,7 @@ impl Collection<'_> {
         let bytes = encode_document(self.ir, new, self.codec.as_ref())?;
         self.delete_victims_in_tx(tx, std::slice::from_ref(old))?;
         self.insert_validated_in_tx(tx, new, &id, &bytes)?;
+        self.check_references(tx, new, Some(old))?;
         tx.record_update(&self.name, &id);
         Ok(())
     }

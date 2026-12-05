@@ -33,7 +33,12 @@ import {
   NookClosedError,
   NookSchemaError,
   NookMigrationError,
+  NookReferenceError,
   NookPlatformError,
+
+  // Relations
+  relationName,               // 'authorId' → 'author', the default relation name of a reference field
+  relationsOf,                // collection builder → Map<relation, { field, collection }>
 
   // Error mapping (rare — usually used internally)
   mapNativeError,
@@ -43,7 +48,10 @@ import {
 import type {
   SchemaDatabase,             // the typed handle: SchemaDatabase<typeof schema>
   Collection,                 // one collection on that handle
-  QueryOptions, SortKey,      // sort / limit / offset
+  QueryOptions, SortKey,      // sort / limit / offset / include
+  IncludeOptions, PlainOptions, // options with and without include
+  RelationsOf, WithIncluded,  // relation types of a collection, and a document with relations included
+  OnDelete, RefOptions,       // s.ref(collection, { onDelete, as })
   TxProxy, TxCollection,      // what db.transaction(cb) passes to cb
   UpdateOps, UpdateOperators, UpdatePatch, UpsertResult, // update / upsert arguments and result
   TimestampsOptions,          // .timestamps({ createdAt?, updatedAt? })
@@ -128,16 +136,18 @@ db.close();
 
 It also has `transaction(cb)`: `cb` receives a `tx` with the same collections, and everything it writes commits together or not at all. See [Queries](/guides/queries/#transactions).
 
-## `Collection<Doc>`
+## `Collection<Doc, Rel>`
 
-Every `db.<name>`. `Doc` is the document type inferred from the schema.
+Every `db.<name>`. `Doc` is the document type inferred from the schema; `Rel` maps the collection's [relation](/guides/relations/) names to the documents `include` adds (empty for a collection without `s.ref` fields).
 
 ```ts
-interface Collection<Doc> {
+interface Collection<Doc, Rel> {
   insert(doc: Partial<Doc>): Promise<void>;                       // id and defaults filled in
   insertMany(docs: Partial<Doc>[]): Promise<string[]>;            // one transaction; returns the ids
   find(filter?: Filter<Doc>, options?: QueryOptions): Promise<Doc[]>;
   findOne(filter?: Filter<Doc>, options?: QueryOptions): Promise<Doc | null>;
+  // with options.include: each included relation is added to the result type
+  find<I>(filter, options: { include: I, ... }): Promise<WithIncluded<Doc, Rel, I>[]>;
   count(filter?: Filter<Doc>, options?: QueryOptions): Promise<number>;
   explain(filter?: Filter<Doc>, options?: QueryOptions): Promise<QueryPlan>; // runs the query, reports the plan
   update(filter: Filter<Doc>, ops: UpdateOps<Doc>): Promise<number>;  // every match, atomic; returns matches
@@ -173,6 +183,7 @@ interface QueryOptions {
   sort?: Record<string, 'asc' | 'desc'> | readonly SortKey[];
   limit?: number;
   offset?: number;
+  include?: readonly string[];  // relation names (find, findOne, live, liveOne)
 }
 type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
 ```

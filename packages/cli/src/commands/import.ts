@@ -3,7 +3,9 @@ import { Option, type Command } from 'commander';
 import {
   NookConflictError,
   NookInvalidArgError,
+  NookReferenceError,
   NookSchemaError,
+  relationsOf,
   type SchemaDatabase,
   type SchemaShape,
 } from 'nookdb';
@@ -61,6 +63,7 @@ const PROBE_CHUNK = 200;
 
 interface TxColl {
   insert(doc: Doc): Promise<void>;
+  upsert(doc: Doc): Promise<'inserted' | 'replaced'>;
   delete(filter: Doc): Promise<number>;
   count(filter?: Doc): Promise<number>;
 }
@@ -293,21 +296,41 @@ function isRecordFailure(err: unknown): err is Error {
   return (
     err instanceof NookSchemaError ||
     err instanceof NookConflictError ||
-    err instanceof NookInvalidArgError
+    err instanceof NookInvalidArgError ||
+    err instanceof NookReferenceError
   );
 }
 
 /** The core's message without its kind prefix (`schema error: ` …). */
 function coreMessage(err: Error): string {
-  return err.message.replace(/^(?:schema error|write conflict|invalid argument): /, '');
+  return err.message.replace(
+    /^(?:schema error|write conflict|invalid argument|reference error): /,
+    '',
+  );
+}
+
+/** `true` when a reference (`s.ref`) of some collection of `schema` targets `name`. */
+function isReferenced(schema: SchemaShape, name: string): boolean {
+  return Object.values(schema).some((b) =>
+    [...relationsOf(b).values()].some((r) => r.collection === name),
+  );
 }
 
 class Importer {
+  /**
+   * In a collection other documents reference, deleting a document would
+   * apply its `onDelete` rule, so upsert mode replaces documents in place.
+   */
+  private readonly replaceInPlace: boolean;
+
   constructor(
     private readonly db: SchemaDatabase<SchemaShape>,
     private readonly info: CollectionInfo,
     private readonly mode: Mode,
-  ) {}
+    schema: SchemaShape,
+  ) {
+    this.replaceInPlace = mode === 'upsert' && isReferenced(schema, info.name);
+  }
 
   private collection(tx: Record<string, TxColl>): TxColl {
     const coll = tx[this.info.name];
@@ -328,11 +351,20 @@ class Importer {
   /**
    * Buffers the writes for `records` in `tx`. In upsert mode the stored
    * documents with the same ids are deleted first, so each record replaces
-   * its document as a whole. Resolves to how many documents were replaced.
+   * its document as a whole (and records may swap unique values); in a
+   * collection other documents reference, each record is upserted instead,
+   * so the referencing documents are left alone. Resolves to how many
+   * documents were replaced.
    */
   private async stage(tx: Record<string, TxColl>, records: Rec[]): Promise<number> {
     const coll = this.collection(tx);
     let replaced = 0;
+    if (this.replaceInPlace) {
+      for (const r of records) {
+        if ((await coll.upsert(r.doc)) === 'replaced') replaced += 1;
+      }
+      return replaced;
+    }
     if (this.mode === 'upsert') {
       const ids = this.idsOf(records);
       if (ids.length > 0) replaced = await coll.delete({ [this.info.idField]: { $in: ids } });
@@ -459,7 +491,7 @@ export function registerImportCommand(program: Command, ctx: ImportCmdCtx): void
       let truncated = false;
       let result: { inserted: number; replaced: number } | undefined;
       try {
-        const importer = new Importer(handle, info, opts.mode);
+        const importer = new Importer(handle, info, opts.mode, schema);
         if (clientErrors.length >= MAX_ERRORS) {
           errors = clientErrors.slice(0, MAX_ERRORS);
           truncated = clientErrors.length > MAX_ERRORS || records.length > 0;

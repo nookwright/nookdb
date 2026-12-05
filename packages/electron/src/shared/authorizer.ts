@@ -27,6 +27,8 @@ export interface SenderInfo {
  * `upsert` carries the whole replacement document in `doc`; an `insertMany`
  * arrives as `{ kind: 'insertMany', docs }` with every document of the
  * batch, and is allowed or refused as a whole.
+ * A read with `include` carries `include`: every included relation with the
+ * collection its documents are read from (see {@link BridgeOp.include}).
  * A `subscribe` carries `liveKind`: `'list'` for `live()`, `'one'` for
  * `liveOne()` and `'count'` for `liveCount()`. A `liveOne(id)` arrives as a
  * filter on the id field (`{ id }`); a count never has options and only
@@ -62,12 +64,17 @@ export class DenyAllAuthorizer implements Authorizer {
 /**
  * Allows every operation on the named collections and refuses the rest:
  * `openHost(path, { schema, authorizer: allowCollections(['todos']) })`.
+ * A read that includes relations is allowed only when every included
+ * collection is allowed too.
  */
 export function allowCollections(names: readonly string[]): Authorizer {
   const allowed = new Set(names);
   return {
     authorize(_sender: SenderInfo, op: BridgeOp): boolean {
-      return allowed.has(op.collection);
+      return (
+        allowed.has(op.collection) &&
+        (op.include ?? []).every((rel) => allowed.has(rel.collection))
+      );
     },
   };
 }

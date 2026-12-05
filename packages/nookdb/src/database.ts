@@ -15,12 +15,15 @@ import {
   serializeUpdate,
   type Collection,
   type CollectionBuilderLike,
+  type IncludeOptions,
   type NativeSchemaDatabase,
+  type PlainOptions,
   type QueryOptions,
   type UpdateOps,
   type UpsertResult,
 } from './collection.js';
 import type { Filter } from './filter.js';
+import type { IncludeKey, RelationsOf, WithIncluded } from './relations.js';
 import { applyDefaults } from './schema/defaults.js';
 import type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
 
@@ -197,11 +200,19 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
  * called: a failing write rejects at once and leaves the transaction as it
  * was, so the callback may catch the error and go on.
  */
-export interface TxCollection<TDoc> {
+export interface TxCollection<TDoc, TRel = Record<never, never>> {
   insert(doc: Partial<TDoc>): Promise<void>;
   insertMany(docs: readonly Partial<TDoc>[]): Promise<string[]>;
-  find(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc[]>;
-  findOne(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc | null>;
+  find<const I extends readonly IncludeKey<TRel>[]>(
+    filter: Filter<TDoc> | undefined,
+    options: IncludeOptions<TRel, I>,
+  ): Promise<WithIncluded<TDoc, TRel, I>[]>;
+  find(filter?: Filter<TDoc>, options?: PlainOptions): Promise<TDoc[]>;
+  findOne<const I extends readonly IncludeKey<TRel>[]>(
+    filter: Filter<TDoc> | undefined,
+    options: IncludeOptions<TRel, I>,
+  ): Promise<WithIncluded<TDoc, TRel, I> | null>;
+  findOne(filter?: Filter<TDoc>, options?: PlainOptions): Promise<TDoc | null>;
   count(filter?: Filter<TDoc>, options?: QueryOptions): Promise<number>;
   delete(filter?: Filter<TDoc>): Promise<number>;
   update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number>;
@@ -215,7 +226,7 @@ export interface TxCollection<TDoc> {
  * inference rules as the top-level {@link SchemaDatabase}).
  */
 export type TxProxy<TSchema extends SchemaShape> = {
-  readonly [K in keyof TSchema]: TxCollection<TSchema[K]['$type']>;
+  readonly [K in keyof TSchema]: TxCollection<TSchema[K]['$type'], RelationsOf<TSchema, K>>;
 };
 
 /**
@@ -257,7 +268,7 @@ export interface MigrationStatus {
  * releases the underlying native handle.
  */
 export type SchemaDatabase<TSchema extends SchemaShape> = {
-  readonly [K in keyof TSchema]: Collection<TSchema[K]['$type']>;
+  readonly [K in keyof TSchema]: Collection<TSchema[K]['$type'], RelationsOf<TSchema, K>>;
 } & {
   /**
    * Releases the underlying database handle. Calling any collection op
@@ -632,7 +643,7 @@ function makeTxCollection<TDoc>(
   collName: string,
   builder: CollectionBuilderLike<TDoc>,
 ): TxCollection<TDoc> {
-  return {
+  const impl = {
     async insert(doc: Partial<TDoc>): Promise<void> {
       const filled = applyDefaults(builder, doc as Record<string, unknown>);
       try {
@@ -709,6 +720,8 @@ function makeTxCollection<TDoc>(
       }
     },
   };
+  // The typed signatures (generic over `include`) are on `TxCollection`.
+  return impl as unknown as TxCollection<TDoc>;
 }
 
 // ── Compile-time SchemaDatabase type guard (zero runtime) ─
@@ -805,4 +818,38 @@ type _SeedTxUsersFindReturnsDocArray = _AssertTrue<
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type _ReservedNamesCoverMembers = _AssertTrue<
   _Equals<(typeof RESERVED_COLLECTION_NAMES)[number], SchemaDatabaseMember>
+>;
+
+// `include` MUST add each included relation's document, typed from the
+// target collection (`| null` for an optional or nullable reference), and
+// leave the result untouched without `include`.
+const _refSchema = {
+  users: _s.collection({ id: _s.id(), name: _s.string() }),
+  posts: _s.collection({
+    id: _s.id(),
+    authorId: _s.ref('users'),
+    editorId: _s.ref('users', { onDelete: 'setNull' }).nullable(),
+  }),
+};
+type _RefDb = SchemaDatabase<typeof _refSchema>;
+declare const _refDb: _RefDb;
+interface _RefUser {
+  id: string;
+  name: string;
+}
+interface _RefPost {
+  id: string;
+  authorId: string;
+  editorId: string | null;
+}
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _IncludeTypesRelations = _AssertTrue<
+  _Equals<
+    Awaited<ReturnType<typeof _refDb.posts.find<readonly ['author', 'editor']>>>,
+    { id: string; authorId: string; editorId: string | null; author: _RefUser; editor: _RefUser | null }[]
+  >
+>;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _NoIncludeIsTheDocument = _AssertTrue<
+  _Equals<Awaited<ReturnType<_RefDb['posts']['find']>>, _RefPost[]>
 >;

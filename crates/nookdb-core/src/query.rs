@@ -1,4 +1,5 @@
-//! Query-shaping options (`sort` / `limit` / `offset`) applied by `find`.
+//! Query-shaping options (`sort` / `limit` / `offset` / `include`) applied
+//! by `find`.
 use serde::Deserialize;
 
 /// Sort direction for one sort key.
@@ -20,6 +21,9 @@ pub struct QueryOptions {
     pub sort: Vec<(String, SortDir)>,
     pub limit: Option<usize>,
     pub offset: usize,
+    /// Relations (see [`crate::relations`]) whose documents are added to
+    /// every result document, under the relation name. Ignored by `count`.
+    pub include: Vec<String>,
 }
 
 impl QueryOptions {

@@ -97,6 +97,33 @@ struct LiveSpec {
     kind: LiveKind,
     filter: Value,
     options: crate::query::QueryOptions,
+    /// The collections whose commits can change the result: the queried
+    /// one, plus the target of every included relation.
+    watched: Vec<String>,
+}
+
+/// The collections a query on `collection` reads: `collection` itself and,
+/// unless the query is a count, the targets of the relations it includes.
+fn watched_collections(
+    schema: &SchemaIr,
+    collection: &str,
+    kind: LiveKind,
+    include: &[String],
+) -> Vec<String> {
+    let mut out = vec![collection.to_string()];
+    if kind == LiveKind::Count {
+        return out;
+    }
+    if let Some(c) = schema.collection(collection) {
+        for name in include {
+            if let Some((_, r)) = c.relation(name) {
+                if !out.contains(&r.collection) {
+                    out.push(r.collection.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 struct LiveSub {
@@ -152,7 +179,7 @@ impl CommitObserver for ReactiveObserver {
         let mut any = false;
         if let Ok(mut subs) = shared.subs.lock() {
             for s in subs.values_mut() {
-                if touched.contains(s.spec.collection.as_str()) {
+                if s.spec.watched.iter().any(|c| touched.contains(c.as_str())) {
                     s.dirty = true;
                     any = true;
                 }
@@ -241,11 +268,13 @@ impl LiveEngine {
         sink: Arc<dyn EmitSink>,
     ) -> (SubId, String) {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let watched = watched_collections(&self.shared.schema, collection, kind, &options.include);
         let spec = LiveSpec {
             collection: collection.to_string(),
             kind,
             filter,
             options,
+            watched,
         };
         if let Ok(mut subs) = self.shared.subs.lock() {
             subs.insert(
