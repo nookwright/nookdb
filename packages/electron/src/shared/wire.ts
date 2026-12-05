@@ -5,7 +5,7 @@
  *   1. The bridge `Envelope` (the union below) is the transport-agnostic
  *      message format carried over `MessagePort`/structured-clone.
  *   2. `subscribe-emit.envelope` is a string carrying the live-query
- *      emit-envelope verbatim (`{"ok":true,"value":[…]}` |
+ *      emit-envelope verbatim (`{"ok":true,"value":…}` |
  *      `{"ok":false,"error":"[kind] message"}`). The bridge does NOT
  *      re-parse it; the renderer's `LiveNative` impl passes it straight
  *      into `LiveQuery.#onEnvelope`. Single emit codec end-to-end.
@@ -16,7 +16,9 @@
  * without peeking at native port APIs.
  */
 
-import type { QueryOptions } from 'nookdb/schema';
+import type { LiveKind, QueryOptions } from 'nookdb/schema';
+
+export type { LiveKind };
 
 export type QueryOp =
   | 'insert'
@@ -46,6 +48,9 @@ export type BridgeOpKind = QueryOp | 'subscribe';
  * | `update`     | yes    |     |      | yes    |            |
  * | `subscribe`  | yes    |     |      |        | when given |
  *
+ * A `subscribe` also carries `liveKind`: `'list'` for `live()`, `'one'`
+ * for `liveOne()` (an id is sent as a filter on the id field) and
+ * `'count'` for `liveCount()` (never with options).
  * A renderer `update(filter, ops)`, `upsert(doc)` and `insertMany(docs)`
  * each reach the host as one operation and run atomically in the main
  * process: an authorizer sees a whole `insertMany` batch at once and
@@ -68,6 +73,11 @@ export interface BridgeOp {
   update?: Record<string, unknown>;
   /** Sort / limit / offset, when the renderer passed any. */
   options?: QueryOptions;
+  /**
+   * What a `subscribe` computes: `'list'` (`live()`), `'one'` (`liveOne()`)
+   * or `'count'` (`liveCount()`). Present for `subscribe` only.
+   */
+  liveKind?: LiveKind;
 }
 
 /** The `[kind] message` convention mirrors NAPI's error mapping. */
@@ -99,6 +109,8 @@ export type Envelope =
       collection: string;
       filterJson: string;
       optionsJson?: string | undefined;
+      /** `'one'` or `'count'`; absent for a list query. */
+      liveKind?: LiveKind | undefined;
     }
   | { type: 'subscribe-cancel'; subscriptionId: string }
   | { type: 'response'; id: string; ok: true; value: unknown }

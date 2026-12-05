@@ -1,6 +1,7 @@
 import {
   assertCollectionNamesAllowed,
   LiveQuery,
+  liveOneFilter,
   type LiveNative,
   NookError,
   RESERVED_COLLECTION_NAMES,
@@ -85,8 +86,8 @@ export function makeRemoteCollection<TDoc>(
   dispatcher: RpcDispatcher,
   live: LiveNative,
   collName: string,
-  // Only its type is used: it fixes `TDoc` for the returned collection.
-  _builder: CollectionBuilderLike<TDoc>,
+  // Fixes `TDoc` for the returned collection; `liveOne` reads its id field.
+  builder: CollectionBuilderLike<TDoc>,
 ): RemoteCollection<TDoc> {
   return {
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
@@ -122,6 +123,16 @@ export function makeRemoteCollection<TDoc>(
     },
     live(filter: Filter<TDoc> = {}, options?: QueryOptions): LiveQuery<TDoc> {
       return new LiveQuery<TDoc>(live, collName, filter, serialize(options));
+    },
+    liveOne(
+      idOrFilter: string | Filter<TDoc>,
+      options?: QueryOptions,
+    ): LiveQuery<TDoc, TDoc | null> {
+      const filter = liveOneFilter(builder, idOrFilter);
+      return new LiveQuery<TDoc, TDoc | null>(live, collName, filter, serialize(options), 'one');
+    },
+    liveCount(filter: Filter<TDoc> = {}): LiveQuery<TDoc, number> {
+      return new LiveQuery<TDoc, number>(live, collName, filter, undefined, 'count');
     },
   };
 }

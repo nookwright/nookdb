@@ -171,8 +171,10 @@ describe('useLive', () => {
     const a = fakeLive([1]);
     const make = vi.fn(() => a.lq);
     const { rerender } = render(<Keyed k="a" make={make} />);
+    // The first render may also call the factory to read the placeholder.
+    const calls = make.mock.calls.length;
     rerender(<Keyed k="a" make={make} />);
-    expect(make).toHaveBeenCalledTimes(1);
+    expect(make).toHaveBeenCalledTimes(calls);
     expect(a.lq.dispose).not.toHaveBeenCalled();
   });
 

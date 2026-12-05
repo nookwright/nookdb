@@ -23,6 +23,8 @@ const { data, error, ready, stop } = useLive(() => db.todos.live(filter, options
 
 All three refs are read-only. The source function is reactive: every ref or reactive property it reads is tracked, and when one changes the old query is disposed and a new one is created (with `data` back to `[]`, `ready` to `false` and `error` to `null`). Return `null` or `undefined` to run no query for now.
 
+It also takes `liveOne` and `liveCount` queries: `data` then holds the document or `null` (`null` first), or the count (`0` first).
+
 ## In an Electron renderer
 
 Set up the bridge as described in the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/), then connect once and share the database:

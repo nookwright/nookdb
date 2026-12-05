@@ -22,6 +22,8 @@ const [todos, { error, ready }] = createLive(() => db.todos.live(filter, options
 
 The factory is tracked like the body of a `createMemo`: when a signal it reads changes, the old query is disposed and a new one is created (`todos()` back to `[]`, `ready()` to `false`, `error()` to `null`). Only the factory is tracked; subscribing to the query is not. Return `null` or `undefined` to run no query for now. The query is disposed when the owner (the component, or a `createRoot`) is cleaned up.
 
+It also takes `liveOne` and `liveCount` queries: `todos()` then holds the document or `null` (`null` first), or the count (`0` first).
+
 ## In an Electron renderer
 
 Set up the bridge as described in the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/), then connect once and share the database:

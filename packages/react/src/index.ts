@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DependencyList } from 'react';
-import type { LiveQuery, NookError } from 'nookdb/schema';
+import { livePlaceholder, type LiveQuery, type NookError } from 'nookdb/schema';
 
 function sameDeps(a: DependencyList, b: DependencyList): boolean {
   return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
@@ -7,7 +7,10 @@ function sameDeps(a: DependencyList, b: DependencyList): boolean {
 
 /**
  * Subscribes to a `LiveQuery` for the component's lifetime and returns the
- * latest snapshot (`[]` until the first one arrives).
+ * latest snapshot: the documents of a `live()` query, the document or
+ * `null` of a `liveOne()`, the number of a `liveCount()`. Until the first
+ * snapshot arrives it returns the query's placeholder (`[]`, `null` or
+ * `0`).
  *
  * The query is created from `factory` once per `deps` change (compared like
  * `useEffect` deps) and disposed on unmount and before it is recreated. A
@@ -15,8 +18,13 @@ function sameDeps(a: DependencyList, b: DependencyList): boolean {
  * catch it. The error belongs to the deps it happened under: once the deps
  * change, the hook stops throwing it and follows the new query.
  */
-export function useLive<T>(factory: () => LiveQuery<T>, deps: DependencyList = []): T[] {
-  const [snapshot, setSnapshot] = useState<T[]>(() => []);
+export function useLive<T, V = T[]>(
+  factory: () => LiveQuery<T, V>,
+  deps: DependencyList = [],
+): V {
+  // The query itself is created in the effect; the first render only needs
+  // its placeholder, which `livePlaceholder` reads without registering.
+  const [snapshot, setSnapshot] = useState<V>(() => livePlaceholder(factory));
   const errorRef = useRef<{ error: NookError; deps: DependencyList } | undefined>(undefined);
   const [, forceRender] = useState(0);
 
@@ -24,7 +32,7 @@ export function useLive<T>(factory: () => LiveQuery<T>, deps: DependencyList = [
     const lq = factory();
     setSnapshot(lq.value);
     const off = lq.subscribe(
-      (v: T[]) => setSnapshot(v),
+      (v: V) => setSnapshot(() => v),
       (e: NookError) => {
         errorRef.current = { error: e, deps };
         forceRender((n) => n + 1);

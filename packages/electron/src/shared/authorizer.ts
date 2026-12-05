@@ -27,6 +27,11 @@ export interface SenderInfo {
  * `upsert` carries the whole replacement document in `doc`; an `insertMany`
  * arrives as `{ kind: 'insertMany', docs }` with every document of the
  * batch, and is allowed or refused as a whole.
+ * A `subscribe` carries `liveKind`: `'list'` for `live()`, `'one'` for
+ * `liveOne()` and `'count'` for `liveCount()`. A `liveOne(id)` arrives as a
+ * filter on the id field (`{ id }`); a count never has options and only
+ * reveals how many documents match, so an authorizer may allow a count
+ * where it refuses the documents themselves.
  * Return (or resolve) `true` to allow; `false` makes the renderer's call
  * reject with `NookForbiddenError`. A thrown error is reported to the
  * renderer as a failed call. Cancelling a subscription is not authorized

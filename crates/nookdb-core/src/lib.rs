@@ -47,7 +47,7 @@ pub use notify::{ChangeOp, CommitEvent, CommitObserver, DocChange, Notifier, Obs
 /// Reactive subsystem. `LiveEngine` is constructed by the binding from
 /// the opened `Database` + compiled `SchemaIr`; `EmitSink` is the
 /// core↔binding emit boundary (core stays NAPI-free).
-pub use live::{EmitSink, LiveEngine, SubId};
+pub use live::{EmitSink, LiveEngine, LiveKind, SubId};
 
 pub use backup::{
     backup_to_path, read_backup, restore_from_path, write_backup, BackupStats, RestoreOptions,

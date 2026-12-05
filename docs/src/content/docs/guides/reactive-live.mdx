@@ -1,6 +1,6 @@
 ---
 title: 'Reactive: live()'
-description: Snapshot semantics, subscribe vs AsyncIterator, and helpers for React, Vue, Svelte and Solid.
+description: Snapshot semantics, subscribe vs AsyncIterator, liveOne and liveCount, and helpers for React, Vue, Svelte and Solid.
 ---
 
 Every collection has a `.live(filter?, options?)` sibling of `find` that emits a new snapshot on every committed write that touches a matching document. It takes the same [filters and options](/guides/queries/) as `find`, including `sort`, `limit` and `offset`.
@@ -38,7 +38,44 @@ The iterator yields the same snapshots the `subscribe()` callback would receive.
 ```ts
 const lq = db.users.live({ role: 'admin' });
 lq.value;       // current snapshot; an empty array until the first one arrives
+await lq.ready(); // resolves once the first snapshot is in
 ```
+
+## One document: `liveOne`
+
+`liveOne(id)` follows the document with that id; `liveOne(filter, options?)` follows the first document that matches, after `sort` and `offset`. The value is the document, or `null` when there is none:
+
+```ts
+const current = db.todos.liveOne(todoId);
+current.subscribe((todo) => render(todo)); // todo: Todo | null
+
+const next = db.todos.liveOne({ done: false }, { sort: { dueAt: 'asc' } });
+```
+
+Deleting the document, or changing it so it no longer matches, makes the value `null`. It emits only when that document, or which document comes first, changes.
+
+## Counts: `liveCount`
+
+`liveCount(filter?)` keeps the number of matching documents up to date:
+
+```ts
+const open = db.todos.liveCount({ done: false });
+open.subscribe((n) => setBadge(n)); // n: number
+```
+
+The count is computed in the core and only the number crosses into JavaScript: when an index (or the id) answers the whole filter, no document is even read. It emits only when the number changes, so editing a document without changing whether it matches emits nothing.
+
+## Kinds and placeholders
+
+All three return a `LiveQuery<Doc, Value>` with the same `subscribe`, `for await`, `ready()` and `dispose()`. Only the value differs:
+
+| Method               | Value          | Before the first snapshot |
+| -------------------- | -------------- | ------------------------- |
+| `live(filter?)`      | `Doc[]`        | `[]`                      |
+| `liveOne(idOrFilter)` | `Doc \| null` | `null`                    |
+| `liveCount(filter?)` | `number`       | `0`                       |
+
+`lq.value` holds the placeholder until the first snapshot arrives. A real empty result, a real `null` and a real `0` look the same, so wait for `await lq.ready()` when the difference matters. `LiveQuery<Doc>` with one type argument is still a list query (`LiveQuery<Doc, Doc[]>`).
 
 ## React: `useLive`
 
@@ -53,7 +90,7 @@ function AdminList({ db }) {
 }
 ```
 
-The hook handles subscription and cleanup, and returns the current snapshot. It is always an array: empty on the first render, then the data. The live query is recreated when a value in the dependency array changes, so list anything the filter depends on. A recompute error is rethrown during render, where a React error boundary can catch it.
+The hook handles subscription and cleanup, and returns the current snapshot: empty on the first render, then the data. With `liveOne` it returns the document or `null`, with `liveCount` a number (`0` on the first render): `useLive(() => db.todos.liveCount({ done: false }), [db])` is typed `number`. The live query is recreated when a value in the dependency array changes, so list anything the filter depends on. A recompute error is rethrown during render, where a React error boundary can catch it.
 
 ## Vue, Svelte and Solid
 
@@ -65,7 +102,7 @@ The same live queries have helpers for other UI frameworks. Each one subscribes 
 | `@nookdb/svelte` | `liveStore(() => db.users.live(...))` returns a store        | [Svelte](/guides/svelte/)     |
 | `@nookdb/solid`  | `createLive(() => db.users.live(...))` returns an accessor   | [Solid](/guides/solid/)       |
 
-All of them work in an Electron renderer with the `db` from `connectNook`, and in the main process with the `db` from `open`.
+All of them work in an Electron renderer with the `db` from `connectNook`, and in the main process with the `db` from `open`. They take `liveOne` and `liveCount` queries as well and type the value to match (`useLive(() => db.todos.liveCount())` holds a `number`).
 
 ## Coalescing
 
@@ -73,4 +110,4 @@ Rapid writes produce a single emission per "burst": the engine coalesces and the
 
 ## What live() does NOT do
 
-`live()` re-runs the matching `find` query inside the engine after every committed write. It is **not** a CRDT and does **not** sync across machines. For multi-process Electron apps see the [Electron bridge guide](/guides/electron-bridge/).
+`live()` re-runs the matching `find` query (or `findOne`, or `count`) inside the engine after every committed write to its collection, and delivers the result only when it differs from the last one. It is **not** a CRDT and does **not** sync across machines. For multi-process Electron apps see the [Electron bridge guide](/guides/electron-bridge/).

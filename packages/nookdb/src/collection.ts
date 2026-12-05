@@ -339,6 +339,46 @@ export interface Collection<TDoc> {
    * committed write that touches a document matching `filter`.
    */
   live(filter?: Filter<TDoc>, options?: QueryOptions): LiveQuery<TDoc>;
+  /**
+   * Opens a live query for one document: the document with id
+   * `idOrFilter` (a string), or the first document matching the filter
+   * `idOrFilter` after `options` (sort / offset). Its value is that
+   * document, or `null` when there is none (`null` is also the placeholder
+   * before the first snapshot; `ready()` tells them apart). It emits only
+   * when that document, or which document is first, changes.
+   *
+   * @throws {NookInvalidArgError} when `idOrFilter` is neither a string nor
+   *   a filter object.
+   */
+  liveOne(idOrFilter: string | Filter<TDoc>, options?: QueryOptions): LiveQuery<TDoc, TDoc | null>;
+  /**
+   * Opens a live count of the documents matching `filter` (default: all
+   * documents). The count is computed in the core, so no document is sent
+   * to JavaScript, and it emits only when the number changes. Its value is
+   * `0` before the first snapshot; `ready()` tells a placeholder from a
+   * real zero.
+   */
+  liveCount(filter?: Filter<TDoc>): LiveQuery<TDoc, number>;
+}
+
+/**
+ * Turns the argument of `liveOne` into a filter: an id string becomes
+ * `{ [idField]: id }`, a filter object is used as it is.
+ *
+ * @internal Shared with the renderer bridge.
+ *
+ * @throws {NookInvalidArgError} when `idOrFilter` is neither a string nor a
+ *   plain object.
+ */
+export function liveOneFilter(
+  builder: Pick<CollectionBuilderLike<unknown>, '_fields'>,
+  idOrFilter: unknown,
+): Record<string, unknown> {
+  if (typeof idOrFilter === 'string') return { [idFieldOf(builder)]: idOrFilter };
+  if (typeof idOrFilter === 'object' && idOrFilter !== null && !Array.isArray(idOrFilter)) {
+    return idOrFilter as Record<string, unknown>;
+  }
+  throw new NookInvalidArgError('liveOne expects an id string or a filter object');
 }
 
 /**
@@ -494,6 +534,24 @@ export function makeCollection<TDoc>(
     live(filter: Filter<TDoc> = {}, options?: QueryOptions): LiveQuery<TDoc> {
       return new LiveQuery<TDoc>(native, collName, filter, serializeOptions(options));
     },
+
+    liveOne(
+      idOrFilter: string | Filter<TDoc>,
+      options?: QueryOptions,
+    ): LiveQuery<TDoc, TDoc | null> {
+      const filter = liveOneFilter(builder, idOrFilter);
+      return new LiveQuery<TDoc, TDoc | null>(
+        native,
+        collName,
+        filter,
+        serializeOptions(options),
+        'one',
+      );
+    },
+
+    liveCount(filter: Filter<TDoc> = {}): LiveQuery<TDoc, number> {
+      return new LiveQuery<TDoc, number>(native, collName, filter, undefined, 'count');
+    },
   };
 }
 
@@ -583,4 +641,13 @@ type _IncKeysAreNumeric = AssertTrue<
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type _LiveReturnsLiveQuery = AssertTrue<
   Equals<ReturnType<(typeof _dxProbe)['users']['live']>, LiveQuery<_UsersDoc>>
+>;
+// `liveOne()` MUST produce `_UsersDoc | null` and `liveCount()` a `number`.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _LiveOneValue = AssertTrue<
+  Equals<ReturnType<(typeof _dxProbe)['users']['liveOne']>['value'], _UsersDoc | null>
+>;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _LiveCountValue = AssertTrue<
+  Equals<ReturnType<(typeof _dxProbe)['users']['liveCount']>['value'], number>
 >;

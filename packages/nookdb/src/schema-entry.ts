@@ -24,7 +24,7 @@ export type {
   TxCollection,
   TxProxy,
 } from './database.js';
-export { idFieldOf, serializeUpdate } from './collection.js';
+export { idFieldOf, liveOneFilter, serializeUpdate } from './collection.js';
 export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter.js';
 export type {
   Collection,
@@ -38,8 +38,8 @@ export type {
   UpdatePatch,
   UpsertResult,
 } from './collection.js';
-export { LiveQuery } from './live.js';
-export type { LiveNative } from './live.js';
+export { LiveQuery, livePlaceholder } from './live.js';
+export type { LiveIdleValue, LiveKind, LiveNative } from './live.js';
 export {
   NookError,
   NookStorageError,

@@ -26,7 +26,7 @@ import {
 } from 'nookdb';
 import { type Authorizer, type SenderInfo } from '../shared/authorizer.js';
 import { canonicalize } from '../shared/canonical.js';
-import type { BridgeOp, Envelope, QueryOp, SerializedError } from '../shared/wire.js';
+import type { BridgeOp, Envelope, LiveKind, QueryOp, SerializedError } from '../shared/wire.js';
 import { parseRequest } from './validate.js';
 
 /**
@@ -106,13 +106,15 @@ interface CollectionHandle {
   update(filter: Record<string, unknown>, ops: Record<string, unknown>): Promise<number>;
   upsert(doc: unknown): Promise<string>;
   live(filter: Record<string, unknown>, options?: QueryOptions): LiveQueryHandle;
+  liveOne(filter: Record<string, unknown>, options?: QueryOptions): LiveQueryHandle;
+  liveCount(filter: Record<string, unknown>): LiveQueryHandle;
 }
 
-/** The subset of LiveQuery<T> that Host depends on. */
+/** The subset of LiveQuery<T, V> that Host depends on. */
 interface LiveQueryHandle {
-  value: unknown[];
+  readonly value: unknown;
   ready(): Promise<void>;
-  subscribe(next: (v: unknown[]) => void, onError: (e: unknown) => void): () => void;
+  subscribe(next: (v: unknown) => void, onError: (e: unknown) => void): () => void;
   dispose(): void;
 }
 
@@ -128,6 +130,7 @@ function bridgeOp(
   options: QueryOptions | undefined,
   update?: Record<string, unknown>,
   docs?: Record<string, unknown>[],
+  liveKind?: LiveKind,
 ): BridgeOp {
   let op: BridgeOp;
   if (kind === 'insertMany') op = { collection, kind, docs: docs ?? [] };
@@ -135,6 +138,7 @@ function bridgeOp(
   else op = { collection, kind, filter: payload };
   if (kind === 'update' && update !== undefined) op.update = update;
   if (options !== undefined && OPTION_OPS.has(kind)) op.options = options;
+  if (kind === 'subscribe') op.liveKind = liveKind ?? 'list';
   return op;
 }
 
@@ -306,7 +310,15 @@ export class Host<TSchema extends SchemaShape> {
     let lq: LiveQueryHandle | undefined;
     try {
       const coll = this.#getCollection(req.collection);
-      const op = bridgeOp(req.collection, 'subscribe', req.filter, req.options);
+      const op = bridgeOp(
+        req.collection,
+        'subscribe',
+        req.filter,
+        req.options,
+        undefined,
+        undefined,
+        req.liveKind,
+      );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
           kind: 'forbidden',
@@ -314,7 +326,9 @@ export class Host<TSchema extends SchemaShape> {
         });
         return;
       }
-      lq = coll.live(req.filter, req.options);
+      if (req.liveKind === 'one') lq = coll.liveOne(req.filter, req.options);
+      else if (req.liveKind === 'count') lq = coll.liveCount(req.filter);
+      else lq = coll.live(req.filter, req.options);
 
       // The native registration is async: wait for the real initial snapshot,
       // otherwise a slow registration hands the renderer an empty result.
@@ -330,7 +344,7 @@ export class Host<TSchema extends SchemaShape> {
       const handle: SubscriptionHandle = { dispose: () => {} };
       const current = (): boolean => !state.closed && state.subs.get(subscriptionId) === handle;
       const off = live.subscribe(
-        (snapshot: unknown[]) => {
+        (snapshot: unknown) => {
           if (!current()) return;
           state.transport.postMessage({
             type: 'subscribe-emit',

@@ -14,6 +14,8 @@ let lq = null;
 let off = null;
 let snaps = [];
 let liveErrors = [];
+let countLq = null;
+let counts = [];
 
 function describe(err) {
   return { ok: false, name: err?.name ?? 'Error', message: err?.message ?? String(err) };
@@ -70,6 +72,14 @@ window.__nook = {
   liveSnaps() {
     return [...snaps];
   },
+  countStart() {
+    counts = [];
+    countLq = db.users.liveCount({ role: 'admin' });
+    countLq.subscribe((n) => counts.push(n));
+  },
+  countSnaps() {
+    return [...counts];
+  },
   liveErrors() {
     return [...liveErrors];
   },
@@ -78,6 +88,8 @@ window.__nook = {
     off = null;
     lq?.dispose();
     lq = null;
+    countLq?.dispose();
+    countLq = null;
   },
   disconnect() {
     db?.disconnect();

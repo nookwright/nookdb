@@ -26,6 +26,8 @@ const { data, error, ready, stop } = useLive(() => db.todos.live(filter, options
 | `ready` | `Ref<boolean>`           | `true` once the current query has delivered its first snapshot.      |
 | `stop`  | `() => void`             | Disposes the query early. Called for you when the scope is disposed. |
 
+`useLive` also takes [`liveOne` and `liveCount`](/guides/reactive-live/#kinds-and-placeholders) queries: `data` is then `Ref<T | null>` (`null` first) or `Ref<number>` (`0` first). While the function returns no query `data` is `[]`, so for those kinds a function that can return `null` widens the type with `[]`.
+
 The refs are read-only. The query is disposed when the component unmounts, or when the `effectScope` it was created in stops.
 
 ### Reactive sources

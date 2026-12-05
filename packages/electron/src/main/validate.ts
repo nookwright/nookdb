@@ -9,7 +9,7 @@
  */
 
 import type { QueryOptions } from 'nookdb/schema';
-import type { QueryOp } from '../shared/wire.js';
+import type { LiveKind, QueryOp } from '../shared/wire.js';
 
 const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'insert',
@@ -47,6 +47,7 @@ export type ParsedRequest =
       collection: string;
       filter: Record<string, unknown>;
       options: QueryOptions | undefined;
+      liveKind: LiveKind;
     }
   | { kind: 'cancel'; subscriptionId: string }
   /** A host-to-renderer envelope type; never sent by a well-behaved renderer. */
@@ -97,6 +98,16 @@ function objectJson(
 function optionsJson(env: Record<string, unknown>): QueryOptions | undefined {
   if (env.optionsJson === undefined) return undefined;
   return objectJson(env, 'optionsJson', 'options') as QueryOptions;
+}
+
+const LIVE_KINDS: ReadonlySet<string> = new Set<LiveKind>(['list', 'one', 'count']);
+
+/** The `liveKind` of a `subscribe` (absent means `'list'`). */
+function liveKindOf(env: Record<string, unknown>): LiveKind {
+  if (env.liveKind === undefined) return 'list';
+  const kind = str(env, 'liveKind');
+  if (!LIVE_KINDS.has(kind)) throw new Invalid(`unknown liveKind '${kind}'`);
+  return kind as LiveKind;
 }
 
 /** Checks and parses one raw value received from a renderer. */
@@ -164,15 +175,22 @@ export function parseRequest(raw: unknown): ParsedRequest {
           options: optionsJson(raw),
         };
       }
-      case 'subscribe':
+      case 'subscribe': {
+        const liveKind = liveKindOf(raw);
+        const options = optionsJson(raw);
+        if (liveKind === 'count' && options !== undefined) {
+          throw new Invalid('a count subscription takes no options');
+        }
         return {
           kind: 'subscribe',
           id: str(raw, 'id'),
           subscriptionId: str(raw, 'subscriptionId'),
           collection: str(raw, 'collection'),
           filter: objectJson(raw, 'filterJson', 'the filter'),
-          options: optionsJson(raw),
+          options,
+          liveKind,
         };
+      }
       case 'subscribe-cancel':
         return { kind: 'cancel', subscriptionId: str(raw, 'subscriptionId') };
       case 'hello-ack':

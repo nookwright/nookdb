@@ -28,6 +28,8 @@ const todos = liveStore(deps, (values) => db.todos.live(/* built from values */)
 | `todos.error` | `NookError \| null` | Set if the query fails. `todos` keeps the last snapshot.        |
 | `todos.ready` | `boolean`           | `true` once the current query has delivered its first snapshot. |
 
+`liveStore` also takes [`liveOne` and `liveCount`](/guides/reactive-live/#kinds-and-placeholders) queries: the store then holds `T | null` (`null` first) or a `number` (`0` first). With no query the store holds `[]`, so for those kinds a factory that can return `null` widens the type with `[]`.
+
 Svelte's `$` prefix works on top-level variables only, so destructure the companions you use: `const { error, ready } = todos;`.
 
 ### Lifecycle

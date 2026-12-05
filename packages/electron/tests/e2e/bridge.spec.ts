@@ -20,6 +20,8 @@ declare global {
       findResult(): Promise<{ ok: boolean; name?: string; value?: unknown[] }>;
       liveStart(): void;
       liveSnaps(): number[];
+      countStart(): void;
+      countSnaps(): number[];
       liveErrors(): string[];
       liveDispose(): void;
       disconnect(): void;
@@ -122,7 +124,7 @@ test('constraint-only descriptor mismatch throws NookSchemaError', async () => {
 
 // ─── Scenario 3: Cross-process live snapshots ─────────────────────────────────
 
-test('cross-process live snapshots arrive', async () => {
+test('cross-process live snapshots and live counts arrive', async () => {
   const app = await launch('happy');
   try {
     const win = await app.firstWindow();
@@ -130,6 +132,8 @@ test('cross-process live snapshots arrive', async () => {
 
     await win.evaluate(() => window.__nook.connect());
     await win.evaluate(() => window.__nook.liveStart());
+    await win.evaluate(() => window.__nook.countStart());
+    await expect.poll(() => win.evaluate(() => window.__nook.countSnaps())).toEqual([0]);
 
     await win.evaluate(() => window.__nook.insertAdmin('a1'));
     await win.evaluate(() => window.__nook.insertAdmin('a2'));
@@ -137,6 +141,12 @@ test('cross-process live snapshots arrive', async () => {
     await expect
       .poll(async () => (await win.evaluate(() => window.__nook.liveSnaps())).at(-1))
       .toBe(2);
+    // The count crosses the bridge as a number, and only when it changes.
+    await expect
+      .poll(async () => (await win.evaluate(() => window.__nook.countSnaps())).at(-1))
+      .toBe(2);
+    const counts = await win.evaluate(() => window.__nook.countSnaps());
+    expect(counts.every((n, i) => i === 0 || n !== counts[i - 1])).toBe(true);
 
     await win.evaluate(() => window.__nook.liveDispose());
   } finally {

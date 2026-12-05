@@ -111,7 +111,7 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 ```
 
 - `sender` is `{ frameUrl, origin, webContentsId }` for the window. `attach` fills it in from the page URL; with `connectPort` it is the object you passed.
-- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options? }`, already parsed: `filter`, `doc`, `docs`, `update` and `options` are plain objects (`docs` an array of them), never JSON strings.
+- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, liveKind? }`, already parsed: `filter`, `doc`, `docs`, `update` and `options` are plain objects (`docs` an array of them), never JSON strings.
 
 | `kind`       | `filter` | `doc` | `docs` | `update` | `options` (sort / limit / offset) |
 | ------------ | -------- | ----- | ------ | -------- | --------------------------------- |
@@ -127,7 +127,19 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 
 A renderer's `insertMany(docs)` arrives as one `{ kind: 'insertMany', docs }` op carrying every document of the batch, as the renderer sent them (before defaults are filled in). Allowing it allows the whole batch; refusing it refuses the whole batch. To check documents one by one, loop over `op.docs` in your authorizer.
 
-`subscribe` is a `live()` query. A renderer's `update(filter, ops)` arrives as one `update` op: `filter` selects the documents and `update` holds what the renderer sent, operators (`{ $set: {...}, $inc: {...} }`) or a plain patch. An `upsert(doc)` carries the whole replacement document in `doc`. Both run atomically in the main process. Treat `op`'s objects as read-only: the host runs the same objects after you allow them.
+`subscribe` is a live query, and `op.liveKind` says which: `'list'` for `live()`, `'one'` for `liveOne()` and `'count'` for `liveCount()`. A `liveOne(id)` arrives as a filter on the id field (`{ id }`). A count never carries options and reveals only how many documents match, so an authorizer can allow it where it refuses the documents:
+
+```ts
+const acl: Authorizer = {
+  authorize(_sender, op) {
+    if (op.collection !== 'messages') return true;
+    // Windows may show the unread badge, but not read the messages.
+    return op.kind === 'subscribe' && op.liveKind === 'count';
+  },
+};
+```
+
+A renderer's `update(filter, ops)` arrives as one `update` op: `filter` selects the documents and `update` holds what the renderer sent, operators (`{ $set: {...}, $inc: {...} }`) or a plain patch. An `upsert(doc)` carries the whole replacement document in `doc`. Both run atomically in the main process. Treat `op`'s objects as read-only: the host runs the same objects after you allow them.
 
 A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb/electron/renderer`. Requests that are not well-formed (wrong field types, a filter that is not an object, a collection the schema does not declare) are refused with `NookInvalidArgError` before the authorizer is asked.
 
@@ -142,7 +154,7 @@ Yes — open the same app in two windows and writes from one render live updates
 
 ## What a renderer cannot do yet
 
-The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `update`, `upsert`, `delete` and `live`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
+The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `update`, `upsert`, `delete`, `live`, `liveOne` and `liveCount`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
 
 - **`db.transaction()` is not on the renderer handle.**
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.** Pass `migrations` to `openHost` to run them in the main process.

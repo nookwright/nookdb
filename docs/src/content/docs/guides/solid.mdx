@@ -25,6 +25,8 @@ const [todos, { error, ready }] = createLive(() => db.todos.live(filter, options
 | `error()` | `NookError \| null` | Set if the query fails. `todos()` keeps the last snapshot.      |
 | `ready()` | `boolean`           | `true` once the current query has delivered its first snapshot. |
 
+`createLive` also takes [`liveOne` and `liveCount`](/guides/reactive-live/#kinds-and-placeholders) queries: `todos()` then returns `T | null` (`null` first) or a `number` (`0` first). With no query it returns `[]`, so for those kinds a factory that can return `null` widens the type with `[]`.
+
 The query is disposed when its owner is cleaned up: the component unmounts, or the `createRoot` it was created in is disposed.
 
 ### Tracking

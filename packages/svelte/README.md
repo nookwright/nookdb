@@ -26,6 +26,8 @@ The query starts when the store (or one of its companions) gets its first subscr
 
 Pass one store or an array of stores before the factory to rebuild the query from their values, the same way `derived` does. When a value changes, the old query is disposed and the factory runs again (`$todos` goes back to `[]`, `ready` to `false`, `error` to `null`). The factory may return `null` or `undefined` to run no query for now.
 
+It also takes `liveOne` and `liveCount` queries: the store then holds the document or `null` (`null` first), or the count (`0` first).
+
 ## In an Electron renderer
 
 Set up the bridge as described in the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/), then connect once and share the database:

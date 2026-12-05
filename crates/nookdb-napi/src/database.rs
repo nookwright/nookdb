@@ -11,7 +11,7 @@ use napi::Status;
 use napi_derive::napi;
 use nookdb_core::collection::{Collection, UpsertOutcome};
 use nookdb_core::index::sync_indexes;
-use nookdb_core::live::{LiveEngine, SubId};
+use nookdb_core::live::{LiveEngine, LiveKind, SubId};
 use nookdb_core::migrate::{is_reserved_collection, Runner};
 use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::{
@@ -1041,9 +1041,14 @@ impl JsDatabase {
 
     /// Registers a live query on `collection` filtered by `filter_json`.
     ///
+    /// `kind` picks what the query computes: `"list"` (the default) for the
+    /// matching documents, `"one"` for the first match or `null`, `"count"`
+    /// for the number of matches. It is the last parameter so callers that
+    /// predate it keep working.
+    ///
     /// Returns `{ subscriptionId, initialJson }`: `initialJson` is the
     /// **synchronously** computed first snapshot envelope
-    /// (`{"ok":true,"value":[…]}` | `{"ok":false,"error":"[kind] msg"}`),
+    /// (`{"ok":true,"value":…}` | `{"ok":false,"error":"[kind] msg"}`),
     /// and every subsequent recompute (on a matching commit) is pushed
     /// to `on_emit` carrying the same envelope shape. Envelopes are
     /// produced verbatim by core — this surface does not reshape them.
@@ -1061,7 +1066,12 @@ impl JsDatabase {
         // generated `.d.ts` (an alias identifier would be emitted
         // verbatim and left undefined). Same concrete type as `EmitTsfn`.
         on_emit: ThreadsafeFunction<String, (), String, Status, false>,
+        kind: Option<String>,
     ) -> napi::Result<LiveRegistration> {
+        let kind = kind
+            .as_deref()
+            .map_or(Ok(LiveKind::List), LiveKind::parse)
+            .map_err(map_nook_error)?;
         let engine = self.get_live_engine()?;
         let filter: serde_json::Value = serde_json::from_str(&filter_json).map_err(|e| {
             map_nook_error(NookError::Schema {
@@ -1076,7 +1086,7 @@ impl JsDatabase {
         // blocking pool like every other typed op so the async runtime
         // isn't stalled.
         let (engine, sub, initial) = tokio::task::spawn_blocking(move || {
-            let (sub, initial) = engine.register(&collection, filter, opts, sink_dyn);
+            let (sub, initial) = engine.register_kind(&collection, kind, filter, opts, sink_dyn);
             (engine, sub, initial)
         })
         .await

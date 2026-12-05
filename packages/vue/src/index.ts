@@ -1,10 +1,20 @@
 import { getCurrentScope, onScopeDispose, shallowRef, watch, type Ref } from 'vue';
-import type { LiveQuery, NookError } from 'nookdb/schema';
+import type { LiveIdleValue, LiveQuery, NookError } from 'nookdb/schema';
 
-/** What `useLive` returns. All three refs are read-only. */
-export interface UseLiveResult<T> {
-  /** Latest snapshot: `[]` until the first one arrives. */
-  data: Readonly<Ref<T[]>>;
+/**
+ * What `useLive` returns. All three refs are read-only.
+ *
+ * @typeParam T - the collection's document type.
+ * @typeParam V - the query's value: `T[]` (the default) for `live()`,
+ *   `T | null` for `liveOne()`, `number` for `liveCount()`.
+ */
+export interface UseLiveResult<T, V = T[]> {
+  /**
+   * Latest snapshot. Until the first one arrives it is the query's
+   * placeholder (`[]`, `null` or `0`); while the source returns no query it
+   * is `[]`.
+   */
+  data: Readonly<Ref<V>>;
   /** The recompute error of the current query, or `null`. */
   error: Readonly<Ref<NookError | null>>;
   /** `true` once the current query has delivered its first snapshot. */
@@ -26,9 +36,20 @@ export interface UseLiveResult<T> {
  * A recompute error ends a query: it lands in `error` while `data` keeps the
  * last snapshot. The error belongs to that query, so it is cleared as soon as
  * a dependency change creates a new one.
+ *
+ * Works with every kind of live query: `data` holds the documents of a
+ * `live()`, the document or `null` of a `liveOne()`, the number of a
+ * `liveCount()`. When `source` can return no query, a `liveOne` or
+ * `liveCount` result type also includes `[]` (the no-query value).
  */
-export function useLive<T>(source: () => LiveQuery<T> | null | undefined): UseLiveResult<T> {
-  const data = shallowRef<T[]>([]);
+export function useLive<T, V = T[]>(source: () => LiveQuery<T, V>): UseLiveResult<T, V>;
+export function useLive<T, V = T[]>(
+  source: () => LiveQuery<T, V> | null | undefined,
+): UseLiveResult<T, LiveIdleValue<V>>;
+export function useLive<T, V>(
+  source: () => LiveQuery<T, V> | null | undefined,
+): UseLiveResult<T, V | []> {
+  const data = shallowRef<V | []>([]);
   const error = shallowRef<NookError | null>(null);
   const ready = shallowRef(false);
 
@@ -43,7 +64,7 @@ export function useLive<T>(source: () => LiveQuery<T> | null | undefined): UseLi
       }
       data.value = lq.value;
       const off = lq.subscribe(
-        (snapshot: T[]) => {
+        (snapshot: V) => {
           data.value = snapshot;
           ready.value = true;
         },

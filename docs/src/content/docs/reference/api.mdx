@@ -130,7 +130,9 @@ interface Collection<Doc> {
   update(filter: Filter<Doc>, ops: UpdateOps<Doc>): Promise<number>;  // every match, atomic; returns matches
   upsert(doc: Partial<Doc>): Promise<'inserted' | 'replaced'>;        // insert, or replace the whole doc
   delete(filter?: Filter<Doc>): Promise<number>;                      // every match
-  live(filter?: Filter<Doc>, options?: QueryOptions): LiveQuery<Doc>;
+  live(filter?: Filter<Doc>, options?: QueryOptions): LiveQuery<Doc>;            // Doc[]
+  liveOne(idOrFilter: string | Filter<Doc>, options?: QueryOptions): LiveQuery<Doc, Doc | null>;
+  liveCount(filter?: Filter<Doc>): LiveQuery<Doc, number>;
 }
 
 // { field: value }, { field: { $op: operand } }, { $or: [...] }, { $and: [...] },
@@ -175,18 +177,22 @@ s.collection(fields).timestamps(options?: {
 
 `Filter`, `FieldOperators` and `QueryPlan` are exported type names (`Filter` is simplified above). The operators, the sort rules, indexes and `explain` are in the [Queries guide](/guides/queries/).
 
-## `LiveQuery<Doc>`
+## `LiveQuery<Doc, Value>`
 
-Returned by `collection.live(...)`.
+Returned by `collection.live(...)` (`Value` is `Doc[]`, the default), `collection.liveOne(...)` (`Doc | null`) and `collection.liveCount(...)` (`number`).
 
 ```ts
-class LiveQuery<Doc> {
-  readonly value: Doc[];                                          // [] until the first snapshot
-  subscribe(next: (docs: Doc[]) => void, onError?: (e: NookError) => void): () => void;
-  [Symbol.asyncIterator](): AsyncIterator<Doc[]>;
+class LiveQuery<Doc, Value = Doc[]> {
+  readonly value: Value;                                          // [] / null / 0 until the first snapshot
+  readonly kind: 'list' | 'one' | 'count';
+  ready(): Promise<void>;                                         // resolves once the first snapshot is in
+  subscribe(next: (value: Value) => void, onError?: (e: NookError) => void): () => void;
+  [Symbol.asyncIterator](): AsyncIterator<Value>;
   dispose(): void;
 }
 ```
+
+`liveOne(id)` follows the document with that id, `liveOne(filter, options)` the first match after sort and offset; anything other than a string or a filter object throws `NookInvalidArgError`. `liveCount` is counted in the core and emits only when the number changes. See [Reactive: live()](/guides/reactive-live/#kinds-and-placeholders).
 
 ## Other packages
 

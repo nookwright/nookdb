@@ -21,7 +21,7 @@ function AdminList({ db }) {
 }
 ```
 
-The hook re-renders whenever a committed write touches a matching document. See https://nookdb.pages.dev/reference/react.
+The hook re-renders whenever a committed write touches a matching document. It also takes `liveOne` and `liveCount` queries: `useLive(() => db.users.liveCount(), [db])` returns a number (`0` until the first snapshot), and a `liveOne` query the document or `null`. See https://nookdb.pages.dev/reference/react.
 
 ## License
 

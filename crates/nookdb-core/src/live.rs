@@ -9,7 +9,9 @@
 //! via the authoritative `Collection` query path, and emits a JSON
 //! envelope through `EmitSink` only when it differs from the last one
 //! the subscription delivered, so a commit that leaves a query's result
-//! unchanged emits nothing. Coalescing is the natural consequence of
+//! unchanged emits nothing. A subscription is one of three [`LiveKind`]s:
+//! the matching documents (`List`), the first match or `null` (`One`), or
+//! the number of matches (`Count`, computed without shipping documents). Coalescing is the natural consequence of
 //! draining the dirty set before recompute + the fresh MVCC read always
 //! observing the latest committed state.
 use std::collections::{BTreeSet, HashMap};
@@ -44,10 +46,61 @@ pub trait EmitSink: Send + Sync {
     fn is_closed(&self) -> bool;
 }
 
-struct LiveSub {
+/// What a live subscription computes, and so the shape of the `value` in
+/// its envelopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum LiveKind {
+    /// Every matching document, after sort / offset / limit: a JSON array.
+    #[default]
+    List,
+    /// The first matching document after sort / offset, or `null`.
+    One,
+    /// The number of matching documents: a JSON number. Documents are
+    /// only decoded when the filter cannot be answered from the index or
+    /// the id alone.
+    Count,
+}
+
+impl LiveKind {
+    /// Parses the wire name (`"list"`, `"one"`, `"count"`).
+    ///
+    /// # Errors
+    ///
+    /// `NookError::InvalidArg` for any other name.
+    pub fn parse(name: &str) -> Result<Self, crate::error::NookError> {
+        match name {
+            "list" => Ok(Self::List),
+            "one" => Ok(Self::One),
+            "count" => Ok(Self::Count),
+            other => Err(crate::error::NookError::InvalidArg {
+                msg: format!("unknown live query kind '{other}' (expected list, one or count)"),
+            }),
+        }
+    }
+
+    /// The wire name of this kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::One => "one",
+            Self::Count => "count",
+        }
+    }
+}
+
+/// The query a subscription recomputes.
+#[derive(Clone)]
+struct LiveSpec {
     collection: String,
+    kind: LiveKind,
     filter: Value,
     options: crate::query::QueryOptions,
+}
+
+struct LiveSub {
+    spec: LiveSpec,
     sink: Arc<dyn EmitSink>,
     dirty: bool,
     /// `false` while `register` is still computing the initial snapshot.
@@ -99,7 +152,7 @@ impl CommitObserver for ReactiveObserver {
         let mut any = false;
         if let Ok(mut subs) = shared.subs.lock() {
             for s in subs.values_mut() {
-                if touched.contains(s.collection.as_str()) {
+                if touched.contains(s.spec.collection.as_str()) {
                     s.dirty = true;
                     any = true;
                 }
@@ -154,9 +207,22 @@ impl LiveEngine {
         })
     }
 
-    /// Registers a live query. Returns its id and the **synchronously
-    /// computed** initial snapshot envelope (so `.value` is populated
-    /// without waiting for the first commit).
+    /// Registers a [`LiveKind::List`] live query. Same as
+    /// [`register_kind`](Self::register_kind) with `LiveKind::List`.
+    #[must_use]
+    pub fn register(
+        &self,
+        collection: &str,
+        filter: Value,
+        options: crate::query::QueryOptions,
+        sink: Arc<dyn EmitSink>,
+    ) -> (SubId, String) {
+        self.register_kind(collection, LiveKind::List, filter, options, sink)
+    }
+
+    /// Registers a live query of `kind`. Returns its id and the
+    /// **synchronously computed** initial snapshot envelope (so `.value` is
+    /// populated without waiting for the first commit).
     ///
     /// The subscription is inserted into the registry *before* the initial
     /// snapshot is computed, so a commit that lands while the snapshot is
@@ -166,22 +232,26 @@ impl LiveEngine {
     /// sub stays "not ready" until the snapshot exists; if it was marked
     /// dirty meanwhile, the worker is woken to emit a fresh recompute.
     #[must_use]
-    pub fn register(
+    pub fn register_kind(
         &self,
         collection: &str,
+        kind: LiveKind,
         filter: Value,
         options: crate::query::QueryOptions,
         sink: Arc<dyn EmitSink>,
     ) -> (SubId, String) {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let (snapshot_filter, snapshot_options) = (filter.clone(), options.clone());
+        let spec = LiveSpec {
+            collection: collection.to_string(),
+            kind,
+            filter,
+            options,
+        };
         if let Ok(mut subs) = self.shared.subs.lock() {
             subs.insert(
                 id,
                 LiveSub {
-                    collection: collection.to_string(),
-                    filter,
-                    options,
+                    spec: spec.clone(),
                     sink,
                     dirty: false,
                     ready: false,
@@ -189,12 +259,7 @@ impl LiveEngine {
                 },
             );
         }
-        let initial = recompute_envelope(
-            &self.shared,
-            collection,
-            &snapshot_filter,
-            &snapshot_options,
-        );
+        let initial = recompute_envelope(&self.shared, &spec);
         #[cfg(test)]
         self.run_after_initial_snapshot_hook();
         let mut wake = false;
@@ -238,20 +303,23 @@ impl Drop for LiveEngine {
 }
 
 /// Runs the query through the authoritative `Collection` path against a
-/// fresh MVCC read and serialises the envelope. Any error becomes an
-/// `{"ok":false,"error":"[kind] message"}` envelope (the `[kind]`
-/// convention shared with the NAPI error mapping).
-fn recompute_envelope(
-    shared: &LiveShared,
-    collection: &str,
-    filter: &Value,
-    options: &crate::query::QueryOptions,
-) -> String {
+/// fresh MVCC read and serialises the envelope: `value` is a JSON array
+/// (`List`), a document or `null` (`One`), or a number (`Count`). Any error
+/// becomes an `{"ok":false,"error":"[kind] message"}` envelope (the
+/// `[kind]` convention shared with the NAPI error mapping).
+fn recompute_envelope(shared: &LiveShared, spec: &LiveSpec) -> String {
     let run = || -> Result<String, crate::error::NookError> {
-        Collection::new(&shared.db, &shared.schema, collection)?.find_json_with(filter, options)
+        let coll = Collection::new(&shared.db, &shared.schema, &spec.collection)?;
+        match spec.kind {
+            LiveKind::List => coll.find_json_with(&spec.filter, &spec.options),
+            LiveKind::One => Ok(coll
+                .find_one_json_with(&spec.filter, &spec.options)?
+                .unwrap_or_else(|| "null".to_string())),
+            LiveKind::Count => Ok(coll.count_with(&spec.filter, &spec.options)?.to_string()),
+        }
     };
     match catch_unwind(AssertUnwindSafe(run)) {
-        Ok(Ok(docs)) => format!(r#"{{"ok":true,"value":{docs}}}"#),
+        Ok(Ok(value)) => format!(r#"{{"ok":true,"value":{value}}}"#),
         Ok(Err(e)) => serde_json::json!({
             "ok": false,
             "error": format!("[{}] {}", e.kind().as_str(), e)
@@ -265,15 +333,8 @@ fn recompute_envelope(
     }
 }
 
-/// One dirty subscription snapshotted for lock-free recompute:
-/// `(id, collection, filter, options, sink)`.
-type WorkItem = (
-    u64,
-    String,
-    Value,
-    crate::query::QueryOptions,
-    Arc<dyn EmitSink>,
-);
+/// One dirty subscription snapshotted for lock-free recompute.
+type WorkItem = (u64, LiveSpec, Arc<dyn EmitSink>);
 
 fn worker_loop(shared: &LiveShared) {
     loop {
@@ -304,18 +365,12 @@ fn worker_loop(shared: &LiveShared) {
                 .filter(|(_, s)| s.dirty && s.ready)
                 .map(|(id, s)| {
                     s.dirty = false;
-                    (
-                        *id,
-                        s.collection.clone(),
-                        s.filter.clone(),
-                        s.options.clone(),
-                        s.sink.clone(),
-                    )
+                    (*id, s.spec.clone(), s.sink.clone())
                 })
                 .collect()
         };
         let mut dead: BTreeSet<u64> = BTreeSet::new();
-        for (id, collection, filter, options, sink) in work {
+        for (id, spec, sink) in work {
             if sink.is_closed() {
                 dead.insert(id);
                 continue;
@@ -324,7 +379,7 @@ fn worker_loop(shared: &LiveShared) {
             if shared.subs.lock().map_or(true, |s| !s.contains_key(&id)) {
                 continue;
             }
-            let env = recompute_envelope(shared, &collection, &filter, &options);
+            let env = recompute_envelope(shared, &spec);
             // Deliver only a changed result. This worker is the only writer
             // of `last` once a sub is ready, so the comparison is not racy.
             let changed = shared.subs.lock().is_ok_and(|mut subs| {
@@ -690,6 +745,145 @@ mod tests {
                 "final coalesced snapshot must contain id {i} (saw: {last})"
             );
         }
+    }
+
+    fn value_of(envelope: &str) -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_str(envelope).unwrap();
+        assert_eq!(v["ok"], true, "not a snapshot: {envelope}");
+        v["value"].clone()
+    }
+
+    fn last_value(sink: &VecSink) -> Option<serde_json::Value> {
+        sink.0.lock().unwrap().last().map(|s| value_of(s))
+    }
+
+    #[test]
+    fn live_kind_parses_its_wire_names_and_rejects_others() {
+        for kind in [LiveKind::List, LiveKind::One, LiveKind::Count] {
+            assert_eq!(LiveKind::parse(kind.as_str()).unwrap(), kind);
+        }
+        let err = LiveKind::parse("many").unwrap_err();
+        assert_eq!(err.kind().as_str(), "invalid_arg");
+    }
+
+    #[test]
+    fn a_one_subscription_tracks_the_first_match_and_becomes_null_on_delete() {
+        let (_d, db, ir) = setup();
+        insert(&db, &ir, &serde_json::json!({"id":"a","role":"admin"}));
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let sink = Arc::new(VecSink::default());
+        let (_s, initial) = engine.register_kind(
+            "u",
+            LiveKind::One,
+            serde_json::json!({"id":"a"}),
+            crate::query::QueryOptions::default(),
+            sink.clone(),
+        );
+        assert_eq!(value_of(&initial)["role"], "admin");
+
+        crate::collection::Collection::new(&db, &ir, "u")
+            .unwrap()
+            .delete(&serde_json::json!({"id":"a"}))
+            .unwrap();
+        wait_until(|| last_value(&sink) == Some(serde_json::Value::Null));
+    }
+
+    #[test]
+    fn a_one_subscription_honors_sort_and_ignores_changes_behind_the_first_match() {
+        let (_d, db, ir) = setup();
+        insert(&db, &ir, &serde_json::json!({"id":"b","role":"user","n":2}));
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let sink = Arc::new(VecSink::default());
+        let opts = crate::query::QueryOptions::parse(Some(r#"{"sort":[["n","asc"]]}"#)).unwrap();
+        let (_s, initial) = engine.register_kind(
+            "u",
+            LiveKind::One,
+            serde_json::json!({}),
+            opts,
+            sink.clone(),
+        );
+        assert_eq!(value_of(&initial)["id"], "b");
+        // Sorts after the current first match: the result is unchanged.
+        insert(&db, &ir, &serde_json::json!({"id":"c","role":"user","n":5}));
+        // Sorts first: the result changes.
+        insert(&db, &ir, &serde_json::json!({"id":"a","role":"user","n":1}));
+        wait_until(|| !sink.0.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        let got = sink.0.lock().unwrap().clone();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(value_of(&got[0])["id"], "a");
+    }
+
+    #[test]
+    fn a_one_subscription_with_no_match_starts_as_null() {
+        let (_d, db, ir) = setup();
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let sink = Arc::new(VecSink::default());
+        let (_s, initial) = engine.register_kind(
+            "u",
+            LiveKind::One,
+            serde_json::json!({"id":"missing"}),
+            crate::query::QueryOptions::default(),
+            sink.clone(),
+        );
+        assert_eq!(value_of(&initial), serde_json::Value::Null);
+        insert(&db, &ir, &serde_json::json!({"id":"missing","role":"user"}));
+        wait_until(|| last_value(&sink).is_some_and(|v| v["id"] == "missing"));
+    }
+
+    #[test]
+    fn a_count_subscription_emits_a_number_only_when_the_count_changes() {
+        let (_d, db, ir) = setup();
+        crate::index::sync_indexes(&db, &ir).unwrap();
+        insert(&db, &ir, &serde_json::json!({"id":"a1","role":"admin"}));
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let sink = Arc::new(VecSink::default());
+        let (_s, initial) = engine.register_kind(
+            "u",
+            LiveKind::Count,
+            serde_json::json!({"role":"admin"}),
+            crate::query::QueryOptions::default(),
+            sink.clone(),
+        );
+        assert_eq!(initial, r#"{"ok":true,"value":1}"#);
+        // Same collection, count unchanged.
+        insert(&db, &ir, &serde_json::json!({"id":"u1","role":"user"}));
+        // An admin's other field changes: still one admin.
+        crate::collection::Collection::new(&db, &ir, "u")
+            .unwrap()
+            .update(
+                &serde_json::json!({"id":"a1"}),
+                &serde_json::json!({"$set":{"n":4}}),
+            )
+            .unwrap();
+        insert(&db, &ir, &serde_json::json!({"id":"a2","role":"admin"}));
+        wait_until(|| !sink.0.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        let got = sink.0.lock().unwrap().clone();
+        assert_eq!(got, vec![r#"{"ok":true,"value":2}"#.to_string()]);
+    }
+
+    #[test]
+    fn a_count_subscription_does_not_decode_documents() {
+        let (_d, db, ir) = setup();
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let count = Arc::new(VecSink::default());
+        let (_c, initial) = engine.register_kind(
+            "u",
+            LiveKind::Count,
+            serde_json::json!({}),
+            crate::query::QueryOptions::default(),
+            count.clone(),
+        );
+        assert_eq!(value_of(&initial), 0);
+        // A stored value that is not a document at all: a query that has to
+        // decode it fails, so a count that succeeds never decoded it.
+        db.write(|tx| tx.put("u", b"raw", b"not json")).unwrap();
+        assert!(crate::collection::Collection::new(&db, &ir, "u")
+            .unwrap()
+            .find(&serde_json::json!({"n": 1}))
+            .is_err());
+        wait_until(|| last_value(&count) == Some(serde_json::json!(1)));
     }
 
     proptest::proptest! {

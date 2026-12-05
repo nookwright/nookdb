@@ -290,7 +290,13 @@ describe('Host — authorizer arguments', () => {
       { collection: 'users', kind: 'find', filter: { role: 'admin' }, options },
       { collection: 'users', kind: 'findOne', filter: {} },
       { collection: 'users', kind: 'count', filter: {}, options: { limit: 1 } },
-      { collection: 'users', kind: 'subscribe', filter: { role: 'user' }, options: { limit: 5 } },
+      {
+        collection: 'users',
+        kind: 'subscribe',
+        filter: { role: 'user' },
+        options: { limit: 5 },
+        liveKind: 'list',
+      },
       { collection: 'users', kind: 'delete', filter: { role: 'admin' } },
     ]);
     for (const id of ['i', 'f', 'o', 'c', 's', 'd']) expect(responseFor(t, id)?.ok).toBe(true);

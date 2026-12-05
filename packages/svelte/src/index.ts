@@ -1,12 +1,17 @@
 import { derived, readable, type Readable } from 'svelte/store';
-import type { LiveQuery, NookError } from 'nookdb/schema';
+import type { LiveIdleValue, LiveQuery, NookError } from 'nookdb/schema';
 
 /**
- * A readable store of the latest snapshot (`[]` until the first one
- * arrives), with companion stores for the error and readiness of the
- * current query.
+ * A readable store of the latest snapshot, with companion stores for the
+ * error and readiness of the current query. Until the first snapshot
+ * arrives the store holds the query's placeholder (`[]`, `null` or `0`);
+ * while the factory returns no query it holds `[]`.
+ *
+ * @typeParam T - the collection's document type.
+ * @typeParam V - the query's value: `T[]` (the default) for `live()`,
+ *   `T | null` for `liveOne()`, `number` for `liveCount()`.
  */
-export interface LiveStore<T> extends Readable<T[]> {
+export interface LiveStore<T, V = T[]> extends Readable<V> {
   /** The recompute error of the current query, or `null`. */
   readonly error: Readable<NookError | null>;
   /** `true` once the current query has delivered its first snapshot. */
@@ -23,10 +28,10 @@ export type DependencyStores =
 export type DependencyValues<S> =
   S extends Readable<infer U> ? U : { [K in keyof S]: S[K] extends Readable<infer U> ? U : never };
 
-type QueryOrNone<T> = LiveQuery<T> | null | undefined;
+type QueryOrNone<T, V> = LiveQuery<T, V> | null | undefined;
 
-interface LiveState<T> {
-  data: T[];
+interface LiveState<V> {
+  data: V | [];
   error: NookError | null;
   ready: boolean;
 }
@@ -46,27 +51,42 @@ interface LiveState<T> {
  * A recompute error ends a query: it lands in `error` while the store keeps
  * the last snapshot. The error belongs to that query, so it is cleared as
  * soon as a dependency change creates a new one.
+ *
+ * Works with every kind of live query: the store holds the documents of a
+ * `live()`, the document or `null` of a `liveOne()`, the number of a
+ * `liveCount()`. When the factory can return no query, a `liveOne` or
+ * `liveCount` store's type also includes `[]` (the no-query value).
  */
-export function liveStore<T>(factory: () => QueryOrNone<T>): LiveStore<T>;
-export function liveStore<S extends DependencyStores, T>(
+export function liveStore<T, V = T[]>(factory: () => LiveQuery<T, V>): LiveStore<T, V>;
+export function liveStore<T, V = T[]>(
+  factory: () => QueryOrNone<T, V>,
+): LiveStore<T, LiveIdleValue<V>>;
+export function liveStore<S extends DependencyStores, T, V = T[]>(
   deps: S,
-  factory: (values: DependencyValues<S>) => QueryOrNone<T>,
-): LiveStore<T>;
-export function liveStore<T>(
-  depsOrFactory: DependencyStores | (() => QueryOrNone<T>),
-  maybeFactory?: (values: unknown) => QueryOrNone<T>,
-): LiveStore<T> {
-  const idle: LiveState<T> = { data: [], error: null, ready: false };
+  factory: (values: DependencyValues<S>) => LiveQuery<T, V>,
+): LiveStore<T, V>;
+export function liveStore<S extends DependencyStores, T, V = T[]>(
+  deps: S,
+  factory: (values: DependencyValues<S>) => QueryOrNone<T, V>,
+): LiveStore<T, LiveIdleValue<V>>;
+export function liveStore<T, V>(
+  depsOrFactory: DependencyStores | (() => QueryOrNone<T, V>),
+  maybeFactory?: (values: unknown) => QueryOrNone<T, V>,
+): LiveStore<T, V | []> {
+  const idle: LiveState<V> = { data: [], error: null, ready: false };
 
-  const follow = (lq: QueryOrNone<T>, set: (s: LiveState<T>) => void): (() => void) | undefined => {
+  const follow = (
+    lq: QueryOrNone<T, V>,
+    set: (s: LiveState<V>) => void,
+  ): (() => void) | undefined => {
     if (lq === null || lq === undefined) {
       set(idle);
       return undefined;
     }
-    let state: LiveState<T> = { data: lq.value, error: null, ready: false };
+    let state: LiveState<V> = { data: lq.value, error: null, ready: false };
     set(state);
     const off = lq.subscribe(
-      (snapshot: T[]) => {
+      (snapshot: V) => {
         state = { ...state, data: snapshot, ready: true };
         set(state);
       },
@@ -81,9 +101,9 @@ export function liveStore<T>(
     };
   };
 
-  let state: Readable<LiveState<T>>;
+  let state: Readable<LiveState<V>>;
   if (maybeFactory === undefined) {
-    const factory = depsOrFactory as () => QueryOrNone<T>;
+    const factory = depsOrFactory as () => QueryOrNone<T, V>;
     state = readable(idle, (set) => follow(factory(), set));
   } else {
     const deps = depsOrFactory as Readable<unknown>;
@@ -91,7 +111,7 @@ export function liveStore<T>(
     // the returned cleanup before every rerun and after the last unsubscribe.
     state = derived(
       deps,
-      (values: unknown, set: (s: LiveState<T>) => void) => follow(maybeFactory(values), set),
+      (values: unknown, set: (s: LiveState<V>) => void) => follow(maybeFactory(values), set),
       idle,
     );
   }
