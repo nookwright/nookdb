@@ -12,7 +12,7 @@
  */
 
 export { s, toDescriptor } from './schema/s.js';
-export type { AnyBuilder, DocOf } from './schema/s.js';
+export type { AnyBuilder, DocOf, TimestampsOptions } from './schema/s.js';
 export { assertCollectionNamesAllowed, RESERVED_COLLECTION_NAMES } from './database.js';
 export type {
   Migration,

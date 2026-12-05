@@ -158,7 +158,7 @@ nookdb import ./app.db users.json --collection users --schema ./schema.mjs --mod
 ```
 
 Options:
-- `--schema <module>` — required. Each record goes through the typed API, so it is checked exactly like an `insert` from your app: required fields, types, `min`/`max`, enum values, unique indexes. Ids and `.default(...)` values are filled in when a record leaves them out.
+- `--schema <module>` — required. Each record goes through the typed API, so it is checked exactly like an `insert` from your app: required fields, types, `min`/`max`, enum values, unique indexes. Ids and `.default(...)` values are filled in when a record leaves them out. In a collection with [`.timestamps()`](/guides/schema-dsl/#timestamps), a record's `createdAt` and `updatedAt` are kept, and set to the import time when it leaves them out.
 - `--format json|jsonl|csv` — defaults to the file extension (`.json`, `.jsonl` or `.ndjson`, `.csv`).
 - `--mode insert|upsert` — `insert` (the default) rejects a record whose id already exists; `upsert` replaces that document as a whole.
 - `--dry-run` — validate everything, write nothing.
@@ -179,7 +179,7 @@ The first row names the columns, in any order. Each cell is converted with the t
 | `s.enum([...])` | one of the variants, exactly |
 | `s.array(...)` | a JSON array, such as `["a","b"]` or `[1,2]` |
 
-An empty, unquoted cell means "no value": the field is set to `null` if it is `.nullable()`, and left out otherwise, so a default or a generated id applies and a missing required field is reported. A quoted empty cell (`""`) is the empty string. A column that is absent from the header is treated as empty in every row; a column for a required field without a default must be present.
+An empty, unquoted cell means "no value": the field is set to `null` if it is `.nullable()`, and left out otherwise, so a default or a generated id applies and a missing required field is reported. A quoted empty cell (`""`) is the empty string. A column that is absent from the header is treated as empty in every row; a column for a required field without a default must be present (timestamp fields need no column).
 
 A byte order mark, CRLF or LF line endings, and quoted cells containing commas, quotes or line breaks are all accepted.
 

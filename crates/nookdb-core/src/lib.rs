@@ -21,6 +21,7 @@ pub mod planner;
 pub mod query;
 pub mod schema;
 pub mod storage;
+pub mod timestamps;
 pub mod update;
 
 pub use database::Database;

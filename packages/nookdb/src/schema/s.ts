@@ -3,7 +3,7 @@
  * `SchemaIr::compile` serde contract (see `crates/nookdb-core/src/schema/ir.rs`).
  *
  * The emitted descriptor shape is:
- *   `{ [collectionName]: { idField, fields: RawField[], indexes: RawIndex[] } }`
+ *   `{ [collectionName]: { idField, fields: RawField[], indexes: RawIndex[], timestamps? } }`
  *
  * Only flags that are set/true (or min/max when provided) are included in the
  * emitted field object so that `toContainEqual` exact-matches work and Rust
@@ -37,10 +37,17 @@ interface RawField {
 /** `{ field }` for a single-field index, `{ fields }` for a composite one. */
 type RawIndex = { field: string; unique: boolean } | { fields: string[]; unique: boolean };
 
+/** The fields `.timestamps()` maintains; `null` disables one. */
+interface RawTimestamps {
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
 interface RawCollection {
   idField: string;
   fields: RawField[];
   indexes: RawIndex[];
+  timestamps?: RawTimestamps;
 }
 
 type RawDescriptor = Record<string, RawCollection>;
@@ -282,6 +289,21 @@ type IndexFields<TFields> =
   | (string & keyof TFields)
   | readonly [string & keyof TFields, ...(string & keyof TFields)[]];
 
+/** Options of {@link CollectionBuilder.timestamps}. */
+export interface TimestampsOptions<
+  C extends string | false = 'createdAt',
+  U extends string | false = 'updatedAt',
+> {
+  /** Name of the creation time field, or `false` for none (default `'createdAt'`). */
+  createdAt?: C;
+  /** Name of the modification time field, or `false` for none (default `'updatedAt'`). */
+  updatedAt?: U;
+}
+
+/** The `s.date()` fields `.timestamps()` adds: one per enabled name. */
+type TimestampFields<C, U> = (C extends string ? Record<C, DateBuilder> : Record<never, never>) &
+  (U extends string ? Record<U, DateBuilder> : Record<never, never>);
+
 /**
  * The descriptor entry for an index. A one-element list is emitted as a
  * single-field index so both spellings produce the same descriptor.
@@ -305,6 +327,7 @@ function rawIndex(fields: string | readonly string[], unique: boolean): RawIndex
 class CollectionBuilder<TFields extends Fields> {
   /** @internal */ readonly _fields: TFields;
   /** @internal */ readonly _indexes: RawIndex[];
+  /** @internal — set by {@link timestamps} */ readonly _timestamps: RawTimestamps | undefined;
 
   /**
    * Compile-time phantom: the inferred document type
@@ -316,9 +339,10 @@ class CollectionBuilder<TFields extends Fields> {
    */
   declare readonly $type: DocOf<TFields>;
 
-  constructor(fields: TFields, indexes: RawIndex[] = []) {
+  constructor(fields: TFields, indexes: RawIndex[] = [], timestamps?: RawTimestamps) {
     this._fields = fields;
     this._indexes = indexes;
+    this._timestamps = timestamps;
   }
 
   // NOTE: `.index()` / `.uniqueIndex()` only constrain the argument to
@@ -333,10 +357,11 @@ class CollectionBuilder<TFields extends Fields> {
    * next one, and a sort on its last field after equality on the others.
    */
   index(fields: IndexFields<TFields>): CollectionBuilder<TFields> {
-    return new CollectionBuilder<TFields>(this._fields, [
-      ...this._indexes,
-      rawIndex(fields, false),
-    ]);
+    return new CollectionBuilder<TFields>(
+      this._fields,
+      [...this._indexes, rawIndex(fields, false)],
+      this._timestamps,
+    );
   }
 
   /**
@@ -344,10 +369,53 @@ class CollectionBuilder<TFields extends Fields> {
    * (or, for a composite index, the same combination of values).
    */
   uniqueIndex(fields: IndexFields<TFields>): CollectionBuilder<TFields> {
-    return new CollectionBuilder<TFields>(this._fields, [
-      ...this._indexes,
-      rawIndex(fields, true),
-    ]);
+    return new CollectionBuilder<TFields>(
+      this._fields,
+      [...this._indexes, rawIndex(fields, true)],
+      this._timestamps,
+    );
+  }
+
+  /**
+   * Adds `createdAt` and `updatedAt` fields that the database fills in on
+   * every write: both are set when a document is inserted, and `updatedAt`
+   * is refreshed whenever an update or upsert changes it. Values are
+   * ISO-8601 strings, like `s.date()`, and the fields can be indexed
+   * (`.timestamps().index('updatedAt')`).
+   *
+   * Rename a field with `{ createdAt: 'created' }`, or leave it out with
+   * `{ updatedAt: false }`.
+   */
+  timestamps<C extends string | false = 'createdAt', U extends string | false = 'updatedAt'>(
+    options: TimestampsOptions<C, U> = {},
+  ): CollectionBuilder<Simplify<TFields & TimestampFields<C, U>>> {
+    const createdAt = options.createdAt ?? 'createdAt';
+    const updatedAt = options.updatedAt ?? 'updatedAt';
+    const fail = (why: string): never => {
+      throw new Error(`s.collection(...).timestamps(): ${why}`);
+    };
+    if (this._timestamps !== undefined) fail('already called on this collection');
+    if (createdAt === false && updatedAt === false) fail('both fields are disabled');
+    if (createdAt === updatedAt)
+      fail(`createdAt and updatedAt are both named '${String(createdAt)}'`);
+    const fields: Fields = { ...this._fields };
+    const names: readonly (string | false)[] = [createdAt, updatedAt];
+    for (const name of names) {
+      if (name === false) continue;
+      if (typeof name !== 'string' || name === '') fail('a field name must be a non-empty string');
+      if (Object.prototype.hasOwnProperty.call(fields, name)) {
+        fail(`the collection already has a field named '${name}'`);
+      }
+      fields[name] = new DateBuilder();
+    }
+    return new CollectionBuilder(
+      fields as Simplify<TFields & TimestampFields<C, U>>,
+      this._indexes,
+      {
+        createdAt: createdAt === false ? null : createdAt,
+        updatedAt: updatedAt === false ? null : updatedAt,
+      },
+    );
   }
 }
 
@@ -481,6 +549,7 @@ export function toDescriptor<S extends Record<string, CollectionBuilder<Fields>>
       fields,
       indexes: coll._indexes,
     };
+    if (coll._timestamps !== undefined) descriptor[collName].timestamps = coll._timestamps;
   }
 
   return JSON.stringify(descriptor);
@@ -529,10 +598,7 @@ type _CanonicalDoc = (typeof _liveCanonical)['users']['$type'];
 // asserts the same shape against the literal `s.*` chain.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type _InferenceGuard = AssertTrue<
-  Equals<
-    _CanonicalDoc,
-    { id: string; email: string; role: 'admin' | 'user'; age?: number }
-  >
+  Equals<_CanonicalDoc, { id: string; email: string; role: 'admin' | 'user'; age?: number }>
 >;
 
 // `s.date()` infers `string` (ISO-8601), matching what reads return — not
@@ -545,6 +611,23 @@ const _liveDates = {
     days: s.array(s.date()),
   }),
 };
+
+// `.timestamps()` adds required `string` fields, renamed or left out on request.
+const _liveTimestamps = {
+  posts: s.collection({ id: s.id(), title: s.string() }).timestamps().index('updatedAt'),
+  notes: s.collection({ id: s.id() }).timestamps({ createdAt: 'created', updatedAt: false }),
+};
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _TimestampsInferenceGuard = AssertTrue<
+  Equals<
+    [(typeof _liveTimestamps)['posts']['$type'], (typeof _liveTimestamps)['notes']['$type']],
+    [
+      { id: string; title: string; createdAt: string; updatedAt: string },
+      { id: string; created: string },
+    ]
+  >
+>;
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type _DateInferenceGuard = AssertTrue<

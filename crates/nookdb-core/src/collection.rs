@@ -1,4 +1,6 @@
 //! Typed CRUD/query composing validate + doc codec + index + storage.
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use crate::codec::doc::{encode_document, IdentityCodec, ValueCodec};
@@ -13,6 +15,7 @@ use crate::query::{QueryOptions, SortDir};
 use crate::schema::ir::{CollectionIr, SchemaIr};
 use crate::schema::validate::validate_document;
 use crate::storage::{Entry, ReadTx, WriteTx};
+use crate::timestamps::Clock;
 
 mod replace;
 pub use replace::UpsertOutcome;
@@ -167,6 +170,10 @@ impl Explain {
     }
 }
 
+/// A document ready to be stored by an insert: the document as stored
+/// (timestamps filled in), its id bytes and its encoded bytes.
+type PreparedInsert<'d> = (Cow<'d, Value>, Vec<u8>, Vec<u8>);
+
 /// A typed handle to one collection.
 ///
 /// Validates, stores, and maintains secondary indexes for documents,
@@ -182,6 +189,8 @@ pub struct Collection<'a> {
     /// so an external crate can later inject an alternate codec without
     /// changing this type's shape.
     codec: Box<dyn ValueCodec>,
+    /// Source of the current time for the collection's timestamps.
+    clock: Clock,
 }
 
 impl<'a> Collection<'a> {
@@ -200,7 +209,26 @@ impl<'a> Collection<'a> {
             ir,
             name: name.to_string(),
             codec: Box::new(IdentityCodec),
+            clock: Clock::system(),
         })
+    }
+
+    /// Uses `clock` instead of the system clock for the collection's
+    /// timestamps (see [`crate::timestamps`]). Meant for tests that need
+    /// predictable values.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// The instant one write call stamps its documents with, or `None` when
+    /// the collection keeps no timestamps.
+    pub(crate) fn write_time(&self) -> Option<String> {
+        self.ir
+            .timestamps
+            .is_enabled()
+            .then(|| self.clock.now_iso8601())
     }
 
     /// Extracts the id-field value as a string slice.
@@ -770,13 +798,27 @@ impl<'a> Collection<'a> {
         Ok(id.as_bytes().to_vec())
     }
 
-    /// Validates `doc` and encodes it for storage, returning its id bytes
-    /// and its stored bytes.
-    fn prepare_insert(&self, doc: &Value) -> Result<(Vec<u8>, Vec<u8>), NookError> {
-        validate_document(self.ir, doc)?;
-        let id = self.checked_id(doc)?;
-        let bytes = encode_document(self.ir, doc, self.codec.as_ref())?;
-        Ok((id, bytes))
+    /// `doc` with the timestamps an insert at `now` gives it (see
+    /// [`crate::timestamps`]); `doc` itself when `now` is `None`.
+    pub(crate) fn stamp_insert<'d>(&self, doc: &'d Value, now: Option<&str>) -> Cow<'d, Value> {
+        now.map_or(Cow::Borrowed(doc), |now| {
+            self.ir.timestamps.stamp_insert(doc, now)
+        })
+    }
+
+    /// Stamps `doc` for an insert at `now`, validates it and encodes it for
+    /// storage, returning the stored document, its id bytes and its stored
+    /// bytes.
+    fn prepare_insert<'d>(
+        &self,
+        doc: &'d Value,
+        now: Option<&str>,
+    ) -> Result<PreparedInsert<'d>, NookError> {
+        let doc = self.stamp_insert(doc, now);
+        validate_document(self.ir, &doc)?;
+        let id = self.checked_id(&doc)?;
+        let bytes = encode_document(self.ir, &doc, self.codec.as_ref())?;
+        Ok((doc, id, bytes))
     }
 
     /// Validates `doc`, stores it, and maintains every secondary index
@@ -796,9 +838,9 @@ impl<'a> Collection<'a> {
     ///   written.
     /// - storage errors propagated from the write transaction.
     pub fn insert(&self, doc: &Value) -> Result<(), NookError> {
-        let (id, bytes) = self.prepare_insert(doc)?;
+        let (doc, id, bytes) = self.prepare_insert(doc, self.write_time().as_deref())?;
         self.db
-            .write(|tx| self.insert_validated_in_tx(tx, doc, &id, &bytes))
+            .write(|tx| self.insert_validated_in_tx(tx, &doc, &id, &bytes))
     }
 
     /// Performs the in-txn write portion of [`Self::insert`] against the
@@ -853,8 +895,8 @@ impl<'a> Collection<'a> {
     ///
     /// Same as [`Self::insert`].
     pub fn insert_in_tx(&self, tx: &mut WriteTx<'_>, doc: &Value) -> Result<(), NookError> {
-        let (id, bytes) = self.prepare_insert(doc)?;
-        self.insert_validated_in_tx(tx, doc, &id, &bytes)
+        let (doc, id, bytes) = self.prepare_insert(doc, self.write_time().as_deref())?;
+        self.insert_validated_in_tx(tx, &doc, &id, &bytes)
     }
 
     /// Inserts every document of `docs` in one write transaction (one
@@ -863,7 +905,7 @@ impl<'a> Collection<'a> {
     /// or used by an earlier document of the batch, is a conflict.
     ///
     /// Returns the number of documents inserted (`docs.len()`). An empty
-    /// batch writes nothing.
+    /// batch writes nothing. Timestamps are the same for the whole batch.
     ///
     /// # Errors
     ///
@@ -892,8 +934,11 @@ impl<'a> Collection<'a> {
         tx: &mut WriteTx<'_>,
         docs: &[Value],
     ) -> Result<usize, NookError> {
+        let now = self.write_time();
         for (i, doc) in docs.iter().enumerate() {
-            self.insert_in_tx(tx, doc).map_err(|e| e.in_document(i))?;
+            self.prepare_insert(doc, now.as_deref())
+                .and_then(|(doc, id, bytes)| self.insert_validated_in_tx(tx, &doc, &id, &bytes))
+                .map_err(|e| e.in_document(i))?;
         }
         Ok(docs.len())
     }

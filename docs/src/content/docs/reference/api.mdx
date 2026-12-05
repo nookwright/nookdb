@@ -46,6 +46,7 @@ import type {
   QueryOptions, SortKey,      // sort / limit / offset
   TxProxy, TxCollection,      // what db.transaction(cb) passes to cb
   UpdateOps, UpdateOperators, UpdatePatch, UpsertResult, // update / upsert arguments and result
+  TimestampsOptions,          // .timestamps({ createdAt?, updatedAt? })
   Migration, MigrationStatus, // open(path, { schema, migrations })
   BackupStats, RestoreOptions, RestoreStats,
 } from 'nookdb';
@@ -141,6 +142,15 @@ interface QueryOptions {
   offset?: number;
 }
 type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
+```
+
+In a collection declared with `.timestamps()`, `insert`, `insertMany`, `update` and `upsert` fill in `createdAt` and `updatedAt`; an update cannot change `createdAt` or set `updatedAt`. See [Timestamps](/guides/schema-dsl/#timestamps).
+
+```ts
+s.collection(fields).timestamps(options?: {
+  createdAt?: string | false;   // field name, default 'createdAt'; false leaves it out
+  updatedAt?: string | false;   // field name, default 'updatedAt'; false leaves it out
+});
 ```
 
 `insertMany` writes every document or none, in one durable commit. When it rejects, the error's `index` property is the position of the first failing document. See [Insert many](/guides/queries/#insert-many).

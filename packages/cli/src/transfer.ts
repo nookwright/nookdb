@@ -44,6 +44,8 @@ interface CollectionView {
     | { field: string; unique: boolean }
     | { fields: string[]; unique: boolean }
   )[];
+  /** Set by `.timestamps()`: the fields the database fills in. */
+  readonly _timestamps?: { createdAt: string | null; updatedAt: string | null };
 }
 
 export interface FieldInfo {
@@ -51,6 +53,7 @@ export interface FieldInfo {
   type: string;
   optional: boolean;
   nullable: boolean;
+  /** Filled in when absent: a `.default()` or a `.timestamps()` field. */
   hasDefault: boolean;
   variants: readonly string[] | undefined;
 }
@@ -76,12 +79,13 @@ export function collectionInfo(
   if (builder?._fields === undefined) {
     throw new Error(`[invalid_arg] the schema in ${moduleFile} has no collection "${name}"`);
   }
+  const stamped = [builder._timestamps?.createdAt, builder._timestamps?.updatedAt];
   const fields: FieldInfo[] = Object.entries(builder._fields).map(([fieldName, b]) => ({
     name: fieldName,
     type: b._state.type,
     optional: b._state.optional === true,
     nullable: b._state.nullable === true,
-    hasDefault: b._state.defaultVal !== undefined,
+    hasDefault: b._state.defaultVal !== undefined || stamped.includes(fieldName),
     variants: b._state.variants,
   }));
   const id = fields.find((f) => f.type === 'id');

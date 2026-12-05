@@ -7,6 +7,8 @@
 //! all inside one write transaction. Any failure rolls the whole operation
 //! back.
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::Collection;
@@ -46,7 +48,9 @@ impl Collection<'_> {
     /// result, unique-index conflict, id change), nothing is written.
     ///
     /// Returns the number of matching documents. A document the update
-    /// leaves unchanged is counted but not rewritten.
+    /// leaves unchanged is counted but not rewritten (its timestamps stay
+    /// as they are). In a collection with timestamps every rewritten
+    /// document gets the same updated time (see [`crate::timestamps`]).
     ///
     /// # Errors
     ///
@@ -54,7 +58,8 @@ impl Collection<'_> {
     ///   [`UpdateSpec::parse`]), or an operator that does not fit a stored
     ///   value (e.g. `$inc` on a non-number).
     /// - `NookError::Schema` — an unknown field, a result that fails schema
-    ///   validation, or an attempt to change the id field.
+    ///   validation, an attempt to change the id field or a set created
+    ///   timestamp, or to set the updated timestamp.
     /// - `NookError::Conflict` — a result collides on a unique index.
     /// - storage errors propagated from the write transaction.
     pub fn update(&self, filter: &Value, ops: &Value) -> Result<usize, NookError> {
@@ -89,10 +94,15 @@ impl Collection<'_> {
         filter: &Value,
         spec: &UpdateSpec,
     ) -> Result<usize, NookError> {
+        let now = self.write_time();
         let matched = self.find_from(&*tx, filter, &QueryOptions::default())?;
         for old in &matched {
             let new = spec.apply(old, &self.ir.id_field)?;
-            if new != *old {
+            let new = match now.as_deref() {
+                Some(now) => self.ir.timestamps.stamp_update(old, new, now)?,
+                None => (new != *old).then_some(new),
+            };
+            if let Some(new) = new {
                 self.replace_in_tx(tx, old, &new)?;
             }
         }
@@ -103,13 +113,23 @@ impl Collection<'_> {
     /// stored document with `doc` as a whole. One write transaction;
     /// validated and index-maintained like [`Self::insert`].
     ///
+    /// In a collection with timestamps, an insert stamps `doc` like
+    /// [`Self::insert`]; a replacement keeps the stored created time,
+    /// ignores a supplied updated time and sets it to now, unless the
+    /// replacement changes nothing (see [`crate::timestamps`]).
+    ///
     /// # Errors
     ///
-    /// As [`Self::insert`], except that an existing id is not a conflict.
+    /// As [`Self::insert`], except that an existing id is not a conflict;
+    /// also `NookError::Schema` when a replacement gives the created
+    /// timestamp a value other than the stored one.
     pub fn upsert(&self, doc: &Value) -> Result<UpsertOutcome, NookError> {
-        validate_document(self.ir, doc)?;
-        self.checked_id(doc)?;
-        self.db.write(|tx| self.upsert_in_tx(tx, doc))
+        let now = self.write_time();
+        // Fail before taking the writer slot when `doc` cannot be valid.
+        let stamped = self.stamp_insert(doc, now.as_deref());
+        validate_document(self.ir, &stamped)?;
+        self.checked_id(&stamped)?;
+        self.db.write(|tx| self.upsert_at(tx, doc, now.as_deref()))
     }
 
     /// Variant of [`Self::upsert`] that runs inside the caller-supplied
@@ -124,18 +144,38 @@ impl Collection<'_> {
         tx: &mut WriteTx<'_>,
         doc: &Value,
     ) -> Result<UpsertOutcome, NookError> {
-        validate_document(self.ir, doc)?;
-        let id = self.checked_id(doc)?;
+        self.upsert_at(tx, doc, self.write_time().as_deref())
+    }
+
+    /// [`Self::upsert_in_tx`] with timestamps taken at `now` (`None` when
+    /// the collection keeps none).
+    fn upsert_at(
+        &self,
+        tx: &mut WriteTx<'_>,
+        doc: &Value,
+        now: Option<&str>,
+    ) -> Result<UpsertOutcome, NookError> {
+        let inserted = self.stamp_insert(doc, now);
+        validate_document(self.ir, &inserted)?;
+        let id = self.checked_id(&inserted)?;
         match tx.get(&self.name, &id)? {
             None => {
-                let bytes = encode_document(self.ir, doc, self.codec.as_ref())?;
-                self.insert_validated_in_tx(tx, doc, &id, &bytes)?;
+                let bytes = encode_document(self.ir, &inserted, self.codec.as_ref())?;
+                self.insert_validated_in_tx(tx, &inserted, &id, &bytes)?;
                 Ok(UpsertOutcome::Inserted)
             }
             Some(stored) => {
                 let old = self.decode(&stored)?;
-                if old != *doc {
-                    self.replace_in_tx(tx, &old, doc)?;
+                let new = match now {
+                    Some(now) => self
+                        .ir
+                        .timestamps
+                        .stamp_replace(&old, doc, now)?
+                        .map(Cow::Owned),
+                    None => (old != *doc).then_some(Cow::Borrowed(doc)),
+                };
+                if let Some(new) = new {
+                    self.replace_in_tx(tx, &old, &new)?;
                 }
                 Ok(UpsertOutcome::Replaced)
             }

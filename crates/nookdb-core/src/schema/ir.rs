@@ -90,6 +90,29 @@ impl IndexIr {
     }
 }
 
+/// The fields a collection's timestamps are written to (see
+/// [`crate::timestamps`]). Both `None` when the collection keeps no
+/// timestamps.
+///
+/// Each named field is a declared, required, non-null `date` field, so it
+/// is validated, hashed and indexable like any other field; the core fills
+/// its value on every write.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TimestampsIr {
+    /// Field set once, when the document is first stored.
+    pub created_at: Option<String>,
+    /// Field set whenever the stored document changes.
+    pub updated_at: Option<String>,
+}
+
+impl TimestampsIr {
+    /// `true` when the collection keeps at least one timestamp.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        self.created_at.is_some() || self.updated_at.is_some()
+    }
+}
+
 /// Compiled representation of one collection in the schema.
 #[derive(Debug, Clone)]
 pub struct CollectionIr {
@@ -99,6 +122,8 @@ pub struct CollectionIr {
     pub fields: Vec<FieldIr>,
     /// Secondary indexes defined on this collection.
     pub indexes: Vec<IndexIr>,
+    /// Fields the core maintains as creation / modification timestamps.
+    pub timestamps: TimestampsIr,
 }
 
 impl CollectionIr {
@@ -160,6 +185,16 @@ struct RawIndex {
     unique: bool,
 }
 
+/// `{ "createdAt": name | null, "updatedAt": name | null }`: the fields a
+/// collection's timestamps are written to (`null` or absent disables one).
+#[derive(Deserialize)]
+struct RawTimestamps {
+    #[serde(default, rename = "createdAt")]
+    created_at: Option<String>,
+    #[serde(default, rename = "updatedAt")]
+    updated_at: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct RawCollection {
     #[serde(rename = "idField")]
@@ -167,6 +202,8 @@ struct RawCollection {
     fields: Vec<RawField>,
     #[serde(default)]
     indexes: Vec<RawIndex>,
+    #[serde(default)]
+    timestamps: Option<RawTimestamps>,
 }
 
 // ── SchemaIr impl ─────────────────────────────────────────────────────────────
@@ -181,7 +218,10 @@ impl SchemaIr {
     /// - a field has an unknown type string,
     /// - a collection does not contain a field whose name matches `idField`
     ///   with type `"id"`, or
-    /// - an index targets a field that is `optional`, `nullable`, or absent.
+    /// - an index targets a field that is `optional`, `nullable`, or absent,
+    ///   or
+    /// - `timestamps` names no field, the same field twice, or a field that
+    ///   is not a declared, required, non-null `date` field.
     pub fn compile(descriptor_json: &str) -> Result<Self, NookError> {
         let raw: BTreeMap<String, RawCollection> =
             serde_json::from_str(descriptor_json).map_err(|e| NookError::Schema {
@@ -203,12 +243,14 @@ impl SchemaIr {
             let fields = Self::compile_fields(&cname, &rc.fields)?;
             Self::validate_id_field(&cname, &rc.id_field, &fields)?;
             let indexes = Self::compile_indexes(&cname, &rc.indexes, &fields)?;
+            let timestamps = Self::compile_timestamps(&cname, rc.timestamps, &fields)?;
             collections.insert(
                 cname,
                 CollectionIr {
                     id_field: rc.id_field,
                     fields,
                     indexes,
+                    timestamps,
                 },
             );
         }
@@ -356,6 +398,21 @@ impl SchemaIr {
                 }
                 h.update([u8::from(i.unique)]);
             }
+
+            // Only collections that keep timestamps feed this block, so the
+            // digests of all other schemas are unchanged. A real length
+            // prefix is never `u64::MAX - 1`, so the marker cannot collide
+            // with the next collection's name.
+            let ts = &c.timestamps;
+            if ts.is_enabled() {
+                h.update((u64::MAX - 1).to_le_bytes());
+                for name in [&ts.created_at, &ts.updated_at] {
+                    h.update([u8::from(name.is_some())]);
+                    if let Some(name) = name {
+                        feed(&mut h, name.as_bytes());
+                    }
+                }
+            }
         }
 
         h.finalize().into()
@@ -490,6 +547,46 @@ impl SchemaIr {
             });
         }
         Ok(indexes)
+    }
+
+    /// Checks the `timestamps` entry of a collection: at least one field,
+    /// two distinct names, each a declared required non-null `date` field.
+    fn compile_timestamps(
+        cname: &str,
+        raw: Option<RawTimestamps>,
+        fields: &[FieldIr],
+    ) -> Result<TimestampsIr, NookError> {
+        let Some(raw) = raw else {
+            return Ok(TimestampsIr::default());
+        };
+        let ts = TimestampsIr {
+            created_at: raw.created_at,
+            updated_at: raw.updated_at,
+        };
+        let bad = |msg: String| NookError::Schema { msg };
+        if !ts.is_enabled() {
+            return Err(bad(format!(
+                "timestamps in collection {cname:?} name neither a createdAt nor an updatedAt field"
+            )));
+        }
+        if ts.created_at.is_some() && ts.created_at == ts.updated_at {
+            return Err(bad(format!(
+                "timestamps in collection {cname:?} use the same field for createdAt and updatedAt"
+            )));
+        }
+        for name in [&ts.created_at, &ts.updated_at].into_iter().flatten() {
+            let Some(f) = fields.iter().find(|f| &f.name == name) else {
+                return Err(bad(format!(
+                    "timestamp field {name:?} is not declared in collection {cname:?}"
+                )));
+            };
+            if f.ty != FieldType::Date || f.optional || f.nullable {
+                return Err(bad(format!(
+                    "timestamp field {name:?} in collection {cname:?} must be a required, non-null date field"
+                )));
+            }
+        }
+        Ok(ts)
     }
 
     /// Rejects an index component that is unknown, optional, nullable or an

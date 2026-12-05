@@ -32,7 +32,7 @@ const schema = {
 - `s.date()` — a date. Chain `.nullable()`, `.optional()`, `.default(...)`. Read [Dates](#dates) before you use one.
 - `s.enum([...] as const)` — string literal union. The literal types flow through to `$type`, not just `string`. Chain `.default(...)`.
 - `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array).
-- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`, or pass a list of fields for a [composite index](#composite-indexes). A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
+- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`, or pass a list of fields for a [composite index](#composite-indexes), and `.timestamps()` for [creation and modification times](#timestamps). A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
 
 Every write is validated against the schema. A value that breaks a constraint, and any field the schema does not declare, is rejected with a `NookSchemaError`.
 
@@ -58,6 +58,72 @@ For queries, a date is a string:
 - Sorting by a date field works for the same reason.
 
 Keep every stored date in the `toISOString()` form (UTC, with milliseconds). A string such as `2026-01-01` or one with a `+02:00` offset is accepted but does not compare in time order against the others.
+
+## Timestamps
+
+`.timestamps()` adds a `createdAt` and an `updatedAt` field that the database fills in for you:
+
+```ts
+const schema = {
+  posts: s
+    .collection({ id: s.id(), title: s.string() })
+    .timestamps()
+    .index('updatedAt'),
+};
+
+await db.posts.insert({ title: 'Hello' });
+// { id: '…', title: 'Hello', createdAt: '2026-12-06T09:30:00.000Z', updatedAt: '2026-12-06T09:30:00.000Z' }
+
+const recent = await db.posts.find({}, { sort: { updatedAt: 'desc' }, limit: 20 });
+```
+
+Both are ordinary [date](#dates) fields: ISO-8601 strings in the `toISOString()` form, typed `string` in `$type`, part of the schema the Electron bridge compares, and indexable. The one above makes "recently changed" queries read the index in order.
+
+The values are set by the database itself, so they are the same whether a write comes from the main process, an [Electron renderer](/guides/electron-bridge/), a migration or [`nookdb import`](/guides/cli/):
+
+| Write | `createdAt` | `updatedAt` |
+| --- | --- | --- |
+| `insert`, `insertMany`, `upsert` that inserts | now, unless supplied | now, unless supplied |
+| `update`, `upsert` that replaces | unchanged | now |
+| an update or upsert that changes nothing | unchanged | unchanged |
+
+- **One instant per call.** Every document written by one `insertMany` or one `update` gets the same time, and an insert sets both fields to the same value.
+- **Updates that change nothing** leave `updatedAt` alone, like the rest of the document (it is not rewritten).
+- **Supplied values on insert are kept.** They are not required (both fields are optional in the `insert` argument), but an import or a migration can pass them to keep a document's history. They are validated like any date.
+- **`createdAt` never changes.** An update that sets it to another value, or removes it, is rejected with a `NookSchemaError`.
+- **`updatedAt` is not set by hand.** An update that sets it to anything but its stored value is rejected with a `NookSchemaError`. `upsert` takes a whole document, which may be one you read earlier and still carries the old `updatedAt`, so a replacing `upsert` ignores the supplied `updatedAt` and keeps the stored `createdAt`.
+
+Rename a field, or leave one out:
+
+```ts
+s.collection({ /* … */ }).timestamps({ createdAt: 'created', updatedAt: 'modified' });
+s.collection({ /* … */ }).timestamps({ createdAt: false });   // only updatedAt
+```
+
+The collection must not already declare a field with either name. Call `.timestamps()` before `.index('updatedAt')`, since the field does not exist until then.
+
+### Adding timestamps to an existing collection
+
+Documents written before `.timestamps()` was added have neither field, and reads return them as they are. The first update that changes such a document sets `updatedAt`, and `createdAt` to the same time. If you want every document to have both fields right away, backfill them in a [migration](/guides/migrations/). `createdAt` can be set once on a document that does not have it yet:
+
+```ts
+const db = await open('./app.db', {
+  schema,
+  migrations: [
+    {
+      version: 2,
+      name: 'backfill post timestamps',
+      up: (tx) =>
+        tx.posts.update(
+          { createdAt: { $exists: false } },
+          { $set: { createdAt: '2026-01-01T00:00:00.000Z' } }, // or the best date you have
+        ),
+    },
+  ],
+});
+```
+
+The migration sets `updatedAt` to the time it runs. To use a different `createdAt` for each document, read the documents in the migration and update them one at a time.
 
 ## Indexes
 
@@ -105,6 +171,7 @@ The first `open()` of a file written by nookdb 1.x rebuilds every index once, be
 
 - **A new optional field or a new collection** just works.
 - **A new required field** is missing from documents written before it existed. Reads return them as they are.
+- **Adding `.timestamps()`** works the same way; see [Adding timestamps to an existing collection](#adding-timestamps-to-an-existing-collection).
 - **A removed field** stays in the stored documents and still comes back on reads. Updating such a document fails with a `NookSchemaError` (unknown field) until the field is gone: `update({}, { $unset: { oldField: true } } as never)` removes it (`$unset` accepts a field the schema no longer declares; the cast is needed because the field is not in the document type).
 
 To rewrite stored documents when the schema changes, write a [migration](/guides/migrations/): it runs once per database, when `open` is called, in its own transaction.
