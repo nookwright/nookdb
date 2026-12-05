@@ -111,8 +111,10 @@ struct WriteTxState {
 
 /// One op buffered inside a `WriteTxState`. Each variant carries
 /// exactly the inputs the corresponding `Collection` typed method
-/// needs; the actual decode + validate happens at commit-time so a
-/// malformed op aborts the whole txn (no partial state).
+/// needs; the actual decode + validate happens at replay time so a
+/// malformed op aborts the whole txn (no partial state). Cloned when a
+/// read inside the transaction replays the buffer speculatively.
+#[derive(Clone, PartialEq, Eq)]
 enum PendingOp {
     /// `tx.insert(collection, docJson)` — schema-validated insert.
     Insert {
@@ -120,8 +122,7 @@ enum PendingOp {
         doc_json: String,
     },
     /// `tx.deleteMany(collection, filterJson)` — schema-aware filter
-    /// delete. Count not returned eagerly (the buffered model has no
-    /// pre-commit count).
+    /// delete.
     DeleteMany {
         collection: String,
         filter_json: String,
@@ -459,50 +460,86 @@ impl JsDatabase {
     }
 
     /// Buffers a `deleteMany` op against the in-flight write txn
-    /// `txHandle`. Returns `0` eagerly — the actual delete count is
-    /// only known after the buffer is replayed at commit time. The
-    /// M5c TS surface ignores this return value for in-txn deletes.
+    /// `txHandle` and returns how many documents it removes, as seen by
+    /// the transaction so far: the buffered ops (including this one) are
+    /// replayed in a write transaction that is then discarded.
+    ///
+    /// Pass `count = false` when the caller does not need the count: the
+    /// op is then only buffered (constant time, no replay) and `0` is
+    /// returned; any error it causes surfaces at the next read or at
+    /// commit. Defaults to `true`.
+    ///
+    /// If computing the count fails, the op is removed from the buffer
+    /// again before the error is returned, so a caller that catches the
+    /// error can still commit the rest of the transaction.
     ///
     /// # Errors
     ///
     /// Returns `[transaction]` with `unknown tx handle` if the handle
-    /// is unknown.
+    /// is unknown, or the typed error of any buffered op that fails to
+    /// replay (e.g. `[conflict]` from an earlier insert, `[invalid_arg]`
+    /// from this filter).
     #[napi(js_name = "txDeleteMany")]
-    // Async signature kept for JS-surface uniformity; the body is a pure
-    // in-memory buffer push (no awaits).
-    #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn tx_delete_many(
         &self,
         tx_handle: i64,
         collection: String,
         filter_json: String,
+        count: Option<bool>,
     ) -> napi::Result<i64> {
-        let mut guard = self
-            .tx_states
-            .lock()
-            .map_err(|_| napi::Error::from_reason("[transaction] tx registry mutex poisoned"))?;
-        let state = guard
-            .get_mut(&tx_handle)
-            .ok_or_else(|| napi::Error::from_reason("[transaction] unknown tx handle"))?;
-        state.ops.push(PendingOp::DeleteMany {
+        let op = PendingOp::DeleteMany {
             collection,
             filter_json,
-        });
-        drop(guard);
-        // Count only known at commit-time; M5c keeps the buffered model
-        // simple. Read-after-write inside the same txn is M6 retrofit.
-        Ok(0)
+        };
+        // Push and copy under one lock so the replayed buffer ends with
+        // exactly this op; the guard is released before any await.
+        let (db, schema, ops) = {
+            let mut guard = self.tx_states.lock().map_err(|_| {
+                napi::Error::from_reason("[transaction] tx registry mutex poisoned")
+            })?;
+            let state = guard
+                .get_mut(&tx_handle)
+                .ok_or_else(|| napi::Error::from_reason("[transaction] unknown tx handle"))?;
+            state.ops.push(op.clone());
+            if !count.unwrap_or(true) {
+                return Ok(0);
+            }
+            let copied = (
+                state.db_arc.clone(),
+                state.schema.clone(),
+                state.ops.clone(),
+            );
+            drop(guard);
+            copied
+        };
+        let pushed_len = ops.len();
+        let result = tokio::task::spawn_blocking(move || {
+            db.write_discard(|tx| replay_ops(&db, &schema, tx, &ops))
+        })
+        .await
+        .map_err(map_join_error)?;
+        match result {
+            Ok(n) => Ok(i64::try_from(n).unwrap_or(i64::MAX)),
+            Err(e) => {
+                self.unbuffer_last_op(tx_handle, pushed_len, &op);
+                Err(map_nook_error(e))
+            }
+        }
     }
 
-    /// Reads inside an in-flight `db.transaction(cb)` see the latest
-    /// committed snapshot, NOT the in-flight buffer (M5c limitation;
-    /// see M6 retrofit note in the design spec). The `txHandle` is
-    /// accepted for API symmetry but is not consulted by the read path.
+    /// Returns every document in `collection` matching `filter_json`,
+    /// as seen by the in-flight write txn `txHandle`: the buffered ops are
+    /// replayed in a write transaction that is discarded after the read,
+    /// so the result includes the transaction's own uncommitted writes.
     ///
     /// `options_json` (sort/limit/offset) is accepted for parity with the
-    /// non-tx `find`, but the TS `TxCollection` surface does not yet pass
-    /// it — in-tx read options are reachable only once the TS tx-read path
-    /// forwards them (paired with the M6 tx-aware read retrofit).
+    /// non-tx `find`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `[transaction]` with `unknown tx handle` if the handle is
+    /// unknown, the typed error of any buffered op that fails to replay,
+    /// or the read's own error.
     #[napi(js_name = "txFind")]
     pub async fn tx_find(
         &self,
@@ -511,28 +548,27 @@ impl JsDatabase {
         filter_json: String,
         options_json: Option<String>,
     ) -> napi::Result<Vec<String>> {
-        // M5c limitation: tx-aware read deferred to M6. The handle is
-        // accepted purely for API symmetry; the actual read goes via
-        // the same path as the atomic `find` (latest committed
-        // snapshot). Validate the handle exists so a `tx.find(...)`
-        // after the txn was rolled back / committed still surfaces as
-        // `[transaction] unknown tx handle` rather than silently
-        // succeeding on stale data.
-        {
-            let guard = self.tx_states.lock().map_err(|_| {
-                napi::Error::from_reason("[transaction] tx registry mutex poisoned")
-            })?;
-            if !guard.contains_key(&tx_handle) {
-                return Err(napi::Error::from_reason(
-                    "[transaction] unknown tx handle (already committed/rolled back?)",
-                ));
-            }
-        }
-        self.find(collection, filter_json, options_json).await
+        let (db, schema, pending) = self.tx_snapshot(tx_handle)?;
+        let filter = parse_filter(&filter_json)?;
+        let opts = parse_options(options_json)?;
+        let docs = tokio::task::spawn_blocking(move || {
+            db.write_discard(|tx| {
+                replay_ops(&db, &schema, tx, &pending)?;
+                Collection::new(&db, &schema, &collection)?.find_in_tx(tx, &filter, &opts)
+            })
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        docs_to_json(docs)
     }
 
-    /// Same M5c limitation as `txFind`: reads see the latest committed
-    /// snapshot, not the in-flight buffer.
+    /// `txFind` returning only the first match, or `null`. Sees the
+    /// transaction's own uncommitted writes.
+    ///
+    /// # Errors
+    ///
+    /// As `txFind`.
     #[napi(js_name = "txFindOne")]
     pub async fn tx_find_one(
         &self,
@@ -541,21 +577,27 @@ impl JsDatabase {
         filter_json: String,
         options_json: Option<String>,
     ) -> napi::Result<Option<String>> {
-        {
-            let guard = self.tx_states.lock().map_err(|_| {
-                napi::Error::from_reason("[transaction] tx registry mutex poisoned")
-            })?;
-            if !guard.contains_key(&tx_handle) {
-                return Err(napi::Error::from_reason(
-                    "[transaction] unknown tx handle (already committed/rolled back?)",
-                ));
-            }
-        }
-        self.find_one(collection, filter_json, options_json).await
+        let (db, schema, pending) = self.tx_snapshot(tx_handle)?;
+        let filter = parse_filter(&filter_json)?;
+        let opts = parse_options(options_json)?;
+        let doc = tokio::task::spawn_blocking(move || {
+            db.write_discard(|tx| {
+                replay_ops(&db, &schema, tx, &pending)?;
+                Collection::new(&db, &schema, &collection)?.find_one_in_tx(tx, &filter, &opts)
+            })
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        doc.map(value_to_json).transpose()
     }
 
-    /// Same M5c limitation as `txFind`: reads see the latest committed
-    /// snapshot, not the in-flight buffer.
+    /// Counts documents in `collection` matching `filter_json`, as seen by
+    /// the transaction (including its own uncommitted writes).
+    ///
+    /// # Errors
+    ///
+    /// As `txFind`.
     #[napi(js_name = "txCount")]
     pub async fn tx_count(
         &self,
@@ -564,17 +606,19 @@ impl JsDatabase {
         filter_json: String,
         options_json: Option<String>,
     ) -> napi::Result<u32> {
-        {
-            let guard = self.tx_states.lock().map_err(|_| {
-                napi::Error::from_reason("[transaction] tx registry mutex poisoned")
-            })?;
-            if !guard.contains_key(&tx_handle) {
-                return Err(napi::Error::from_reason(
-                    "[transaction] unknown tx handle (already committed/rolled back?)",
-                ));
-            }
-        }
-        self.count(collection, filter_json, options_json).await
+        let (db, schema, pending) = self.tx_snapshot(tx_handle)?;
+        let filter = parse_filter(&filter_json)?;
+        let opts = parse_options(options_json)?;
+        let n = tokio::task::spawn_blocking(move || {
+            db.write_discard(|tx| {
+                replay_ops(&db, &schema, tx, &pending)?;
+                Collection::new(&db, &schema, &collection)?.count_in_tx(tx, &filter, &opts)
+            })
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        Ok(clamp_count(n))
     }
 
     /// Replays the buffered ops for `txHandle` atomically inside one
@@ -614,37 +658,7 @@ impl JsDatabase {
             ops,
         } = state;
         tokio::task::spawn_blocking(move || -> Result<(), NookError> {
-            db_arc.write(|tx| {
-                for op in &ops {
-                    match op {
-                        PendingOp::Insert {
-                            collection,
-                            doc_json,
-                        } => {
-                            // Parse + validate + write inside the txn so
-                            // a bad doc aborts the whole replay.
-                            let doc: serde_json::Value =
-                                serde_json::from_str(doc_json).map_err(|e| NookError::Schema {
-                                    msg: format!("invalid document JSON: {e}"),
-                                })?;
-                            let c = Collection::new(&db_arc, &schema, collection)?;
-                            c.insert_in_tx(tx, &doc)?;
-                        }
-                        PendingOp::DeleteMany {
-                            collection,
-                            filter_json,
-                        } => {
-                            let filter: serde_json::Value = serde_json::from_str(filter_json)
-                                .map_err(|e| NookError::Schema {
-                                    msg: format!("invalid filter JSON: {e}"),
-                                })?;
-                            let c = Collection::new(&db_arc, &schema, collection)?;
-                            let _ = c.delete_in_tx(tx, &filter)?;
-                        }
-                    }
-                }
-                Ok(())
-            })
+            db_arc.write(|tx| replay_ops(&db_arc, &schema, tx, &ops).map(|_| ()))
         })
         .await
         .map_err(map_join_error)?
@@ -914,6 +928,45 @@ impl JsDatabase {
     /// Clones the shared `Arc<CoreDatabase>`, or maps `NookError::Closed`
     /// when the database has been closed. Used by the M1 bytes ops and
     /// `migrate_status` (neither needs a schema).
+    /// Removes `op` from the buffer of `tx_handle` if it is still the last
+    /// op, at position `len - 1`. A no-op when the transaction has ended
+    /// or more ops were buffered since.
+    fn unbuffer_last_op(&self, tx_handle: i64, len: usize, op: &PendingOp) {
+        let Ok(mut guard) = self.tx_states.lock() else {
+            return;
+        };
+        if let Some(state) = guard.get_mut(&tx_handle) {
+            if state.ops.len() == len && state.ops.last() == Some(op) {
+                state.ops.pop();
+            }
+        }
+        drop(guard);
+    }
+
+    /// Copies what a speculative read needs from the in-flight write txn
+    /// `tx_handle`, holding the registry lock only for the copy.
+    fn tx_snapshot(
+        &self,
+        tx_handle: i64,
+    ) -> napi::Result<(Arc<CoreDatabase>, Arc<SchemaIr>, Vec<PendingOp>)> {
+        let guard = self
+            .tx_states
+            .lock()
+            .map_err(|_| napi::Error::from_reason("[transaction] tx registry mutex poisoned"))?;
+        let state = guard.get(&tx_handle).ok_or_else(|| {
+            napi::Error::from_reason(
+                "[transaction] unknown tx handle (already committed/rolled back?)",
+            )
+        })?;
+        let copied = (
+            state.db_arc.clone(),
+            state.schema.clone(),
+            state.ops.clone(),
+        );
+        drop(guard);
+        Ok(copied)
+    }
+
     fn get_db(&self) -> napi::Result<Arc<CoreDatabase>> {
         let guard = self
             .inner
@@ -1008,6 +1061,46 @@ impl JsDatabase {
 
 /// Parses a filter JSON string, mapping a parse failure to a `[schema]`
 /// error (a malformed query filter is a caller/schema-shaped fault).
+/// Applies buffered transaction `ops`, in order, to the write
+/// transaction `tx`. Returns the number of documents removed by the last
+/// op (0 when it is an insert, or when there are no ops).
+fn replay_ops(
+    db: &CoreDatabase,
+    schema: &SchemaIr,
+    tx: &mut nookdb_core::WriteTx<'_>,
+    ops: &[PendingOp],
+) -> Result<usize, NookError> {
+    let mut last = 0;
+    for op in ops {
+        last = match op {
+            PendingOp::Insert {
+                collection,
+                doc_json,
+            } => {
+                // Parse + validate + write inside the txn so a bad doc
+                // aborts the whole replay.
+                let doc: serde_json::Value =
+                    serde_json::from_str(doc_json).map_err(|e| NookError::Schema {
+                        msg: format!("invalid document JSON: {e}"),
+                    })?;
+                Collection::new(db, schema, collection)?.insert_in_tx(tx, &doc)?;
+                0
+            }
+            PendingOp::DeleteMany {
+                collection,
+                filter_json,
+            } => {
+                let filter: serde_json::Value =
+                    serde_json::from_str(filter_json).map_err(|e| NookError::Schema {
+                        msg: format!("invalid filter JSON: {e}"),
+                    })?;
+                Collection::new(db, schema, collection)?.delete_in_tx(tx, &filter)?
+            }
+        };
+    }
+    Ok(last)
+}
+
 fn parse_filter(filter_json: &str) -> napi::Result<serde_json::Value> {
     serde_json::from_str(filter_json).map_err(|e| {
         map_nook_error(NookError::Schema {

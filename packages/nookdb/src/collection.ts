@@ -103,13 +103,12 @@ export interface NativeSchemaDatabase extends LiveNative {
   findOne(collection: string, filterJson: string, optionsJson?: string): Promise<string | null>;
   count(collection: string, filterJson: string, optionsJson?: string): Promise<number>;
   deleteMany(collection: string, filterJson: string): Promise<number>;
-  // S2a — transaction primitives (M5c T4 on the Rust side). The Rust core
-  // buffers `txInsert` / `txDeleteMany` ops against `txHandle` and replays
-  // them atomically inside one `Database::write` closure on
-  // `commitWriteTxn`; `rollbackWriteTxn` discards the buffer. Reads
-  // (`txFind` / `txFindOne` / `txCount`) see the latest committed
-  // snapshot in M5c — in-tx read-after-write is M6 work (see plan
-  // `2026-05-20-m5c-engineering.md` §9).
+  // Transaction primitives. The Rust side buffers `txInsert` /
+  // `txDeleteMany` ops against `txHandle` and replays them atomically
+  // inside one write transaction on `commitWriteTxn`; `rollbackWriteTxn`
+  // discards the buffer. Reads (`txFind` / `txFindOne` / `txCount`) and
+  // `txDeleteMany`'s returned count see the transaction's own buffered
+  // writes.
   beginWriteTxn(): Promise<number>;
   commitWriteTxn(txHandle: number): Promise<void>;
   rollbackWriteTxn(txHandle: number): Promise<void>;
@@ -117,7 +116,12 @@ export interface NativeSchemaDatabase extends LiveNative {
   txFind(txHandle: number, collection: string, filterJson: string): Promise<string[]>;
   txFindOne(txHandle: number, collection: string, filterJson: string): Promise<string | null>;
   txCount(txHandle: number, collection: string, filterJson: string): Promise<number>;
-  txDeleteMany(txHandle: number, collection: string, filterJson: string): Promise<number>;
+  txDeleteMany(
+    txHandle: number,
+    collection: string,
+    filterJson: string,
+    count?: boolean,
+  ): Promise<number>;
   backup(destPath: string): Promise<{ entryCount: number; bytesWritten: number }>;
   restore(
     srcPath: string,
@@ -204,7 +208,8 @@ export interface Collection<TDoc> {
 export interface TxProxyForUpdate<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
   find(filter?: Record<string, unknown>): Promise<TDoc[]>;
-  delete(filter?: Record<string, unknown>): Promise<number>;
+  /** `opts.count: false` skips computing the removed count (returns 0). */
+  delete(filter?: Record<string, unknown>, opts?: { count?: boolean }): Promise<number>;
 }
 
 /**
@@ -239,7 +244,7 @@ export async function applyUpdateLoop<TDoc>(
       );
     }
     const merged = { ...doc, ...patch };
-    await tx.delete({ id: doc.id });
+    await tx.delete({ id: doc.id }, { count: false });
     await tx.insert(merged as Partial<TDoc>);
     count += 1;
   }

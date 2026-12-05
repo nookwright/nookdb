@@ -19,7 +19,7 @@ await db.users.delete({ role: 'user' });                // returns how many were
 
 Each method's result type is inferred from the schema: `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, `insert()` returns nothing, and `count()`, `update()` and `delete()` return a `number`.
 
-`insert()` rejects a document that does not fit the schema, including one with a field the schema does not declare, with a `NookSchemaError`.
+`insert()` rejects a document that does not fit the schema, including one with a field the schema does not declare, with a `NookSchemaError`. Inserting a document whose id already exists rejects with a `NookConflictError`; use `update()` to change a stored document.
 
 ## Filters
 
@@ -48,7 +48,7 @@ await db.users.find({ nickname: { $exists: false } });
 Three things to know:
 
 - **The range operators compare numbers only.** On a string or a date field they match nothing. Dates are stored as ISO-8601 strings; see the [Schema DSL guide](/guides/schema-dsl/#dates).
-- **An operator nookdb does not know matches nothing.** `$or`, `$and`, `$not` and `$regex` are not supported, and a filter that uses one returns an empty result instead of throwing.
+- **An operator nookdb does not know is rejected.** Only the operators in the table above are supported (`$ne`, `$in`, `$nin`, `$gt`, `$gte`, `$lt`, `$lte`, `$exists`); `$or`, `$and`, `$not` and `$regex` are not supported yet. A filter that uses any other operator, or gives an operator the wrong kind of value (`$in` without an array, `$exists` without a boolean, a range operator without a number), rejects with a `NookInvalidArgError`.
 - **Indexes serve equality.** A plain-value filter on the id field or on a field declared with `.index(...)` / `.uniqueIndex(...)` uses the index. Every other filter, including an operator on an indexed field, reads the whole collection. That is fine for small collections and slow for large ones.
 
 ## Sort, limit and offset
@@ -95,7 +95,7 @@ await db.transaction(async (tx) => {
 }); // commits when the callback returns, rolls back if it throws
 ```
 
-Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update` and `delete`. The read methods take a filter but no sort/limit options. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
+Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update` and `delete`. The read methods take a filter but no sort/limit options, and they see the transaction's own writes made so far; `delete` returns the number of documents it removed. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
 
 `db.transaction` works where the database was opened with `open()`. It is not available through the [Electron bridge](/guides/electron-bridge/#what-a-renderer-cannot-do-yet) yet.
 

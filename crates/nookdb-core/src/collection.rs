@@ -5,11 +5,119 @@ use crate::codec::doc::{decode_document, encode_document, IdentityCodec, ValueCo
 use crate::database::Database;
 use crate::error::NookError;
 use crate::index::engine::{
-    delete_index_entry, index_value_exists_writing, lookup_eq, put_index_entry,
+    delete_index_entry, eq_range, index_value_exists_writing, put_index_entry,
 };
+use crate::query::QueryOptions;
 use crate::schema::ir::{CollectionIr, SchemaIr};
 use crate::schema::validate::validate_document;
-use crate::storage::WriteTx;
+use crate::storage::{Entry, ReadTx, WriteTx};
+
+/// Field operators accepted inside a filter condition object.
+const SUPPORTED_OPERATORS: [&str; 8] = [
+    "$ne", "$in", "$nin", "$gt", "$gte", "$lt", "$lte", "$exists",
+];
+
+/// The storage view a query reads from: a committed snapshot
+/// ([`ReadTx`]) or the uncommitted state of a write transaction
+/// ([`WriteTx`]). Lets one candidate-selection path serve both.
+trait DocSource {
+    fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError>;
+    fn list_docs(&self, collection: &str) -> Result<Vec<Entry>, NookError>;
+    fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError>;
+}
+
+impl DocSource for ReadTx {
+    fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        self.get(collection, key)
+    }
+    fn list_docs(&self, collection: &str) -> Result<Vec<Entry>, NookError> {
+        self.list_collection(collection)
+    }
+    fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError> {
+        self.index_range_values(lo, hi)
+    }
+}
+
+impl DocSource for WriteTx<'_> {
+    fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        self.get(collection, key)
+    }
+    fn list_docs(&self, collection: &str) -> Result<Vec<Entry>, NookError> {
+        self.list_collection(collection)
+    }
+    fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError> {
+        self.index_range_values(lo, hi)
+    }
+}
+
+/// Rejects filters that would otherwise silently match nothing: unknown
+/// `$` operators (top-level or per field), operator objects that mix in
+/// plain keys, and operands of the wrong shape.
+///
+/// # Errors
+///
+/// `NookError::InvalidArg` naming the offending operator or key.
+fn validate_filter(filter: &Value) -> Result<(), NookError> {
+    let Some(fobj) = filter.as_object() else {
+        return Ok(());
+    };
+    let supported = SUPPORTED_OPERATORS.join(" ");
+    for (field, cond) in fobj {
+        if field.starts_with('$') {
+            return Err(NookError::InvalidArg {
+                msg: format!(
+                    "unsupported top-level filter operator {field:?}; \
+                     operators apply to a field, e.g. {{ field: {{ \"$ne\": value }} }} \
+                     (supported: {supported})"
+                ),
+            });
+        }
+        let Value::Object(ops) = cond else {
+            continue;
+        };
+        if !ops.keys().any(|k| k.starts_with('$')) {
+            // A plain object value is bare equality.
+            continue;
+        }
+        for (op, want) in ops {
+            let shape_ok = match op.as_str() {
+                "$ne" => true,
+                "$in" | "$nin" => want.is_array(),
+                "$exists" => want.is_boolean(),
+                "$gt" | "$gte" | "$lt" | "$lte" => want.is_number(),
+                _ if op.starts_with('$') => {
+                    return Err(NookError::InvalidArg {
+                        msg: format!(
+                            "unsupported filter operator {op:?} on field {field:?} \
+                             (supported: {supported})"
+                        ),
+                    });
+                }
+                _ => {
+                    return Err(NookError::InvalidArg {
+                        msg: format!(
+                            "filter condition on field {field:?} mixes operators with \
+                             the plain key {op:?}; use only operators (supported: {supported})"
+                        ),
+                    });
+                }
+            };
+            if !shape_ok {
+                let expected = match op.as_str() {
+                    "$in" | "$nin" => "an array",
+                    "$exists" => "a boolean",
+                    _ => "a number",
+                };
+                return Err(NookError::InvalidArg {
+                    msg: format!(
+                        "filter operator {op:?} on field {field:?} expects {expected}, got {want}"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
+}
 
 /// A typed handle to one collection.
 ///
@@ -63,8 +171,10 @@ impl<'a> Collection<'a> {
 
     /// Returns `true` when `doc` satisfies every field constraint in `filter`.
     ///
-    /// Supported operators (M2): bare equality, `$ne`, `$in`, `$nin`,
-    /// `$gt`, `$gte`, `$lt`, `$lte`, `$exists`. An empty filter matches all docs.
+    /// Supported operators: bare equality, `$ne`, `$in`, `$nin`,
+    /// `$gt`, `$gte`, `$lt`, `$lte`, `$exists`. An empty filter matches all
+    /// docs. Callers run [`validate_filter`] first, so unknown operators
+    /// never reach this point.
     fn matches(doc: &Value, filter: &Value) -> bool {
         let Some(fobj) = filter.as_object() else {
             return true;
@@ -106,72 +216,116 @@ impl<'a> Collection<'a> {
         }
     }
 
-    /// Fetches and decodes every document in this collection (full scan).
-    fn all_docs(&self) -> Result<Vec<Value>, NookError> {
-        self.db.read(|tx| {
-            let entries = tx.list_collection(&self.name)?;
-            entries
-                .iter()
-                .map(|(_, v)| decode_document(self.ir, v, self.codec.as_ref()))
-                .collect()
-        })
+    /// Decodes one stored document.
+    fn decode(&self, bytes: &[u8]) -> Result<Value, NookError> {
+        decode_document(self.ir, bytes, self.codec.as_ref())
     }
 
-    /// Returns a candidate set for `filter`, using the id-field fast-path or
-    /// an indexed-field equality fast-path when available, otherwise a full scan.
+    /// Returns a candidate set for `filter` read from `src`, using the
+    /// id-field fast-path or an indexed-field equality fast-path when
+    /// available, otherwise a full scan.
     ///
-    /// `find` ALWAYS re-filters the candidate set through `matches`, so fast
-    /// paths can only narrow (never produce wrong answers).
-    fn candidates(&self, filter: &Value) -> Result<Vec<Value>, NookError> {
-        let Some(obj) = filter.as_object() else {
-            return self.all_docs();
-        };
-        // Primary-id equality → single `tx.get`.
-        if let Some(Value::String(idv)) = obj.get(&self.ir.id_field) {
-            return self.db.read(|tx| {
-                Ok(tx
-                    .get(&self.name, idv.as_bytes())?
-                    .map(|b| decode_document(self.ir, &b, self.codec.as_ref()))
-                    .transpose()?
-                    .into_iter()
-                    .collect())
-            });
-        }
-        // Indexed-field equality (non-operator value) → index lookup then fetch.
-        for idx in &self.ir.indexes {
-            if let Some(v) = obj.get(&idx.field) {
-                if !v.is_object() {
-                    let ids = self
-                        .db
-                        .read(|tx| lookup_eq(tx, &self.name, &idx.field, v))?;
-                    return self.db.read(|tx| {
-                        ids.iter()
-                            .filter_map(|id| tx.get(&self.name, id).transpose())
-                            .map(|r| {
-                                r.and_then(|b| decode_document(self.ir, &b, self.codec.as_ref()))
-                            })
-                            .collect()
-                    });
+    /// Callers ALWAYS re-filter the candidate set through `matches`, so
+    /// fast paths can only narrow (never produce wrong answers).
+    fn candidates<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+    ) -> Result<Vec<Value>, NookError> {
+        if let Some(obj) = filter.as_object() {
+            // Primary-id equality → single point read.
+            if let Some(Value::String(idv)) = obj.get(&self.ir.id_field) {
+                return src
+                    .get_doc(&self.name, idv.as_bytes())?
+                    .map(|b| self.decode(&b))
+                    .transpose()
+                    .map(|d| d.into_iter().collect());
+            }
+            // Indexed-field equality (non-operator value) → index lookup
+            // then fetch.
+            for idx in &self.ir.indexes {
+                if let Some(v) = obj.get(&idx.field) {
+                    if !v.is_object() {
+                        let (lo, hi) = eq_range(&self.name, &idx.field, v);
+                        return src
+                            .index_values(&lo, &hi)?
+                            .iter()
+                            .filter_map(|id| src.get_doc(&self.name, id).transpose())
+                            .map(|r| r.and_then(|b| self.decode(&b)))
+                            .collect();
+                    }
                 }
             }
         }
         // No fast path available — full scan.
-        self.all_docs()
+        src.list_docs(&self.name)?
+            .iter()
+            .map(|(_, v)| self.decode(v))
+            .collect()
+    }
+
+    /// Shared body of every `find*` variant over any [`DocSource`].
+    fn find_from<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Vec<Value>, NookError> {
+        validate_filter(filter)?;
+        let matched: Vec<Value> = self
+            .candidates(src, filter)?
+            .into_iter()
+            .filter(|d| Self::matches(d, filter))
+            .collect();
+        opts.apply(matched, &self.ir.id_field, |f| {
+            self.ir.field(f).map(|fi| &fi.ty)
+        })
+    }
+
+    /// Shared body of every `find_one*` variant over any [`DocSource`].
+    fn find_one_from<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Option<Value>, NookError> {
+        let mut one = opts.clone();
+        one.limit = Some(1);
+        Ok(self.find_from(src, filter, &one)?.into_iter().next())
+    }
+
+    /// Shared body of every `count*` variant over any [`DocSource`].
+    fn count_from<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<usize, NookError> {
+        validate_filter(filter)?;
+        opts.validate_sort_fields(|f| self.ir.field(f).map(|fi| &fi.ty))?;
+        let total = self
+            .candidates(src, filter)?
+            .into_iter()
+            .filter(|d| Self::matches(d, filter))
+            .count();
+        let after_offset = total.saturating_sub(opts.offset);
+        Ok(opts.limit.map_or(after_offset, |l| after_offset.min(l)))
     }
 
     /// Returns every document in the collection that matches `filter`,
     /// in storage order. Equivalent to `find_with(filter,
     /// &QueryOptions::default())`.
     ///
-    /// Operator support (M2): bare equality, `$ne`, `$in`, `$nin`,
+    /// Operator support: bare equality, `$ne`, `$in`, `$nin`,
     /// `$gt`, `$gte`, `$lt`, `$lte`, `$exists`. An empty filter (`{}`)
     /// returns all documents.
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors.
+    /// Storage/corruption errors; `NookError::InvalidArg` if `filter` uses
+    /// an unsupported operator or a malformed operand.
     pub fn find(&self, filter: &Value) -> Result<Vec<Value>, NookError> {
-        self.find_with(filter, &crate::query::QueryOptions::default())
+        self.find_with(filter, &QueryOptions::default())
     }
 
     /// Returns documents matching `filter`, then applies `opts`
@@ -182,30 +336,20 @@ impl<'a> Collection<'a> {
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors; `NookError::Schema` if a sort field is
-    /// unknown or non-orderable.
-    pub fn find_with(
-        &self,
-        filter: &Value,
-        opts: &crate::query::QueryOptions,
-    ) -> Result<Vec<Value>, NookError> {
-        let matched: Vec<Value> = self
-            .candidates(filter)?
-            .into_iter()
-            .filter(|d| Self::matches(d, filter))
-            .collect();
-        opts.apply(matched, &self.ir.id_field, |f| {
-            self.ir.field(f).map(|fi| &fi.ty)
-        })
+    /// Storage/corruption errors; `NookError::InvalidArg` for an invalid
+    /// filter; `NookError::Schema` if a sort field is unknown or
+    /// non-orderable.
+    pub fn find_with(&self, filter: &Value, opts: &QueryOptions) -> Result<Vec<Value>, NookError> {
+        self.db.read(|tx| self.find_from(tx, filter, opts))
     }
 
     /// Returns the first document matching `filter`, or `None`.
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors.
+    /// As [`find`](Self::find).
     pub fn find_one(&self, filter: &Value) -> Result<Option<Value>, NookError> {
-        self.find_one_with(filter, &crate::query::QueryOptions::default())
+        self.find_one_with(filter, &QueryOptions::default())
     }
 
     /// `find_one` honoring `opts`: sorts, then returns the first row.
@@ -213,25 +357,22 @@ impl<'a> Collection<'a> {
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors; sort-field errors as
-    /// [`find_with`](Self::find_with).
+    /// As [`find_with`](Self::find_with).
     pub fn find_one_with(
         &self,
         filter: &Value,
-        opts: &crate::query::QueryOptions,
+        opts: &QueryOptions,
     ) -> Result<Option<Value>, NookError> {
-        let mut one = opts.clone();
-        one.limit = Some(1);
-        Ok(self.find_with(filter, &one)?.into_iter().next())
+        self.db.read(|tx| self.find_one_from(tx, filter, opts))
     }
 
     /// Returns the number of documents matching `filter`.
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors.
+    /// As [`find`](Self::find).
     pub fn count(&self, filter: &Value) -> Result<usize, NookError> {
-        self.count_with(filter, &crate::query::QueryOptions::default())
+        self.count_with(filter, &QueryOptions::default())
     }
 
     /// `count` honoring `opts`: `sort` does not change a count so it is not
@@ -241,50 +382,74 @@ impl<'a> Collection<'a> {
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors; `NookError::Schema` if a sort field is
-    /// unknown or non-orderable.
-    pub fn count_with(
-        &self,
-        filter: &Value,
-        opts: &crate::query::QueryOptions,
-    ) -> Result<usize, NookError> {
-        opts.validate_sort_fields(|f| self.ir.field(f).map(|fi| &fi.ty))?;
-        let total = self
-            .candidates(filter)?
-            .into_iter()
-            .filter(|d| Self::matches(d, filter))
-            .count();
-        let after_offset = total.saturating_sub(opts.offset);
-        Ok(opts.limit.map_or(after_offset, |l| after_offset.min(l)))
+    /// As [`find_with`](Self::find_with).
+    pub fn count_with(&self, filter: &Value, opts: &QueryOptions) -> Result<usize, NookError> {
+        self.db.read(|tx| self.count_from(tx, filter, opts))
     }
 
-    /// Deletes every document matching `filter`, removing each document and
-    /// all of its index entries atomically.
+    /// [`find_with`](Self::find_with) evaluated against the uncommitted
+    /// state of the write transaction `tx`, so it sees every write made
+    /// earlier in that transaction.
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors.
-    pub fn delete(&self, filter: &Value) -> Result<usize, NookError> {
-        // NOTE(M4): victims are resolved in a READ txn, then removed in a
-        // SEPARATE write txn using the find-snapshot's values. Safe under M2's
-        // single-process / single-threaded model; a concurrent writer (M4
-        // multi-process) could change a row between find and write, mis-deleting
-        // an index key. Owner: M4 (or a future single-txn find+delete).
-        let victims = self.find(filter)?;
-        if victims.is_empty() {
-            return Ok(0);
-        }
-        self.db
-            .write(|tx| self.delete_victims_in_tx(tx, &victims))?;
-        Ok(victims.len())
+    /// As [`find_with`](Self::find_with).
+    pub fn find_in_tx(
+        &self,
+        tx: &WriteTx<'_>,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Vec<Value>, NookError> {
+        self.find_from(tx, filter, opts)
     }
 
-    /// Removes a pre-resolved set of `victims` (documents) and their index
-    /// entries from the in-flight write transaction `tx`. Intended to be
-    /// reused by both the public `delete` (which resolves victims via a
-    /// separate read snapshot) and the buffered transactional path in the
-    /// NAPI binding (which resolves victims via the latest committed
-    /// snapshot at buffer time, see M5c §3.1).
+    /// [`find_one_with`](Self::find_one_with) evaluated against the
+    /// uncommitted state of the write transaction `tx`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_with`](Self::find_with).
+    pub fn find_one_in_tx(
+        &self,
+        tx: &WriteTx<'_>,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Option<Value>, NookError> {
+        self.find_one_from(tx, filter, opts)
+    }
+
+    /// [`count_with`](Self::count_with) evaluated against the uncommitted
+    /// state of the write transaction `tx`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_with`](Self::find_with).
+    pub fn count_in_tx(
+        &self,
+        tx: &WriteTx<'_>,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<usize, NookError> {
+        self.count_from(tx, filter, opts)
+    }
+
+    /// Deletes every document matching `filter`, removing each document and
+    /// all of its index entries atomically. Matches are resolved inside the
+    /// same write transaction that removes them.
+    ///
+    /// Returns the number of documents removed.
+    ///
+    /// # Errors
+    ///
+    /// As [`delete_in_tx`](Self::delete_in_tx).
+    pub fn delete(&self, filter: &Value) -> Result<usize, NookError> {
+        validate_filter(filter)?;
+        self.db.write(|tx| self.delete_in_tx(tx, filter))
+    }
+
+    /// Removes a resolved set of `victims` (documents read from `tx`) and
+    /// their index entries from the write transaction `tx`. Returns how
+    /// many document rows were actually removed.
     ///
     /// # Errors
     ///
@@ -294,43 +459,41 @@ impl<'a> Collection<'a> {
         &self,
         tx: &mut WriteTx<'_>,
         victims: &[Value],
-    ) -> Result<(), NookError> {
+    ) -> Result<usize, NookError> {
+        let mut removed = 0;
         for d in victims {
             let id = self.doc_id(d)?.as_bytes().to_vec();
             for idx in &self.ir.indexes {
                 let v = d.get(&idx.field).cloned().unwrap_or(Value::Null);
                 delete_index_entry(tx, &self.name, &idx.field, &v, &id)?;
             }
-            tx.delete(&self.name, &id)?;
+            if tx.delete(&self.name, &id)? {
+                removed += 1;
+            }
         }
-        Ok(())
+        Ok(removed)
     }
 
-    /// Variant of [`Self::delete`] that runs the write phase inside the
-    /// caller-supplied [`WriteTx`], so multiple delete ops can share one
-    /// transaction (see M5c `db.transaction(cb)` and the NAPI
-    /// `tx_delete_many` primitive).
+    /// Variant of [`Self::delete`] that runs inside the caller-supplied
+    /// [`WriteTx`], so several ops can share one transaction.
     ///
-    /// Victims are still resolved against the latest committed snapshot
-    /// via [`Self::find`] BEFORE entering the caller's write txn, then
-    /// removed atomically. This mirrors the M2 split-txn shape: read +
-    /// write are separate observations even when delete is composed with
-    /// other ops in one outer txn (read-after-write inside the same
-    /// transaction is M6 retrofit work).
+    /// Matches are resolved against `tx`'s own uncommitted view, so a
+    /// document inserted earlier in the same transaction can be deleted,
+    /// and one already deleted is not counted again.
     ///
     /// Returns the number of documents removed.
     ///
     /// # Errors
     ///
-    /// Storage/corruption errors, or `NookError::Schema` if any victim
-    /// document lacks the id field.
+    /// Storage/corruption errors; `NookError::InvalidArg` for an invalid
+    /// filter; `NookError::Schema` if any victim document lacks the id
+    /// field.
     pub fn delete_in_tx(&self, tx: &mut WriteTx<'_>, filter: &Value) -> Result<usize, NookError> {
-        let victims = self.find(filter)?;
+        let victims = self.find_from(&*tx, filter, &QueryOptions::default())?;
         if victims.is_empty() {
             return Ok(0);
         }
-        self.delete_victims_in_tx(tx, &victims)?;
-        Ok(victims.len())
+        self.delete_victims_in_tx(tx, &victims)
     }
 
     /// Validates `doc`, stores it, and maintains every secondary index
@@ -345,8 +508,9 @@ impl<'a> Collection<'a> {
     /// - `NookError::InvalidArg` — the id contains a `\0` byte (the
     ///   `\0`-delimited index key requires a NUL-free `doc_id`; see
     ///   [`crate::index::engine`]).
-    /// - `NookError::Conflict` — a unique-index value already exists;
-    ///   the whole transaction is rolled back.
+    /// - `NookError::Conflict` — a document with the same id already
+    ///   exists, or a unique-index value already exists; nothing is
+    ///   written.
     /// - storage errors propagated from the write transaction.
     pub fn insert(&self, doc: &Value) -> Result<(), NookError> {
         validate_document(self.ir, doc)?;
@@ -374,7 +538,8 @@ impl<'a> Collection<'a> {
     /// Performs the in-txn write portion of [`Self::insert`] against the
     /// caller-supplied [`WriteTx`]. Validation, id extraction, and
     /// document encoding have already run; this method only does the
-    /// unique pre-check + `tx.put` + index maintenance against `tx`.
+    /// existing-id and unique pre-checks + `tx.put` + index maintenance
+    /// against `tx`.
     fn insert_validated_in_tx(
         &self,
         tx: &mut WriteTx<'_>,
@@ -382,13 +547,24 @@ impl<'a> Collection<'a> {
         id: &[u8],
         bytes: &[u8],
     ) -> Result<(), NookError> {
-        // NOTE(M3+): reading the in-flight write txn here also guarantees
-        // that two unique-colliding inserts within ONE `db.write` conflict.
+        // `tx.put` overwrites; an insert must never replace an existing
+        // document (that would also strand the old document's index
+        // entries). Checked against this write txn's own view, so a
+        // delete earlier in the same txn frees the id.
+        if tx.get(&self.name, id)?.is_some() {
+            return Err(NookError::Conflict {
+                msg: format!(
+                    "document with id {:?} already exists in collection {:?}",
+                    String::from_utf8_lossy(id),
+                    self.name
+                ),
+            });
+        }
+        // Reading the in-flight write txn here also guarantees that two
+        // unique-colliding inserts within ONE `db.write` conflict.
         for idx in &self.ir.indexes {
             if idx.unique {
                 let v = doc.get(&idx.field).cloned().unwrap_or(Value::Null);
-                // Observe THIS write txn's view (not a read
-                // snapshot) so two inserts in one txn still conflict.
                 if index_value_exists_writing(tx, &self.name, &idx.field, &v)? {
                     return Err(NookError::Conflict {
                         msg: format!("{}.{} duplicate", self.name, idx.field),
@@ -406,11 +582,10 @@ impl<'a> Collection<'a> {
 
     /// Variant of [`Self::insert`] that runs the validation + index
     /// maintenance + storage write inside the caller-supplied
-    /// [`WriteTx`], so multiple insert ops can share one transaction
-    /// (see M5c `db.transaction(cb)` and the NAPI `tx_insert`
-    /// primitive). Same semantics as `insert`, including the
-    /// in-transaction unique pre-check that catches two colliding
-    /// inserts buffered into one outer txn.
+    /// [`WriteTx`], so multiple ops can share one transaction. Same
+    /// semantics as `insert`, including the in-transaction existing-id
+    /// and unique pre-checks that catch two colliding inserts in one
+    /// transaction.
     ///
     /// # Errors
     ///
@@ -704,5 +879,233 @@ mod tests {
             crate::query::QueryOptions::parse(Some(r#"{"sort":[["bogus","asc"]]}"#)).unwrap();
         let err = c.count_with(&serde_json::json!({}), &opts).unwrap_err();
         assert!(matches!(err, NookError::Schema { .. }));
+    }
+
+    // ---- insert never overwrites an existing id ----
+
+    #[test]
+    fn insert_of_existing_id_is_conflict_and_keeps_first_doc() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
+            .unwrap();
+        let e = c
+            .insert(&json!({"id":"1","email":"x@y","role":"user"}))
+            .unwrap_err();
+        assert_eq!(e.kind(), crate::error::NookErrorKind::Conflict);
+        assert!(e.to_string().contains("\"1\""), "names the id: {e}");
+        assert!(e.to_string().contains("\"u\""), "names the collection: {e}");
+        let doc = c.find_one(&json!({"id":"1"})).unwrap().unwrap();
+        assert_eq!(doc, json!({"id":"1","email":"a@b","role":"admin"}));
+        assert_eq!(c.count(&json!({})).unwrap(), 1);
+    }
+
+    #[test]
+    fn failed_duplicate_insert_leaves_indexes_untouched() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
+            .unwrap();
+        c.insert(&json!({"id":"1","email":"x@y","role":"user"}))
+            .unwrap_err();
+        // The rejected document's unique value was never indexed.
+        c.insert(&json!({"id":"2","email":"x@y","role":"user"}))
+            .unwrap();
+        // The original document's index entries are still live.
+        let by_email = c.find(&json!({"email":"a@b"})).unwrap();
+        assert_eq!(by_email.len(), 1);
+        assert_eq!(by_email[0]["id"], json!("1"));
+        assert_eq!(c.find(&json!({"role":"admin"})).unwrap().len(), 1);
+        let e = c
+            .insert(&json!({"id":"3","email":"a@b","role":"user"}))
+            .unwrap_err();
+        assert_eq!(e.kind(), crate::error::NookErrorKind::Conflict);
+    }
+
+    #[test]
+    fn insert_after_delete_of_same_id_in_one_tx_succeeds() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
+            .unwrap();
+        db.write(|tx| {
+            assert_eq!(c.delete_in_tx(tx, &json!({"id":"1"}))?, 1);
+            c.insert_in_tx(tx, &json!({"id":"1","email":"a@b","role":"user"}))
+        })
+        .unwrap();
+        let doc = c.find_one(&json!({"id":"1"})).unwrap().unwrap();
+        assert_eq!(doc["role"], json!("user"));
+    }
+
+    // ---- reads inside a write transaction see its own writes ----
+
+    #[test]
+    fn find_in_tx_sees_insert_from_same_tx() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        let opts = crate::query::QueryOptions::default();
+        let (all, by_index, one, n) = db
+            .write(|tx| {
+                c.insert_in_tx(tx, &json!({"id":"1","email":"a@b","role":"admin"}))?;
+                Ok((
+                    c.find_in_tx(tx, &json!({}), &opts)?,
+                    c.find_in_tx(tx, &json!({"role":"admin"}), &opts)?,
+                    c.find_one_in_tx(tx, &json!({"id":"1"}), &opts)?,
+                    c.count_in_tx(tx, &json!({"email":"a@b"}), &opts)?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(by_index.len(), 1);
+        assert_eq!(one.unwrap()["email"], json!("a@b"));
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn delete_in_tx_removes_doc_inserted_in_same_tx() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        let removed = db
+            .write(|tx| {
+                c.insert_in_tx(tx, &json!({"id":"x","email":"a@b","role":"admin"}))?;
+                c.delete_in_tx(tx, &json!({"id":"x"}))
+            })
+            .unwrap();
+        assert_eq!(removed, 1);
+        assert!(c.find_one(&json!({"id":"x"})).unwrap().is_none());
+        // Its unique value was released too.
+        c.insert(&json!({"id":"y","email":"a@b","role":"user"}))
+            .unwrap();
+    }
+
+    #[test]
+    fn two_replacements_of_one_doc_in_one_tx_keep_index_consistent() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
+            .unwrap();
+        db.write(|tx| {
+            assert_eq!(c.delete_in_tx(tx, &json!({"id":"1"}))?, 1);
+            c.insert_in_tx(tx, &json!({"id":"1","email":"c@d","role":"admin"}))?;
+            assert_eq!(c.delete_in_tx(tx, &json!({"id":"1"}))?, 1);
+            c.insert_in_tx(tx, &json!({"id":"1","email":"c@d","role":"user"}))
+        })
+        .unwrap();
+        let all = c.find(&json!({})).unwrap();
+        assert_eq!(all, vec![json!({"id":"1","email":"c@d","role":"user"})]);
+        let by_email = c.find(&json!({"email":"c@d"})).unwrap();
+        assert_eq!(by_email.len(), 1);
+        assert_eq!(by_email[0]["role"], json!("user"));
+        assert_eq!(c.find(&json!({"email":"a@b"})).unwrap().len(), 0);
+        assert_eq!(c.find(&json!({"role":"admin"})).unwrap().len(), 0);
+        assert_eq!(c.find(&json!({"role":"user"})).unwrap().len(), 1);
+        // No stale unique entry for either earlier email.
+        c.insert(&json!({"id":"2","email":"a@b","role":"user"}))
+            .unwrap();
+        let e = c
+            .insert(&json!({"id":"3","email":"c@d","role":"user"}))
+            .unwrap_err();
+        assert_eq!(e.kind(), crate::error::NookErrorKind::Conflict);
+    }
+
+    #[test]
+    fn delete_in_tx_counts_only_rows_actually_removed() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
+            .unwrap();
+        let (first, second) = db
+            .write(|tx| {
+                let a = c.delete_in_tx(tx, &json!({"role":"admin"}))?;
+                let b = c.delete_in_tx(tx, &json!({"role":"admin"}))?;
+                Ok((a, b))
+            })
+            .unwrap();
+        assert_eq!((first, second), (1, 0));
+    }
+
+    // ---- filter validation ----
+
+    fn assert_invalid_arg(r: Result<impl std::fmt::Debug, NookError>, needle: &str) {
+        let e = r.unwrap_err();
+        assert_eq!(e.kind(), crate::error::NookErrorKind::InvalidArg, "{e}");
+        assert!(
+            e.to_string().contains(needle),
+            "{e} should mention {needle}"
+        );
+    }
+
+    #[test]
+    fn unknown_filter_operator_is_invalid_arg_on_every_read_path() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
+            .unwrap();
+        let f = json!({"email":{"$regex":"a"}});
+        let opts = crate::query::QueryOptions::default();
+        assert_invalid_arg(c.find(&f), "$regex");
+        assert_invalid_arg(c.find_one(&f), "$regex");
+        assert_invalid_arg(c.count(&f), "$regex");
+        assert_invalid_arg(c.delete(&f), "$regex");
+        assert_invalid_arg(db.write(|tx| c.find_in_tx(tx, &f, &opts)), "$regex");
+        assert_invalid_arg(db.write(|tx| c.find_one_in_tx(tx, &f, &opts)), "$regex");
+        assert_invalid_arg(db.write(|tx| c.count_in_tx(tx, &f, &opts)), "$regex");
+        assert_invalid_arg(db.write(|tx| c.delete_in_tx(tx, &f)), "$regex");
+        // The message lists the supported operators.
+        assert_invalid_arg(c.find(&f), "$exists");
+        // Nothing was deleted.
+        assert_eq!(c.count(&json!({})).unwrap(), 1);
+    }
+
+    #[test]
+    fn unknown_operator_is_rejected_even_on_the_id_fast_path() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        assert_invalid_arg(c.find(&json!({"id":"1","role":{"$like":"a"}})), "$like");
+    }
+
+    #[test]
+    fn top_level_operator_key_is_invalid_arg() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        assert_invalid_arg(
+            c.find(&json!({"$or":[{"role":"admin"},{"role":"user"}]})),
+            "$or",
+        );
+    }
+
+    #[test]
+    fn operator_object_mixing_plain_keys_is_invalid_arg() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        assert_invalid_arg(c.find(&json!({"role":{"$ne":"admin","x":1}})), "\"x\"");
+    }
+
+    #[test]
+    fn malformed_operator_operands_are_invalid_arg() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        assert_invalid_arg(c.find(&json!({"role":{"$in":"admin"}})), "$in");
+        assert_invalid_arg(c.find(&json!({"role":{"$nin":"admin"}})), "$nin");
+        assert_invalid_arg(c.find(&json!({"role":{"$exists":1}})), "$exists");
+        assert_invalid_arg(c.find(&json!({"role":{"$gt":"a"}})), "$gt");
+        assert_invalid_arg(c.count(&json!({"role":{"$lte":null}})), "$lte");
+    }
+
+    #[test]
+    fn supported_operators_still_validate_cleanly() {
+        let (_d, db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
+            .unwrap();
+        let f = json!({
+            "role": {"$ne":"user","$in":["admin"],"$nin":["user"],"$exists":true},
+            "email": "a@b",
+        });
+        assert_eq!(c.find(&f).unwrap().len(), 1);
+        let n = json!({"id":{"$exists":true}, "email":{"$exists":true}});
+        assert_eq!(c.count(&n).unwrap(), 1);
+        // A plain object value without `$` keys is still bare equality.
+        assert_eq!(c.find(&json!({"role":{"a":1}})).unwrap().len(), 0);
     }
 }

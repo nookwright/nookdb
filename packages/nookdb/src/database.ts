@@ -167,8 +167,8 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
  * The collection proxy presented inside a `db.transaction(async (tx) => …)`
  * callback. Same surface as the top-level {@link Collection} (insert /
  * find / findOne / count / delete / update) but every op is bound to the
- * enclosing write transaction; reads see the latest committed snapshot
- * (in-tx read-after-write is M6 work — see M5c plan §9).
+ * enclosing write transaction; reads see the transaction's own
+ * uncommitted writes.
  */
 export interface TxCollection<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
@@ -223,9 +223,8 @@ export type SchemaDatabase<TSchema extends SchemaShape> = {
    * {@link NookTransactionError}.
    *
    * Reads inside the callback (`tx.collection.find` / `findOne` /
-   * `count`) see the latest **committed** snapshot, not the in-flight
-   * buffer (read-after-write within the same transaction is M6 work;
-   * see M5c plan §9).
+   * `count`) see the transaction's own uncommitted writes, and
+   * `tx.collection.delete` returns the number of documents it removes.
    */
   transaction<T>(cb: (tx: TxProxy<TSchema>) => Promise<T>): Promise<T>;
 };
@@ -406,19 +405,12 @@ function makeTxProxy<TSchema extends SchemaShape>(
 
 /**
  * Builds the typed transaction-bound collection proxy for one
- * collection. The shape mirrors {@link makeCollection} (the M2
- * top-level proxy), with three differences:
- *
- * - every native call routes through the `tx*` primitives bound to
- *   `txHandle` so the op is buffered on the Rust side and committed
- *   atomically by `db.transaction`;
- * - `delete` returns `0` eagerly (the actual delete count is only
- *   known at commit-replay time; documented M5c shape);
- * - `update(filter, patch)` is added: this is the transaction-only
- *   "find matching docs, replace each with `{...doc, ...patch}`" helper
- *   that powers the S2a `update` invariant. The top-level
- *   {@link Collection} does NOT (yet) carry `update` — see M5c plan
- *   Task 7 for the public surface.
+ * collection. The shape mirrors {@link makeCollection} (the top-level
+ * proxy), except that every native call routes through the `tx*`
+ * primitives bound to `txHandle`: writes are buffered on the Rust side
+ * and committed atomically by `db.transaction`, and reads see those
+ * buffered writes. `update(filter, patch)` shares its implementation
+ * with the top-level `Collection.update` (see `applyUpdateLoop`).
  */
 function makeTxCollection<TDoc>(
   native: NativeSchemaDatabase,
@@ -464,9 +456,17 @@ function makeTxCollection<TDoc>(
         throw mapNativeError(err);
       }
     },
-    async delete(filter: Record<string, unknown> = {}): Promise<number> {
+    async delete(
+      filter: Record<string, unknown> = {},
+      opts?: { count?: boolean },
+    ): Promise<number> {
       try {
-        return await native.txDeleteMany(txHandle, collName, JSON.stringify(filter));
+        return await native.txDeleteMany(
+          txHandle,
+          collName,
+          JSON.stringify(filter),
+          opts?.count ?? true,
+        );
       } catch (err) {
         throw mapNativeError(err);
       }

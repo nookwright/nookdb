@@ -109,6 +109,42 @@ impl Database {
             }
         }
     }
+
+    /// Runs `f` inside a write transaction that is always rolled back,
+    /// whether `f` succeeds or fails. Nothing `f` writes is persisted and
+    /// no commit observer is notified.
+    ///
+    /// Useful to evaluate reads against a speculative state: `f` can apply
+    /// pending writes and then query the transaction's own view of them.
+    /// Like [`Self::write`], it holds the single writer slot while `f` runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NookError::Transaction` if the write transaction cannot be
+    /// started or rolled back, or propagates any error returned by `f`.
+    pub fn write_discard<F, R>(&self, f: F) -> Result<R, NookError>
+    where
+        F: for<'tx> FnOnce(&mut WriteTx<'tx>) -> Result<R, NookError>,
+    {
+        let txn = self.inner.begin_write().map_err(map_redb_tx_error)?;
+        // `tx` borrows `txn`; drop it before `abort` consumes `txn`. Its
+        // change-set is discarded with it.
+        let result = {
+            let mut tx = WriteTx::new(&txn)?;
+            f(&mut tx)
+        };
+        if let Err(abort_err) = txn.abort() {
+            return Err(NookError::Transaction {
+                msg: match result {
+                    Ok(_) => format!("rollback failed ({abort_err})"),
+                    Err(user_err) => {
+                        format!("rollback failed ({abort_err}); original error: {user_err}")
+                    }
+                },
+            });
+        }
+        result
+    }
 }
 
 fn map_redb_db_error(e: redb::DatabaseError) -> NookError {
@@ -421,6 +457,46 @@ mod tests {
             0,
             "no dispatch on rollback/panic"
         );
+    }
+
+    // ---- write_discard ----
+
+    #[test]
+    fn write_discard_returns_value_but_persists_nothing() {
+        let (_dir, db) = fresh_db();
+        let seen = db
+            .write_discard(|tx| {
+                tx.put("c", b"k", b"v")?;
+                tx.get("c", b"k")
+            })
+            .unwrap();
+        assert_eq!(seen.as_deref(), Some(&b"v"[..]), "closure sees its own put");
+        assert_eq!(db.read(|tx| tx.get("c", b"k")).unwrap(), None);
+    }
+
+    #[test]
+    fn write_discard_propagates_closure_error() {
+        let (_dir, db) = fresh_db();
+        let err = db
+            .write_discard(|tx| -> Result<(), NookError> {
+                tx.put("c", b"k", b"v")?;
+                Err(NookError::Conflict { msg: "boom".into() })
+            })
+            .unwrap_err();
+        assert!(matches!(err, NookError::Conflict { .. }));
+        assert_eq!(db.read(|tx| tx.get("c", b"k")).unwrap(), None);
+    }
+
+    #[test]
+    fn write_discard_never_dispatches() {
+        let (_dir, db) = fresh_db();
+        let spy = Arc::new(Spy::default());
+        let _h = db.add_observer(spy.clone());
+        db.write_discard(|tx| tx.put("c", b"k", b"v")).unwrap();
+        assert_eq!(spy.0.lock().unwrap().len(), 0);
+        // A later real write is unaffected.
+        db.write(|tx| tx.put("c", b"k2", b"v")).unwrap();
+        assert_eq!(spy.0.lock().unwrap().len(), 1);
     }
 
     #[test]

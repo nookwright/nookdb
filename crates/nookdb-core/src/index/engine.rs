@@ -95,6 +95,14 @@ fn prefix(collection: &str, field: &str, enc_val: &[u8]) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// Half-open key range `[lo, hi)` selecting every entry of the
+/// `(collection, field)` index equal to `value`. Scanning it yields the
+/// matching doc ids, exactly as [`lookup_eq`] does; exposed so callers
+/// can run the scan against either a read or a write transaction.
+pub(crate) fn eq_range(collection: &str, field: &str, value: &Value) -> (Vec<u8>, Vec<u8>) {
+    prefix(collection, field, &encode_index_value(value))
+}
+
+/// Half-open key range `[lo, hi)` selecting every entry of the
 /// `(collection, field)` index, whatever its value. Used to drop an index
 /// that the schema no longer declares.
 pub(crate) fn field_range(collection: &str, field: &str) -> (Vec<u8>, Vec<u8>) {
