@@ -94,6 +94,21 @@ fn prefix(collection: &str, field: &str, enc_val: &[u8]) -> (Vec<u8>, Vec<u8>) {
     (lo, hi)
 }
 
+/// Half-open key range `[lo, hi)` selecting every entry of the
+/// `(collection, field)` index, whatever its value. Used to drop an index
+/// that the schema no longer declares.
+pub(crate) fn field_range(collection: &str, field: &str) -> (Vec<u8>, Vec<u8>) {
+    let mut lo = Vec::with_capacity(collection.len() + field.len() + 2);
+    lo.extend_from_slice(collection.as_bytes());
+    lo.push(SEP);
+    lo.extend_from_slice(field.as_bytes());
+    lo.push(SEP);
+    let mut hi = lo.clone();
+    let last = lo.len() - 1;
+    hi[last] = SEP + 1;
+    (lo, hi)
+}
+
 // Caller must ensure `doc_id` is NUL-free; see module docs.
 /// Inserts an index entry mapping `value` to `doc_id` for
 /// `(collection, field)`.

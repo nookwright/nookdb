@@ -10,6 +10,7 @@ use napi::threadsafe_function::ThreadsafeFunction;
 use napi::Status;
 use napi_derive::napi;
 use nookdb_core::collection::Collection;
+use nookdb_core::index::sync_indexes;
 use nookdb_core::live::{LiveEngine, SubId};
 use nookdb_core::migrate::Runner;
 use nookdb_core::schema::ir::SchemaIr;
@@ -180,11 +181,18 @@ impl JsDatabase {
     /// described by `schema_descriptor` (the JSON descriptor produced by the
     /// TS `s.*` DSL). Required for the typed ops
     /// (`insert`/`find`/`findOne`/`count`/`delete`).
+    ///
+    /// Brings the secondary indexes in line with the schema before
+    /// returning: indexes added since the last open are built from the
+    /// stored documents and removed ones are dropped. Fails with a
+    /// `[conflict]` error, leaving the file unchanged, if a new unique
+    /// index would cover documents that already share a value.
     #[napi(factory)]
     pub async fn open_with_schema(path: String, schema_descriptor: String) -> napi::Result<Self> {
         let (db, schema) = tokio::task::spawn_blocking(move || {
             let db = CoreDatabase::open(&path)?;
             let schema = SchemaIr::compile(&schema_descriptor)?;
+            sync_indexes(&db, &schema)?;
             Ok::<_, NookError>((db, schema))
         })
         .await
@@ -776,11 +784,22 @@ impl JsDatabase {
             current_schema_hash,
         };
         let path = PathBuf::from(src_path);
-        let stats =
-            tokio::task::spawn_blocking(move || restore_from_path(&db, &path, restore_opts))
-                .await
-                .map_err(map_join_error)?
-                .map_err(map_nook_error)?;
+        let stats = tokio::task::spawn_blocking(move || {
+            let stats = restore_from_path(&db, &path, restore_opts)?;
+            // Restore empties the index table; rebuild the declared
+            // indexes over the restored documents. If a unique index does
+            // not hold over them (possible only with `skipSchemaCheck` or a
+            // backup taken without a schema), this returns the conflict
+            // although the restore itself has committed; every typed open
+            // of the file then fails the same way until the data is fixed.
+            if let Some(schema) = &schema {
+                sync_indexes(&db, schema)?;
+            }
+            Ok::<_, NookError>(stats)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
         Ok(JsRestoreStats {
             entry_count: i64::try_from(stats.entry_count).unwrap_or(i64::MAX),
             bytes_read: i64::try_from(stats.bytes_read).unwrap_or(i64::MAX),

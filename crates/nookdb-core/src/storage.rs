@@ -147,6 +147,40 @@ impl ReadTx {
         }
         Ok(out)
     }
+
+    /// Returns the value stored under the raw secondary-index key `k`, or
+    /// `None`. Used for the index bookkeeping records (see
+    /// `crate::index::sync`).
+    pub(crate) fn index_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        let Some(ref t) = self.index_table else {
+            return Ok(None);
+        };
+        let guard = t.get(k).map_err(map_redb_storage_error)?;
+        Ok(guard.map(|v| v.value().to_vec()))
+    }
+
+    /// Like [`Self::index_range_values`], but returns `(key, value)` pairs.
+    pub(crate) fn index_range_entries(
+        &self,
+        lo: &[u8],
+        hi: &[u8],
+    ) -> Result<Vec<Entry>, NookError> {
+        let Some(ref t) = self.index_table else {
+            return Ok(vec![]);
+        };
+        collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
+    }
+}
+
+fn collect_entries(
+    iter: redb::Range<'_, &'static [u8], &'static [u8]>,
+) -> Result<Vec<Entry>, NookError> {
+    let mut out = Vec::new();
+    for r in iter {
+        let (k, v) = r.map_err(map_redb_storage_error)?;
+        out.push((k.value().to_vec(), v.value().to_vec()));
+    }
+    Ok(out)
 }
 
 /// Handle exposed to write transaction callbacks. Serializable.
@@ -324,18 +358,45 @@ impl<'tx> WriteTx<'tx> {
         self.table
             .retain(|_, _| false)
             .map_err(map_redb_storage_error)?;
+        self.clear_index_table()
+    }
+
+    /// Removes every row from the index table, entries and bookkeeping
+    /// records alike. The next `crate::index::sync_indexes` then rebuilds
+    /// every declared index from the stored documents.
+    pub(crate) fn clear_index_table(&mut self) -> Result<(), NookError> {
         self.index_table
             .retain(|_, _| false)
             .map_err(map_redb_storage_error)?;
         Ok(())
     }
 
+    /// Returns the value stored under the raw secondary-index key `k` in
+    /// the current uncommitted state of this write transaction, or `None`.
+    pub(crate) fn index_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        let guard = self.index_table.get(k).map_err(map_redb_storage_error)?;
+        Ok(guard.map(|v| v.value().to_vec()))
+    }
+
+    /// Like [`Self::index_range_values`], but returns `(key, value)` pairs.
+    pub(crate) fn index_range_entries(
+        &self,
+        lo: &[u8],
+        hi: &[u8],
+    ) -> Result<Vec<Entry>, NookError> {
+        collect_entries(
+            self.index_table
+                .range::<&[u8]>(lo..hi)
+                .map_err(map_redb_storage_error)?,
+        )
+    }
+
     /// Inserts a raw `(composite_key, value)` pair into the `entries` table.
     ///
     /// Used by backup restore to replay a `.nbkp` snapshot. Does NOT touch
-    /// the index table — backup restore replays composite keys from the same
-    /// source table, and the index table is empty (cleared by `clear_entries`)
-    /// so secondary indexes will be lost after restore until reindexed.
+    /// the index table: restore empties it first, and the next
+    /// `crate::index::sync_indexes` rebuilds every declared index from the
+    /// restored documents.
     ///
     /// # Errors
     ///
