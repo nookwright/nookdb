@@ -4,11 +4,13 @@
  * `openHost` opens the underlying nookdb database and returns a `HostHandle`
  * that accepts Electron `MessagePortMain` connections from renderer processes.
  *
- * No hard import of `electron` here — `ElectronMessagePortMain` is a
+ * No static import of `electron` here — `ElectronMessagePortMain` is a
  * structural interface so that the package remains loadable without Electron
- * present (tests, vitest, etc.). Electron is a peer dependency only.
+ * present (tests, vitest, etc.). Electron is a peer dependency only;
+ * `attach` loads it on first use.
  */
 
+import { createRequire } from 'node:module';
 import { open, type SchemaShape } from 'nookdb';
 import { Host, type ServerTransport } from './host.js';
 import {
@@ -19,6 +21,7 @@ import {
   type SenderInfo,
 } from '../shared/authorizer.js';
 import type { Envelope } from '../shared/wire.js';
+import { attachWindow, type AttachableWindow, type AttachableWebContents } from './attach.js';
 
 export interface OpenHostOptions<TSchema extends SchemaShape> {
   schema: TSchema;
@@ -33,7 +36,21 @@ export interface HostHandle {
    * port via `connectNook` (Task 13).
    */
   connectPort(port: ElectronMessagePortMain, sender: SenderInfo): void;
-  /** Closes the database and drains all ports. */
+  /**
+   * Gives a `BrowserWindow` its line to the database, in one call. Use it
+   * instead of creating a `MessageChannelMain` and calling `connectPort`
+   * yourself. Call it once per window, before or after `loadFile`/`loadURL`.
+   *
+   * The window is connected each time its page finishes loading, so a reload
+   * or navigation gets a fresh port and the old page's subscriptions are
+   * released. When the window is destroyed it is disconnected on its own.
+   *
+   * Returns a function that disconnects the window early. Must be called in
+   * the Electron main process, and the window's preload must call
+   * `exposeNookBridge()`.
+   */
+  attach(win: AttachableWindow): () => void;
+  /** Closes the database, detaches every attached window and drains all ports. */
   close(): Promise<void>;
 }
 
@@ -50,7 +67,12 @@ export interface ElectronMessagePortMain {
   close(): void;
 }
 
-function wrapPort(port: ElectronMessagePortMain): ServerTransport {
+/**
+ * Wraps `port` as a `ServerTransport`. `drop` closes the port from this
+ * side and runs the close handler, so the Host releases the port's state even
+ * when Electron does not report a close for a locally closed port.
+ */
+function wrapPort(port: ElectronMessagePortMain): { transport: ServerTransport; drop: () => void } {
   let onMessageHandler: ((env: Envelope) => void) | null = null;
   let onCloseHandler: (() => void) | null = null;
   port.on('message', (e) => {
@@ -60,7 +82,7 @@ function wrapPort(port: ElectronMessagePortMain): ServerTransport {
     onCloseHandler?.();
   });
   port.start();
-  return {
+  const transport: ServerTransport = {
     postMessage: (env) => {
       port.postMessage(env);
     },
@@ -74,6 +96,41 @@ function wrapPort(port: ElectronMessagePortMain): ServerTransport {
       port.close();
     },
   };
+  const drop = (): void => {
+    port.close();
+    onCloseHandler?.();
+  };
+  return { transport, drop };
+}
+
+interface ElectronChannel {
+  port1: ElectronMessagePortMain;
+  port2: ElectronMessagePortMain;
+}
+let newElectronChannel: (() => ElectronChannel) | undefined;
+
+/**
+ * Returns a factory for Electron's `MessageChannelMain`, loading Electron the
+ * first time `attach` runs. Throws outside the Electron main process.
+ */
+function electronChannelFactory(): () => ElectronChannel {
+  if (newElectronChannel === undefined) {
+    let mod: unknown;
+    try {
+      mod = createRequire(import.meta.url)('electron');
+    } catch {
+      mod = undefined;
+    }
+    const Ctor = (mod as { MessageChannelMain?: new () => ElectronChannel } | undefined)
+      ?.MessageChannelMain;
+    if (typeof Ctor !== 'function') {
+      throw new Error(
+        '[invalid_arg] attach: MessageChannelMain is not available — call attach() from the Electron main process',
+      );
+    }
+    newElectronChannel = () => new Ctor();
+  }
+  return newElectronChannel;
 }
 
 export async function openHost<TSchema extends SchemaShape>(
@@ -83,12 +140,28 @@ export async function openHost<TSchema extends SchemaShape>(
   const db = await open(path, { schema: options.schema });
   const authorizer = options.authorizer ?? new PermissiveAuthorizer();
   const host = new Host<TSchema>(db, options.schema, authorizer);
+  const attached = new Set<() => void>();
+  const connect = (port: ElectronMessagePortMain, sender: SenderInfo): (() => void) => {
+    const { transport, drop } = wrapPort(port);
+    host.acceptClient(transport, sender);
+    return drop;
+  };
 
   return {
     connectPort(port: ElectronMessagePortMain, sender: SenderInfo): void {
-      host.acceptClient(wrapPort(port), sender);
+      connect(port, sender);
+    },
+    attach(win: AttachableWindow): () => void {
+      const detach = attachWindow(win, {
+        newChannel: electronChannelFactory(),
+        connect,
+        onDetach: () => attached.delete(detach),
+      });
+      attached.add(detach);
+      return detach;
     },
     async close(): Promise<void> {
+      for (const detach of [...attached]) detach();
       await host.close();
       (db as unknown as { close(): void }).close();
     },
@@ -99,4 +172,5 @@ export async function openHost<TSchema extends SchemaShape>(
 export { Host };
 export type { ServerTransport };
 export type { SenderInfo, Authorizer, BridgeOp, BridgeOpKind };
+export type { AttachableWindow, AttachableWebContents };
 export { PermissiveAuthorizer };

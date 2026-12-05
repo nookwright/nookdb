@@ -19,6 +19,12 @@ import { openHost } from '@nookdb/electron/main';
 import { schema } from './shared/schema';
 
 const host = await openHost('./app.db', { schema });
+host.attach(win); // once per window; reloads get a fresh port on their own
+```
+
+`attach` creates the `MessageChannelMain`, connects one end and posts the other to the page every time it finishes loading, and disconnects the window when it is destroyed. It returns a function that disconnects early. If you need full control, `host.connectPort(port, sender)` takes a port you created yourself:
+
+```ts
 const { port1, port2 } = new MessageChannelMain();
 host.connectPort(port1, { frameUrl: win.webContents.getURL(), origin: null, webContentsId: win.webContents.id });
 win.webContents.postMessage('nook:port', null, [port2]);

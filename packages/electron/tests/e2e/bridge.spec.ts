@@ -22,7 +22,7 @@ const __dirname = path.dirname(__filename);
 
 const mainEntry = path.resolve(__dirname, 'fixtures', 'main.cjs');
 
-type Mode = 'happy' | 'mismatch' | 'deny';
+type Mode = 'happy' | 'mismatch' | 'deny' | 'attach';
 
 async function launch(mode: Mode): Promise<ElectronApplication> {
   return electron.launch({
@@ -158,5 +158,30 @@ test('disconnect drains host without error', async () => {
     if (!closed) {
       try { await app.close(); } catch { /* already closed */ }
     }
+  }
+});
+
+// ─── Scenario: host.attach(win) connects the window and survives a reload ────
+
+test('host.attach connects the window and reconnects it after a reload', async () => {
+  const app = await launch('attach');
+  try {
+    const win = await app.firstWindow();
+    await waitForNook(win);
+
+    expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
+    await win.evaluate(() => window.__nook.insertAdmin('r1'));
+
+    // A reload runs a new page with a new preload. attach() must hand it a
+    // fresh port; the old one is dropped.
+    await win.reload();
+    await waitForNook(win);
+
+    expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
+    await win.evaluate(() => window.__nook.insertAdmin('r2'));
+    const admins = await win.evaluate(() => window.__nook.findAdmins());
+    expect(admins.map((a) => a.id).sort()).toEqual(['r1', 'r2']);
+  } finally {
+    await app.close();
   }
 });
