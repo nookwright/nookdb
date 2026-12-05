@@ -183,6 +183,11 @@ impl SchemaIr {
         Ok(Self { collections })
     }
 
+    /// Iterates over every collection, in name order.
+    pub fn collections(&self) -> impl Iterator<Item = (&str, &CollectionIr)> + '_ {
+        self.collections.iter().map(|(name, c)| (name.as_str(), c))
+    }
+
     /// Returns the compiled collection with the given name, if present.
     #[must_use]
     pub fn collection(&self, name: &str) -> Option<&CollectionIr> {

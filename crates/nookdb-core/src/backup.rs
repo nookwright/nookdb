@@ -374,6 +374,11 @@ pub fn read_backup<R: std::io::Read>(
             return Err(NookError::Conflict {
                 msg: "restore target not empty".into(),
             });
+        } else {
+            // No documents, but the index table may still record indexes
+            // as built. Those records would claim the restored documents
+            // are indexed; drop them so the next `sync_indexes` rebuilds.
+            tx.clear_index_table()?;
         }
         for (k, v) in &entries {
             tx.put_raw(k, v)?;
