@@ -162,3 +162,54 @@ describe('LiveQuery', () => {
     expect(live).toHaveBeenCalledWith('u', JSON.stringify({ role: 'user' }), optionsJson, expect.any(Function));
   });
 });
+
+describe('LiveQuery.ready()', () => {
+  /** A native whose registration resolves only after `delayMs`. */
+  function slowNative(initial: unknown[], delayMs: number): LiveNative {
+    return {
+      live: () =>
+        new Promise((resolve) => {
+          setTimeout(
+            () =>
+              resolve({
+                subscriptionId: 's1',
+                initialJson: JSON.stringify({ ok: true, value: initial }),
+              }),
+            delayMs,
+          );
+        }),
+      liveCancel: vi.fn<[string], void>(),
+    };
+  }
+
+  it('resolves only once the initial snapshot has arrived, however slow the registration', async () => {
+    const lq = new LiveQuery<{ id: string }>(slowNative([{ id: '1' }], 30), 'u', {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(lq.value).toEqual([]); // not there yet: a fixed delay loses this race
+    await lq.ready();
+    expect(lq.value).toEqual([{ id: '1' }]);
+  });
+
+  it('resolves immediately when the snapshot is already in', async () => {
+    const { native } = stubNative([{ id: '1' }]);
+    const lq = new LiveQuery<{ id: string }>(native, 'u', {});
+    await lq.ready();
+    await expect(lq.ready()).resolves.toBeUndefined();
+  });
+
+  it('rejects with the typed error when registration fails', async () => {
+    const native: LiveNative = {
+      live: () => Promise.reject(new Error('[schema] unknown collection u')),
+      liveCancel: vi.fn<[string], void>(),
+    };
+    const lq = new LiveQuery(native, 'u', {});
+    await expect(lq.ready()).rejects.toMatchObject({ name: 'NookSchemaError' });
+  });
+
+  it('resolves when disposed before the snapshot arrives, so nothing waits forever', async () => {
+    const lq = new LiveQuery(slowNative([], 30), 'u', {});
+    const waiting = lq.ready();
+    lq.dispose();
+    await expect(waiting).resolves.toBeUndefined();
+  });
+});

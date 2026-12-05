@@ -83,6 +83,7 @@ interface CollectionHandle {
 /** The subset of LiveQuery<T> that Host depends on. */
 interface LiveQueryHandle {
   value: unknown[];
+  ready(): Promise<void>;
   subscribe(
     next: (v: unknown[]) => void,
     onError: (e: unknown) => void,
@@ -255,8 +256,9 @@ export class Host<TSchema extends SchemaShape> {
           : (JSON.parse(env.optionsJson) as QueryOptions);
       const lq = coll.live(filter, options);
 
-      // Wait one microtask for the M3 LiveQuery to receive its initial snapshot.
-      await new Promise<void>((r) => setTimeout(r, 0));
+      // The native registration is async: wait for the real initial snapshot,
+      // otherwise a slow registration hands the renderer an empty result.
+      await lq.ready();
       const initial = JSON.stringify({ ok: true, value: lq.value });
 
       const off = lq.subscribe(

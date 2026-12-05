@@ -67,6 +67,8 @@ export class LiveQuery<T> {
   #errored = false;
   #native: LiveNative | undefined;
   #received = false;
+  #failure: NookError | undefined;
+  #readyWaiters: { resolve: () => void; reject: (e: NookError) => void }[] = [];
 
   constructor(
     native: LiveNative,
@@ -102,6 +104,20 @@ export class LiveQuery<T> {
    */
   get value(): T[] {
     return this.#value;
+  }
+
+  /**
+   * Resolves once the initial snapshot has arrived, so `.value` holds real
+   * results rather than the `[]` placeholder. Rejects with the typed error
+   * if registration fails first. Resolves if the query is disposed before
+   * the snapshot arrives, so no caller waits forever.
+   */
+  ready(): Promise<void> {
+    if (this.#failure) return Promise.reject(this.#failure);
+    if (this.#received || this.#disposed) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      this.#readyWaiters.push({ resolve, reject });
+    });
   }
 
   subscribe(next: (v: T[]) => void, onError?: (e: NookError) => void): () => void {
@@ -179,7 +195,17 @@ export class LiveQuery<T> {
     for (const d of this.#iterDrivers) d.end();
     this.#iterDrivers.clear();
     this.#subs.clear();
+    this.#settleReady();
     if (this.#subscriptionId && this.#native) this.#native.liveCancel(this.#subscriptionId);
+  }
+
+  #settleReady(): void {
+    const waiters = this.#readyWaiters;
+    this.#readyWaiters = [];
+    for (const w of waiters) {
+      if (this.#failure) w.reject(this.#failure);
+      else w.resolve();
+    }
   }
 
   #onEnvelope(envelopeJson: string): void {
@@ -194,6 +220,7 @@ export class LiveQuery<T> {
     if (env.ok) {
       this.#value = env.value as T[];
       this.#received = true;
+      this.#settleReady();
       for (const s of this.#subs) s.next(this.#value);
       for (const d of this.#iterDrivers) d.push(this.#value);
     } else {
@@ -204,6 +231,8 @@ export class LiveQuery<T> {
   #fail(err: NookError): void {
     if (this.#errored) return;
     this.#errored = true;
+    this.#failure = err;
+    this.#settleReady();
     for (const s of this.#subs) s.onError?.(err);
     for (const d of this.#iterDrivers) d.fail(err);
     this.dispose();
