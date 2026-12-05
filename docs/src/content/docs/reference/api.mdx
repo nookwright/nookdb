@@ -1,6 +1,6 @@
 ---
 title: API reference
-description: Top-level exports from the nookdb package.
+description: Top-level exports from the nookdb package, and the methods on a database and a collection.
 ---
 
 This is a hand-written overview. Detailed type signatures are visible in your editor via the package's bundled `.d.ts` files.
@@ -38,6 +38,15 @@ import {
   // Error mapping (rare — usually used internally)
   mapNativeError,
 } from 'nookdb';
+
+// Types
+import type {
+  SchemaDatabase,             // the typed handle: SchemaDatabase<typeof schema>
+  Collection,                 // one collection on that handle
+  QueryOptions, SortKey,      // sort / limit / offset
+  TxProxy, TxCollection,      // what db.transaction(cb) passes to cb
+  BackupStats, RestoreOptions, RestoreStats,
+} from 'nookdb';
 ```
 
 ## `Database` (bytes-only handle)
@@ -72,9 +81,51 @@ db.backup(/* … */);
 db.close();
 ```
 
+It also has `transaction(cb)`: `cb` receives a `tx` with the same collections, and everything it writes commits together or not at all. See [Queries](/guides/queries/#transactions).
+
+## `Collection<Doc>`
+
+Every `db.<name>`. `Doc` is the document type inferred from the schema.
+
+```ts
+interface Collection<Doc> {
+  insert(doc: Partial<Doc>): Promise<void>;                       // id and defaults filled in
+  find(filter?: Filter, options?: QueryOptions): Promise<Doc[]>;
+  findOne(filter?: Filter, options?: QueryOptions): Promise<Doc | null>;
+  count(filter?: Filter, options?: QueryOptions): Promise<number>;
+  update(filter: Filter, patch: Partial<Doc>): Promise<number>;   // every match, shallow patch
+  delete(filter?: Filter): Promise<number>;                       // every match
+  live(filter?: Filter, options?: QueryOptions): LiveQuery<Doc>;
+}
+
+type Filter = Record<string, unknown>;   // { field: value } or { field: { $gt: 1 } }
+
+interface QueryOptions {
+  sort?: Record<string, 'asc' | 'desc'> | readonly SortKey[];
+  limit?: number;
+  offset?: number;
+}
+type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
+```
+
+`Filter` is written out here for reading; it is not an exported name. The operators and the sort rules are in the [Queries guide](/guides/queries/).
+
+## `LiveQuery<Doc>`
+
+Returned by `collection.live(...)`.
+
+```ts
+class LiveQuery<Doc> {
+  readonly value: Doc[];                                          // [] until the first snapshot
+  subscribe(next: (docs: Doc[]) => void, onError?: (e: NookError) => void): () => void;
+  [Symbol.asyncIterator](): AsyncIterator<Doc[]>;
+  dispose(): void;
+}
+```
+
 ## Other packages
 
-- `@nookdb/electron/main`, `@nookdb/electron/preload`, `@nookdb/electron/renderer` — the multi-process bridge.
+- `@nookdb/electron/main` (`openHost`, the `Authorizer` type), `@nookdb/electron/preload` (`exposeNookBridge`), `@nookdb/electron/renderer` (`connectNook`, `NookForbiddenError`) — the [multi-process bridge](/guides/electron-bridge/).
 - `@nookdb/react` — the `useLive` hook.
 - `@nookdb/cli` — the `nookdb` command-line binary.
 

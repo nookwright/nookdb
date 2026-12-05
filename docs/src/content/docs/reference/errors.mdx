@@ -1,6 +1,6 @@
 ---
 title: Errors
-description: NookError hierarchy and the [kind] message convention.
+description: The NookError hierarchy and how to catch each kind.
 ---
 
 Every error nookdb throws extends `NookError`, which extends `Error`. `instanceof` checks work end-to-end (the M5a `setPrototypeOf` hardening preserves the prototype chain across sub-ES2015 transpile targets).
@@ -21,9 +21,11 @@ Error
     └── NookPlatformError      // missing precompiled binary for current platform
 ```
 
+The Electron bridge adds one more, exported from `@nookdb/electron/renderer`: `NookForbiddenError`, thrown in a renderer when the Host's [Authorizer](/guides/electron-bridge/#authorizer) denies an operation.
+
 ## The `[kind] message` convention
 
-Errors that originate in the Rust core are emitted across the NAPI boundary with a `[kind]` prefix:
+Errors that originate in the Rust core cross the NAPI boundary as a plain message with a `[kind]` prefix:
 
 ```text
 [storage] disk full while writing entries table
@@ -32,7 +34,18 @@ Errors that originate in the Rust core are emitted across the NAPI boundary with
 [schema] backup schema hash mismatch
 ```
 
-The TS surface parses the prefix and instantiates the matching subclass automatically — code that catches `NookCorruptionError` works whether the error originated in Rust or in TS.
+The TS surface reads the prefix, picks the matching subclass, and removes the prefix. So this form is internal: the `message` you see on a caught error has no `[kind]` in front.
+
+```ts
+try {
+  await db.users.insert({ email: 'not-an-email' });
+} catch (err) {
+  err instanceof NookSchemaError; // true
+  err.message;                    // 'schema error: field "email" must be an email'
+}
+```
+
+Code that catches `NookCorruptionError` works whether the error originated in Rust or in TS.
 
 ## Catching
 
@@ -56,4 +69,4 @@ try {
 
 ## Stable kinds
 
-The `[kind]` slug is part of the stable public API. The same Rust enum variant maps to the same kind slug across nookdb releases.
+The mapping from a failure to its error class is part of the stable public API: the same Rust enum variant maps to the same class across nookdb releases. Message wording is not; branch on `instanceof`.

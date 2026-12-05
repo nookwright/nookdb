@@ -1,6 +1,6 @@
 ---
 title: Schema DSL
-description: The s.* schema builder — every field, constraint, and index shipped in v0.x.
+description: The s.* schema builder — every field, constraint, and index you can declare.
 ---
 
 The `s.*` namespace is nookdb's schema DSL. Every type, validator, and index in your app starts here.
@@ -29,10 +29,30 @@ const schema = {
 - `s.string()` — UTF-8 string. Chain `.min(n)`, `.max(n)`, `.email()`, `.regex(/…/)`, `.nullable()`, `.optional()`, `.default(value | () => value)`.
 - `s.number()` — JS number. Chain `.int()`, `.min(n)`, `.max(n)`, `.nullable()`, `.optional()`, `.default(...)`.
 - `s.boolean()` — Chain `.nullable()`, `.optional()`, `.default(true | false)`.
-- `s.date()` — JS `Date`. Chain `.nullable()`, `.optional()`, `.default(...)`.
+- `s.date()` — a date. Chain `.nullable()`, `.optional()`, `.default(...)`. Read [Dates](#dates) before you use one.
 - `s.enum([...] as const)` — string literal union. The literal types flow through to `$type`, not just `string`. Chain `.default(...)`.
 - `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array).
-- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')`, `.index(['a', 'b'])`, `.uniqueIndex('field')`.
+- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`.
+
+Every write is validated against the schema. A value that breaks a constraint, and any field the schema does not declare, is rejected with a `NookSchemaError`.
+
+## Dates
+
+Pass a JS `Date` when you insert or update; nookdb stores it as an ISO-8601 string.
+
+**Reads give you that string back, not a `Date`**, even though the inferred type says `Date`. Convert it before you call a `Date` method:
+
+```ts
+const post = await db.posts.findOne({ id });
+const created = new Date(post.createdAt as unknown as string);
+```
+
+Two consequences for queries:
+
+- An equality filter works with either a `Date` or the ISO string.
+- `$gt`, `$gte`, `$lt` and `$lte` compare numbers only, so they do not work on a date field. If you need date ranges, store the timestamp as `s.number()` (`Date.now()`) instead.
+
+Sorting by a date field works: ISO strings sort in time order.
 
 ## Indexes
 
@@ -40,13 +60,31 @@ const schema = {
 const schema = {
   posts: s
     .collection({ /* fields */ })
-    .index('authorId')                  // single-field
-    .index(['authorId', 'publishedAt']) // composite (prefix-usable)
-    .uniqueIndex('slug'),               // unique + index
+    .index('authorId')        // fast lookup by authorId
+    .uniqueIndex('slug'),     // the same, and no two posts may share a slug
 };
 ```
 
-Indexes are declared on the schema — there is no runtime `createIndex`. Adding or removing an index triggers a schema-version bump that the [migration ledger](/guides/migrations/) tracks.
+Indexes are declared on the schema — there is no runtime `createIndex`. Each index covers one field and serves equality filters on it; see [Queries](/guides/queries/#filters).
+
+:::caution[Indexes are not backfilled]
+Declare an index before its collection holds data. If you add `.index()` or `.uniqueIndex()` to a collection that already has documents, those documents are not in the index:
+
+- an equality filter on that field does not return them, and `count` does not count them;
+- a unique index does not see their values, so a duplicate of one is accepted.
+
+A document enters the index the next time it is written, so rewriting each one (an `update` that touches it is enough) repairs the index.
+:::
+
+## Changing a schema later
+
+`open()` does not compare the schema you pass with the data already in the file, and nothing is rewritten for you:
+
+- **A new optional field or a new collection** just works.
+- **A new required field** is missing from documents written before it existed. Reads return them as they are.
+- **A removed field** stays in the stored documents and still comes back on reads. Updating such a document fails with a `NookSchemaError` (unknown field) until you write it without that field.
+
+The [migration ledger](/guides/migrations/) records which version numbers you have applied; it does not transform data. Do the rewrite in your own code and record the version when it is done.
 
 ## Type inference
 
@@ -59,10 +97,11 @@ Use `$type` in app code to keep handwritten types and runtime validation in lock
 
 ## Not yet shipped
 
-These appear in early PRDs and design discussions but are **not callable in v0.x** — listed here so you don't reach for them and find a `TypeError`:
+These appear in early PRDs and design discussions but are **not callable today** — listed here so you don't reach for them and find a `TypeError`:
 
-- **`s.object({...})`** — nested struct fields. Currently `s.collection` is the only structured-record builder; nesting is post-1.0 work (`# v2` in `src/schema/s.ts`).
-- **`s.ref(() => schema.users)`** — typed foreign-key references. The same query-time joining can be done by storing the parent id as `s.string()` and querying both collections; the typed-ref ergonomics are post-1.0.
-- **`{ sparse: true }` index option** — null-skipping indexes. Currently all indexes include null values; declare the field `.nullable()` and filter `== null` rows out of your queries.
+- **`s.object({...})`** — nested struct fields. Currently `s.collection` is the only structured-record builder.
+- **`s.ref(() => schema.users)`** — typed foreign-key references. The same query-time joining can be done by storing the parent id as `s.string()` and querying both collections.
+- **Composite indexes** (`.index(['a', 'b'])`) — an index covers a single field.
+- **`{ sparse: true }` index option** — null-skipping indexes. Currently all indexes include null values.
 
-When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md). The shipped surface above is stable across v0.x.
+When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md). The shipped surface above follows semver from 1.0.

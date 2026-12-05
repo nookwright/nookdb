@@ -24,9 +24,9 @@ npx @nookdb/cli inspect ./app.db
 | `nookdb migrate up <db> [--versions 1,2,3]` | Apply pending migrations. |
 | `nookdb inspect <db>` | Print schema, collection counts, index summary. |
 
-Exit codes: `0` success, `1` user error, `2` corruption / unrecoverable.
+Exit codes: `0` success, `1` runtime failure, `2` usage error (missing argument, unknown command).
 
-See https://nookdb.pages.dev/reference/cli.
+See https://nookdb.pages.dev/guides/cli/.
 
 ## License
 

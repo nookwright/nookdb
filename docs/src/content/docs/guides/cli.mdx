@@ -15,6 +15,8 @@ pnpm add -g @nookdb/cli
 
 The CLI runs on Node 20+; no platform-specific build step.
 
+A database file can be open in one process at a time. If your app has it open, every command below fails with `error storage error: Database already open. Cannot acquire lock.`; close the app first.
+
 ## Commands
 
 ### `nookdb backup <db> <out>`
@@ -76,5 +78,5 @@ nookdb inspect ./app.db
 ## Exit codes
 
 - `0` — success
-- `1` — runtime failure (with `error: [kind] message` on stderr)
+- `1` — runtime failure (with `error <message>` on stderr)
 - `2` — usage error (missing arg, unknown command)

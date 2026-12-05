@@ -26,7 +26,7 @@ Testable without Node. Has its own integration tests (~80 tests) plus proptest s
 
 ### NAPI binding (`crates/nookdb-napi`)
 
-Bridges the Rust core to JavaScript. Produces a `.node` binary per platform via napi-rs. Six platforms are shipped via per-platform NPM packages (`@nookdb/core-<triple>`). `tokio::task::spawn_blocking` adapts the synchronous redb storage layer to JS-side async; errors are reshaped at the FFI boundary into a `[kind] message` prefix convention so the TS layer can re-hydrate them into the typed `NookError` hierarchy.
+Bridges the Rust core to JavaScript. Produces a `.node` binary per platform via napi-rs. Six platforms are shipped via per-platform NPM packages (`@nookdb/binding-<triple>`), picked by the `@nookdb/binding` loader. `tokio::task::spawn_blocking` adapts the synchronous redb storage layer to JS-side async; errors are reshaped at the FFI boundary into a `[kind] message` prefix convention so the TS layer can re-hydrate them into the typed `NookError` hierarchy.
 
 ### TS surface (`packages/nookdb`)
 

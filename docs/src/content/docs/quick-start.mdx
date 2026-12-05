@@ -32,7 +32,7 @@ nookdb is a Rust-powered, schema-first, reactive local database for Electron des
   </TabItem>
 </Tabs>
 
-nookdb ships precompiled native binaries for Win/macOS/Linux × x64/arm64. No build toolchain required.
+nookdb ships precompiled native binaries for Windows x64, macOS x64 and arm64, and Linux x64 (glibc and musl) and arm64 (glibc). No build toolchain required. It needs Node 20 or newer.
 
 ## Define a schema
 
@@ -68,7 +68,7 @@ const admins = await db.users.find({ role: 'admin' });
 db.close();
 ```
 
-That's it. `db.users` is fully typed from the schema; the Rust core is the authoritative validator.
+That's it. `db.users` is fully typed from the schema; the Rust core is the authoritative validator. One thing the types don't tell you: a `s.date()` field comes back from a read as an ISO-8601 string. See [Dates](/guides/schema-dsl/#dates).
 
 ## …or wire it into Electron in 5 lines
 
@@ -98,16 +98,19 @@ The whole point of nookdb is that your main process owns the database and your r
 </Tabs>
 
 ```ts title="main.ts"
-import { MessageChannelMain } from 'electron';
+import { app, MessageChannelMain } from 'electron';
+import { join } from 'node:path';
 import { openHost } from '@nookdb/electron/main';
 import { schema } from '../shared/schema';
 
-const host = await openHost('./app.db', { schema });
+const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema });
 
 // for each window: hand it one end of a MessageChannel and keep the other.
 const { port1, port2 } = new MessageChannelMain();
-host.connectPort(port1, { frameUrl: win.webContents.getURL(), origin: null, webContentsId: win.webContents.id });
-win.webContents.postMessage('nook:port', null, [port2]);
+host.connectPort(port1, { frameUrl: null, origin: null, webContentsId: win.webContents.id });
+win.webContents.once('did-finish-load', () => {
+  win.webContents.postMessage('nook:port', null, [port2]);
+});
 ```
 
 ```ts title="preload.ts"
@@ -123,11 +126,13 @@ const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });   // same API, typed
 ```
 
-The wire protocol is structured-clone over `MessageChannel`. A schema-hash handshake rejects mismatched schemas on connect; per-renderer subscriptions clean up on disconnect. See the [Electron bridge guide](/guides/electron-bridge/) for the full setup including authorizers and `live()` subscriptions.
+This needs an ESM project (`"type": "module"` in `package.json`) and a window created with `sandbox: false`. The [Electron bridge guide](/guides/electron-bridge/) has the complete `main.ts`, the reasons, authorizers, and the short list of things a renderer cannot do yet.
+
+The wire protocol is structured-clone over `MessageChannel`. A schema-hash handshake rejects mismatched schemas on connect; per-renderer subscriptions clean up on disconnect.
 
 ## Errors are typed
 
-nookdb errors aren't string-matched — they're a discriminated `NookError` hierarchy you can `instanceof`-narrow on. The Rust core is the authoritative validator; failures cross the FFI boundary with a `[kind] message` prefix and the TS layer re-hydrates them into the matching subclass:
+nookdb errors aren't string-matched — they're a discriminated `NookError` hierarchy you can `instanceof`-narrow on. The Rust core is the authoritative validator; the TS layer turns each failure into the matching subclass:
 
 ```ts
 import { NookSchemaError, NookConflictError } from 'nookdb';
@@ -136,7 +141,7 @@ try {
   await db.users.insert({ email: 'not-an-email', role: 'admin' });
 } catch (err) {
   if (err instanceof NookSchemaError) {
-    // err.message → "[schema] users.email failed string.email"
+    // err.message → 'schema error: field "email" must be an email'
     return showFormError(err.message);
   }
   if (err instanceof NookConflictError) {
@@ -147,7 +152,7 @@ try {
 }
 ```
 
-The `[kind]` prefix is part of the stable public API — branching on `instanceof` is the recommended path. Full catalogue: [`Errors` reference](/reference/errors/).
+Branch on `instanceof`, not on the message text. Full catalogue: [`Errors` reference](/reference/errors/).
 
 ## Next steps
 
