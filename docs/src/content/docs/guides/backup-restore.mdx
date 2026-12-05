@@ -40,6 +40,10 @@ await restoreFromPath(db, './snap.nbkp', { allowOverwrite: true });
 
 These are exactly equivalent to the method form — same NAPI call. The freestanding form exists so external packages can attach without depending on the `Database` instance shape.
 
+## While an Electron app is running
+
+`backup` and `restore` are methods of a database opened with `open()`. An app that uses the [Electron bridge](/guides/electron-bridge/) opens its database with `openHost`, which does not expose those methods, and the file stays locked while the app runs. Back such a database up with the CLI while the app is closed.
+
 ## Atomic write
 
 `backup` writes to `<dest>.tmp`, fsyncs, and atomically renames. A backup interrupted mid-write never produces a half-formed `.nbkp` file.
