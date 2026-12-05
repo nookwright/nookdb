@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **`host.attach(win)` in `@nookdb/electron/main`.** Connecting a window used to take the same block every time: create a `MessageChannelMain`, pass one end to `connectPort`, and post the other to the page after it loads. `attach` does it in one call and also handles what that block missed: a reloaded or navigated page gets a fresh port (the old port is dropped, releasing its live subscriptions), a window that has already loaded is connected at once, and a destroyed window is disconnected. It returns a function that disconnects early, and `host.close()` detaches every attached window. `connectPort` is unchanged. The examples now use `attach`.
+
 ### Fixed
 - **An index added to a collection that already held documents did not cover them.** Adding `.index('field')` or `.uniqueIndex('field')` to an existing collection left the stored documents out of the index until each was rewritten: an equality `find` or `count` on that field missed them, and a unique index accepted duplicates of their values. `open()` with a schema now brings the indexes in line before it returns: a newly declared index is built from the stored documents, an index the schema no longer declares is removed, and an index whose `unique` flag changed is rebuilt. When nothing changed this costs one small read.
 - **Opening with a new unique index over existing duplicates now fails clearly.** `open()` rejects with a `NookConflictError` naming the index, two of the documents and the shared value, and leaves the file unchanged, instead of opening with a unique index that does not hold.
