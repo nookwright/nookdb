@@ -1,0 +1,177 @@
+# nookdb: briefing for AI coding assistants
+
+nookdb is an embedded database for Electron apps. The main process owns one
+database file. Each window (renderer) gets a typed proxy with the same API.
+There is no SQL and there are no ipcMain handlers to write.
+Packages: nookdb, @nookdb/electron, and one optional UI helper: @nookdb/react,
+@nookdb/vue, @nookdb/svelte or @nookdb/solid. Tools: @nookdb/cli, @nookdb/mcp.
+Version 2.x. Needs Node 22+ and Electron 28+. Prebuilt binaries for Windows
+x64/arm64, macOS x64/arm64, Linux x64/arm64 (glibc) and x64 (musl).
+Docs: https://nookdb.pages.dev   Source: https://github.com/nookwright/nookdb
+
+## Install
+npm i nookdb @nookdb/electron @nookdb/react
+(swap @nookdb/react for @nookdb/vue, @nookdb/svelte or @nookdb/solid, or leave
+it out if the app uses no UI framework)
+
+## Setup: four files
+
+// src/schema.ts  (imported by BOTH the main process and the renderer)
+// 'nookdb/schema' has no Node code, so it is safe to bundle into a window.
+import { s } from 'nookdb/schema';
+export const schema = {
+  todos: s
+    .collection({
+      id: s.id(),
+      title: s.string(),
+      done: s.boolean().default(false),
+      createdAt: s.date().default(() => new Date()),
+    })
+    .index('done'),
+};
+
+// electron/main.ts
+import { app, BrowserWindow } from 'electron';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { allowCollections, openHost } from '@nookdb/electron/main';
+import { schema } from '../src/schema';
+const here = dirname(fileURLToPath(import.meta.url));
+app.whenReady().then(async () => {
+  const host = await openHost(join(app.getPath('userData'), 'app.db'), {
+    schema,
+    authorizer: allowCollections(['todos']), // without one, windows get nothing
+  });
+  const win = new BrowserWindow({
+    webPreferences: { preload: join(here, 'preload.mjs'), contextIsolation: true, sandbox: false },
+  });
+  host.attach(win); // once per window; reconnects after a reload
+  await win.loadFile(join(here, '../dist/index.html'));
+});
+
+// electron/preload.ts  (the whole file)
+import { ipcRenderer } from 'electron';
+import { exposeNookBridge } from '@nookdb/electron/preload';
+exposeNookBridge(ipcRenderer);
+
+// src/renderer.tsx
+import { connectNook } from '@nookdb/electron/renderer';
+import { schema } from './schema';
+const db = await connectNook({ schema });
+// Type for passing db around: RemoteDatabase<typeof schema>,
+// imported from '@nookdb/electron/renderer'.
+
+## Rules that are easy to get wrong
+- Only the main process opens the file, with openHost(). Never call open() from
+  'nookdb' in a renderer. Renderers call connectNook().
+- Do not write ipcMain.handle, ipcRenderer.invoke or contextBridge code for data.
+  The bridge already does it.
+- openHost() refuses every renderer call (NookForbiddenError) unless it gets an
+  authorizer. Use allowCollections([...]) for the collections windows may use,
+  or a custom Authorizer to decide per window and per operation.
+- Connect windows with host.attach(win). Do not hand-roll MessageChannelMain
+  code; attach also reconnects after a reload and cleans up when the window closes.
+- Main and every window must import the same schema. A mismatch throws
+  NookSchemaError when the window connects. Import s from 'nookdb/schema' in
+  schema files shared with a renderer.
+- The app must be ESM: "type": "module" in package.json. @nookdb/electron has no
+  CommonJS build, so a main process that require()s it fails at startup with
+  ERR_PACKAGE_PATH_NOT_EXPORTED. With ESM the preload is built as preload.mjs
+  and must pass ipcRenderer to exposeNookBridge().
+- Keep nookdb and @nookdb/* out of the main-process bundle. It loads a native
+  .node file from its own folder. In electron-vite use externalizeDepsPlugin().
+- The preload imports a package, so the window needs sandbox: false, with
+  contextIsolation: true.
+- Keep the file under app.getPath('userData').
+- openHost() returns only attach, connectPort and close. Main-process code cannot
+  query the database, and the file is locked while the app runs, so the nookdb
+  CLI and the MCP server only work while the app is closed.
+- s.date() fields are ISO-8601 strings, for reads and writes. Write
+  date.toISOString(); a .default(() => new Date()) is converted for you. Wrap
+  reads in new Date(...). Sorting and $gt/$gte/$lt/$lte work in time order.
+- insert() rejects a document whose id already exists (NookConflictError) and
+  any field the schema does not declare. Use upsert() to insert or replace.
+- An unknown filter or update operator rejects with NookInvalidArgError.
+
+## API. Every collection in the schema becomes db.<name>
+insert(doc)                -> Promise<void>       id and defaults are filled in
+upsert(doc)                -> Promise<'inserted' | 'replaced'>  replaces the whole doc
+find(filter?, options?)    -> Promise<Doc[]>
+findOne(filter?, options?) -> Promise<Doc | null>
+count(filter?, options?)   -> Promise<number>
+update(filter, ops)        -> Promise<number>     atomic over every match
+delete(filter?)            -> Promise<number>     removes every match
+live(filter?, options?)    -> LiveQuery<Doc>      a find() that stays current
+explain(filter?, options?) -> Promise<QueryPlan>  { index, kind, examined, returned, ... }
+                              not available from a renderer
+
+filter:  { field: value }, several fields mean AND. Per-field operators:
+         $ne $in $nin $gt $gte $lt $lte $exists $startsWith (strings)
+         $contains $all (array fields). Ranges work on numbers, strings and dates.
+         Combine sub-filters with { $or: [...] } and { $and: [...] }; they nest.
+update:  a plain object is a patch ($set). Operators: $set $unset (optional
+         fields) $inc (numbers) $push (one item or { $each: [...] }) $pull.
+         Do not mix operators and plain fields. No dotted paths.
+options: { sort: { field: 'asc' | 'desc' }, limit: number, offset: number }
+LiveQuery: .subscribe(fn) returns an unsubscribe function, .value is the current
+         snapshot, .ready() resolves after the first one, .dispose() ends it,
+         and it works with for await.
+React:   const rows = useLive(() => db.todos.live(filter, options), [deps]);  // always an array
+Vue:     const { data, error, ready } = useLive(() => db.todos.live(filter));  // refs
+Svelte:  const rows = liveStore(() => db.todos.live(filter));  // read $rows
+Solid:   const [rows, { error, ready }] = createLive(() => db.todos.live(filter));
+
+## Transactions and migrations (main process via open() or openHost())
+db.transaction(async (tx) => { ... }) groups writes in a Node script that called
+open(). It is not available from a renderer.
+open(path, { schema, migrations }) and openHost(path, { schema, authorizer,
+migrations }) run pending migrations in version order before resolving:
+migrations: [{ version: 1, name: 'seed', up: async (tx) => { await tx.todos.insert({ title: 'Hi' }); } }]
+Each runs once, in its own transaction; a failure rejects with NookMigrationError.
+
+## Schema builders
+s.id()  s.string() [.email() .min(n) .max(n) .regex(re)]
+s.number() [.int() .min(n) .max(n)]  s.boolean()  s.date()
+s.enum(['a', 'b'] as const)  s.array(item)
+Any field: .optional() .nullable() .default(value | () => value)
+Collection: .index('field') .uniqueIndex('field')
+            .index(['a', 'b']) .uniqueIndex(['a', 'b'])   composite
+Indexes serve equality, $in, ranges, $startsWith and sort + limit. open() builds
+or drops indexes to match the schema.
+Document type: type Todo = (typeof schema)['todos']['$type'];
+
+## Errors
+All extend NookError, imported from 'nookdb' or 'nookdb/schema'. The common ones:
+NookSchemaError (a value does not fit the schema), NookConflictError (duplicate
+id or unique value), NookInvalidArgError (bad filter or update), NookForbiddenError
+and NookTimeoutError (renderer, from '@nookdb/electron/renderer'),
+NookMigrationError. Branch with instanceof, not on message text.
+
+## Command line (app closed)
+npx @nookdb/cli backup ./app.db ./snapshot.nbkp
+npx @nookdb/cli restore ./snapshot.nbkp ./app.db --allow-overwrite
+npx @nookdb/cli inspect ./app.db
+npx @nookdb/cli export ./app.db --collection todos --out todos.csv     (json, jsonl, csv)
+npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/schema.js
+npx @nookdb/mcp ./app.db      read-only MCP server; --write needs --schema
+
+## What nookdb does not do. Do not generate these
+- No SQL, joins, groupBy or aggregations. No $not or $regex in filters.
+- No s.object() and no s.ref(). No dotted paths into fields.
+- db.transaction() and explain() are not available from a renderer.
+- No sync between computers. No browser, web or React Native support.
+
+## Docs
+- Quick start: https://nookdb.pages.dev/quick-start/
+- Schema DSL: https://nookdb.pages.dev/guides/schema-dsl/
+- Queries: https://nookdb.pages.dev/guides/queries/
+- Reactive live(): https://nookdb.pages.dev/guides/reactive-live/
+- Vue / Svelte / Solid: https://nookdb.pages.dev/guides/vue/  /guides/svelte/  /guides/solid/
+- Migrations: https://nookdb.pages.dev/guides/migrations/
+- Electron bridge: https://nookdb.pages.dev/guides/electron-bridge/
+- CLI: https://nookdb.pages.dev/guides/cli/
+- MCP server: https://nookdb.pages.dev/guides/mcp/
+- Backup / restore: https://nookdb.pages.dev/guides/backup-restore/
+- API reference: https://nookdb.pages.dev/reference/api/
+- Errors: https://nookdb.pages.dev/reference/errors/
+- Everything in one file: https://nookdb.pages.dev/llms-full.txt

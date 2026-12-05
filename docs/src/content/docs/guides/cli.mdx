@@ -13,7 +13,7 @@ pnpm add -D @nookdb/cli
 pnpm add -g @nookdb/cli
 ```
 
-The CLI runs on Node 20+; no platform-specific build step.
+The CLI runs on Node 22+; no platform-specific build step.
 
 A database file can be open in one process at a time. If your app has it open, every command below fails with `error storage error: Database already open. Cannot acquire lock.`; close the app first.
 

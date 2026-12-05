@@ -1,6 +1,10 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
+// One build serves the whole site. The landing page is plain HTML in public/
+// (index.html, tr/index.html, site.css, site.js, img/, llms.txt; see
+// landing/README.md) and is copied to / and /tr/ as it is. Starlight renders the
+// docs at /quick-start/ and below, and its site title links back to / .
 export default defineConfig({
   site: 'https://nookdb.pages.dev',
   integrations: [
@@ -8,6 +12,12 @@ export default defineConfig({
       title: 'nookdb',
       description: 'Schema-first, reactive, local-first database for Electron.',
       logo: { src: './src/assets/logo.png' },
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: 'https://nookdb.pages.dev/img/og.png' } },
+        { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+        { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+        { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+      ],
       social: {
         github: 'https://github.com/nookwright/nookdb',
       },
@@ -55,6 +65,8 @@ export default defineConfig({
         },
       ],
       customCss: ['./src/styles/starlight-overrides.css'],
+      // The site's own 404 (src/pages/404.astro) covers the landing and the docs.
+      disable404Route: true,
     }),
   ],
 });

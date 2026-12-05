@@ -1,20 +1,25 @@
 // /llms-full.txt — the entire documentation concatenated into one plain-text
 // markdown file, so a developer can paste it straight into their AI assistant
 // (or point the assistant at this URL) and have full, correct context for
-// building with NookDB. Generated from the docs content collection.
+// building with nookdb. Generated from the docs content collection.
 
 import type { APIRoute } from 'astro';
 import { getCollection, type CollectionEntry } from 'astro:content';
 
 type Doc = CollectionEntry<'docs'>;
 
+// Sidebar order (astro.config.mjs) so the file reads top-to-bottom like the docs.
 const ORDER = [
   'quick-start',
   'guides/schema-dsl',
   'guides/queries',
   'guides/reactive-live',
+  'guides/vue',
+  'guides/svelte',
+  'guides/solid',
   'guides/migrations',
   'guides/cli',
+  'guides/mcp',
   'guides/electron-bridge',
   'guides/backup-restore',
   'guides/migrating-from-sehawq-v5',

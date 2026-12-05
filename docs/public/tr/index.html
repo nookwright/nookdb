@@ -1,0 +1,1087 @@
+<!doctype html>
+<!-- Generated from ../index.html by docs/landing/tools/build-tr.cjs. Edit the English page and rebuild. -->
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nookdb: tek veritabanı, her pencerede</title>
+<meta name="description" content="nookdb, Electron uygulamaları için bir veritabanı. Veriler kullanıcının bilgisayarında tek bir dosyada durur; her pencere okuyup değiştirebilir, diğer pencereler de kendiliğinden güncellenir.">
+<meta name="theme-color" content="#f3efe3">
+<!-- Share card: source is og-card.html. og:image must be an absolute URL, so it assumes the page is served from nookdb.pages.dev. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="nookdb">
+<meta property="og:url" content="https://nookdb.pages.dev/tr/">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:title" content="nookdb: tek veritabanı, her pencerede">
+<meta property="og:description" content="Electron uygulamaları için veritabanı. Kullanıcının bilgisayarında tek dosya; bütün pencereler kendiliğinden güncel kalır.">
+<meta property="og:image" content="https://nookdb.pages.dev/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Bir Electron uygulamasının kat planı: odalar olarak üç pencere, duvardaki gömme dolapta veritabanı ve One database. Every window. yazısı.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://nookdb.pages.dev/tr/">
+<link rel="alternate" hreflang="en" href="https://nookdb.pages.dev/">
+<link rel="alternate" hreflang="tr" href="https://nookdb.pages.dev/tr/">
+<link rel="alternate" hreflang="x-default" href="https://nookdb.pages.dev/">
+<script>
+/* Language. A choice made in the globe menu wins. Otherwise a browser or
+   system set to Turkish gets /tr/, and everyone else gets English.
+   Crawlers are left where they are, so both pages get indexed. */
+(function () {
+  if (/bot|crawl|spider|slurp/i.test(navigator.userAgent)) return;
+  var here = document.documentElement.lang === 'tr' ? 'tr' : 'en';
+  var want = null;
+  try { want = localStorage.getItem('nookdb-lang'); } catch (e) {}
+  if (want !== 'en' && want !== 'tr') {
+    var langs = [].concat(navigator.languages || [], navigator.language || []);
+    try { langs.push(Intl.DateTimeFormat().resolvedOptions().locale); } catch (e) {}
+    want = langs.some(function (l) { return /^tr([-_]|$)/i.test(l); }) ? 'tr' : 'en';
+  }
+  if (want !== here) location.replace((want === 'tr' ? 'tr/' : '../') + location.search + location.hash);
+})();
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23f3efe3'/%3E%3Cpath d='M3 3H21V21H15V17A3 3 0 0 0 9 17V21H3Z' fill='none' stroke='%231c3767' stroke-width='2.4'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@900&family=Architects+Daughter&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css?v=20261206a">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 24 24">
+    <path d="M3 3H21V21H15V17A3 3 0 0 0 9 17V21H3Z" fill="none" stroke="currentColor" stroke-width="2.4"/>
+  </symbol>
+  <symbol id="db" viewBox="0 0 24 24">
+    <ellipse cx="12" cy="6" rx="7" ry="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M5 6V17A7 2.4 0 0 0 19 17V6M5 11.5A7 2.4 0 0 0 19 11.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+  </symbol>
+</svg>
+
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="#top" aria-label="nookdb ana sayfa"><svg aria-hidden="true"><use href="#mark"/></svg><b>nookdb</b></a>
+    <nav class="index" aria-label="Bu sayfada">
+      <a href="#what">Nedir</a>
+      <a href="#try">Dene</a>
+      <a href="#why">Neden</a>
+      <a href="#setup">Kurulum</a>
+      <a href="#cheatsheet">Hızlı başvuru</a>
+      <a href="#speed">Hız</a>
+      <a href="#fit">Sana uygun mu?</a>
+    </nav>
+    <nav class="ext" aria-label="Diğer bağlantılar">
+      <a href="/quick-start/">Belgeler</a>
+      <a href="https://github.com/nookwright/nookdb">GitHub</a>
+    </nav>
+    <div class="lang" id="lang">
+      <button type="button" class="lang-btn" aria-expanded="false" aria-controls="lang-menu" aria-label="Dil: Türkçe. Dili değiştir">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9M12 3C9.4 5.6 8.2 8.6 8.2 12s1.2 6.4 3.8 9"/></svg>
+        <span>TR</span>
+      </button>
+      <ul class="lang-menu" id="lang-menu" hidden>
+        <li><a href="../" hreflang="en" lang="en" data-lang="en">English</a></li>
+        <li><a href="./" hreflang="tr" lang="tr" data-lang="tr" aria-current="true">Türkçe</a></li>
+      </ul>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" id="top">
+
+  <!-- ═════════ Hero ═════════ -->
+  <section class="hero" aria-labelledby="h1">
+    <div>
+      <p class="kicker">Electron uygulamaları için veritabanı</p>
+      <h1 id="h1">Tek veritabanı.<br>Her pencerede.</h1>
+      <p class="lede">nookdb, uygulamanın verilerini kullanıcının bilgisayarında tek bir dosyada saklar. Bütün pencereler bu verileri okuyup değiştirebilir. Bir pencerede bir şey değişince diğerleri kendiliğinden güncellenir.</p>
+      <div class="cmd"><code id="cmd">npm i nookdb @nookdb/electron @nookdb/react</code><button type="button" id="copy-cmd">Kopyala</button></div>
+      <div class="cta">
+        <a class="btn" href="#setup">5 adımda kurulum</a>
+        <a class="btn ghost" href="#try">Tarayıcıda dene</a>
+      </div>
+    </div>
+
+    <div>
+      <svg class="plan plan-wide" viewBox="0 0 640 470" role="img" aria-labelledby="plan-t plan-d">
+        <title id="plan-t">Bir Electron uygulamasının kat planı</title>
+        <desc id="plan-d">Pencere 1, 2 ve 3 yazan üç oda bir hole açılıyor. Alt duvardaki gömme dolapta veritabanı duruyor; üzerinde ana süreç, app.db yazıyor. Her odanın kapısından dolaba kesik kırmızı bir çizgi gidiyor.</desc>
+        <line class="thin" x1="40" y1="22" x2="600" y2="22"/>
+        <line class="thin" x1="40" y1="14" x2="40" y2="30"/><line class="thin" x1="600" y1="14" x2="600" y2="30"/>
+        <rect x="250" y="12" width="140" height="20" fill="#f3efe3"/>
+        <text x="320" y="27" text-anchor="middle">UYGULAMAN</text>
+
+        <path class="wall" d="M40 50 H600 V420 H380 V380 A60 60 0 0 0 260 380 V420 H40 Z"/>
+        <path class="iw" d="M226 50 V230 M413 50 V230"/>
+        <path class="iw" d="M40 230 H96 M146 230 H284 M334 230 H470 M520 230 H600"/>
+        <path class="swing" d="M96 230 A50 50 0 0 1 146 180"/><line class="thin" x1="146" y1="230" x2="146" y2="180"/>
+        <path class="swing" d="M284 230 A50 50 0 0 1 334 180"/><line class="thin" x1="334" y1="230" x2="334" y2="180"/>
+        <path class="swing" d="M470 230 A50 50 0 0 1 520 180"/><line class="thin" x1="520" y1="230" x2="520" y2="180"/>
+
+        <text class="room" x="133" y="112" text-anchor="middle">PENCERE 1</text><text x="133" y="132" text-anchor="middle">bir sayfa</text>
+        <text class="room" x="320" y="112" text-anchor="middle">PENCERE 2</text><text x="320" y="132" text-anchor="middle">bir sayfa</text>
+        <text class="room" x="506" y="112" text-anchor="middle">PENCERE 3</text><text x="506" y="132" text-anchor="middle">bir sayfa</text>
+
+        <path d="M260 420 V380 A60 60 0 0 1 380 380 V420 Z" fill="#c4422d" opacity=".08"/>
+        <ellipse class="thin" cx="320" cy="388" rx="24" ry="7" fill="#f3efe3"/>
+        <path class="thin" d="M296 388 V412 A24 7 0 0 0 344 412 V388"/>
+        <text class="room" x="320" y="450" text-anchor="middle">DOLAP · ANA SÜREÇ · APP.DB</text>
+
+        <g class="pencil"><path class="red" d="M121 236 C 140 330, 250 360, 300 372"/><path class="red" d="M309 236 L 318 362"/><path class="red" d="M495 236 C 480 330, 390 360, 340 372"/></g>
+        <g class="pencil p2"><text class="note" x="588" y="362" text-anchor="end">her odaya ayrı hat,</text><text class="note" x="588" y="384" text-anchor="end">elle mesaj yazmak yok</text></g>
+        <g class="pencil p3"><path class="redsolid" d="M150 395 C 200 400, 230 400, 252 396 M244 389 L253 396 L243 402"/><text class="note" x="60" y="392">veriler burada</text></g>
+      </svg>
+
+      <svg class="plan plan-narrow" viewBox="0 0 340 496" role="img" aria-labelledby="pn-t pn-d">
+        <title id="pn-t">Bir Electron uygulamasının kat planı</title>
+        <desc id="pn-d">Pencere 1, 2 ve 3 yazan üç oda bir hole açılıyor. Alt duvardaki gömme dolapta veritabanı duruyor. Her odanın kapısından dolaba kesik kırmızı bir çizgi gidiyor.</desc>
+        <line class="thin" x1="14" y1="18" x2="326" y2="18"/>
+        <line class="thin" x1="14" y1="11" x2="14" y2="25"/><line class="thin" x1="326" y1="11" x2="326" y2="25"/>
+        <rect x="122" y="9" width="96" height="18" fill="#f3efe3"/>
+        <text x="170" y="23" text-anchor="middle">UYGULAMAN</text>
+
+        <path class="wall" d="M14 40 H326 V440 H222 V410 A52 52 0 0 0 118 410 V440 H14 Z"/>
+        <path class="iw" d="M118 40 V200 M222 40 V200"/>
+        <path class="iw" d="M14 200 H44 M88 200 H148 M192 200 H252 M296 200 H326"/>
+        <path class="swing" d="M44 200 A44 44 0 0 1 88 156"/><line class="thin" x1="88" y1="200" x2="88" y2="156"/>
+        <path class="swing" d="M148 200 A44 44 0 0 1 192 156"/><line class="thin" x1="192" y1="200" x2="192" y2="156"/>
+        <path class="swing" d="M252 200 A44 44 0 0 1 296 156"/><line class="thin" x1="296" y1="200" x2="296" y2="156"/>
+
+        <text class="room" x="66" y="92" text-anchor="middle">PENCERE 1</text>
+        <text class="room" x="170" y="92" text-anchor="middle">PENCERE 2</text>
+        <text class="room" x="274" y="92" text-anchor="middle">PENCERE 3</text>
+        <text class="small" x="66" y="112" text-anchor="middle">bir sayfa</text>
+        <text class="small" x="170" y="112" text-anchor="middle">bir sayfa</text>
+        <text class="small" x="274" y="112" text-anchor="middle">bir sayfa</text>
+
+        <path d="M118 440 V410 A52 52 0 0 1 222 410 V440 Z" fill="#c4422d" opacity=".08"/>
+        <ellipse class="thin" cx="170" cy="404" rx="20" ry="6" fill="#f3efe3"/>
+        <path class="thin" d="M150 404 V426 A20 6 0 0 0 190 426 V404"/>
+        <text class="room" x="170" y="470" text-anchor="middle">DOLAP · ANA SÜREÇ</text>
+        <text x="170" y="488" text-anchor="middle">app.db</text>
+
+        <g class="pencil"><path class="red" d="M66 206 C 70 300, 120 360, 150 384"/><path class="red" d="M170 206 L 170 384"/><path class="red" d="M274 206 C 270 300, 220 360, 190 384"/></g>
+        <g class="pencil p2"><circle class="redsolid" cx="196" cy="290" r="12"/><text class="note" x="196" y="296" text-anchor="middle">1</text></g>
+        <g class="pencil p3"><circle class="redsolid" cx="266" cy="414" r="12"/><text class="note" x="266" y="420" text-anchor="middle">2</text></g>
+      </svg>
+      <ol class="plan-key">
+        <li><span>1</span>her odaya ayrı hat, elle mesaj yazmak yok</li>
+        <li><span>2</span>veriler burada</li>
+      </ol>
+      <p class="plan-cap">Uygulamanı bir ev gibi düşün: her pencere bir oda. Veriler duvardaki tek bir gömme dolapta durur ve her odadan oraya ayrı bir hat çekilmiştir.</p>
+    </div>
+  </section>
+
+  <div class="facts" aria-label="Kısaca">
+    <div><small>Fiyat</small><b>Ücretsiz, MIT lisanslı</b></div>
+    <div><small>Nerede çalışır</small><b>Uygulamanın içinde, internetsiz</b></div>
+    <div><small>Platformlar</small><b>Windows, macOS, Linux</b><span class="fact-note">x64 ve arm64, önceden derlenmiş</span></div>
+    <div><small>Son sürüm</small><b>2.0.0 · kararlı API</b><a class="fact-link" href="#new">2.0'daki yenilikler</a></div>
+  </div>
+
+  <aside class="new2" id="new" aria-labelledby="h-new">
+    <p class="hand new2-tag">2.0'da yeni</p>
+    <h2 id="h-new" class="sr">2.0'daki yenilikler</h2>
+    <ul>
+      <li><b>Yarıda kalmayan güncellemeler</b><code>$inc</code> <code>$push</code> <code>$pull</code> <code>$unset</code> ve <code>upsert</code>. Bir güncelleme ya eşleşen bütün kayıtları değiştirir ya hiçbirini.</li>
+      <li><b>Açılışta çalışan migration'lar</b>Numaralı fonksiyonlar; her biri bir kez, kendi transaction'ı içinde ve uygulaman verilere dokunmadan önce çalışır.</li>
+      <li><b>İndeksi kullanan sorgular</b><code>$or</code> <code>$startsWith</code> <code>$contains</code>, metin ve tarihlerde aralık sorguları, birden fazla alanı kapsayan indeksler ve sorgunun nasıl çalıştığını gösteren <code>explain()</code>.</li>
+      <li><b>Pencereler yalnızca izin verdiğini alır</b>Köprü, <code>allowCollections</code> ile koleksiyonları listeleyene kadar her isteği reddeder. <code>host.attach(win)</code> bir pencereyi tek satırda bağlar.</li>
+      <li><b>Vue, Svelte ve Solid</b>React hook'unun yanında küçük yardımcılar; hepsinde aynı canlı liste.</li>
+      <li><b>Dosya için araçlar</b>CSV ve JSON olarak dışa ve içe aktarma, bir de asistanın verilerini okuyabilmesi için bir MCP sunucusu.</li>
+    </ul>
+    <p class="new2-foot">1.x'ten mi yükseltiyorsun? Bazı şeyler bilerek değişti. Hepsi <a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">sürüm notlarında</a> tek tek yazıyor.</p>
+  </aside>
+
+  <!-- ═════════ 01 What it is ═════════ -->
+  <section class="sec" id="what" aria-labelledby="h-what">
+    <p class="label"><b>01</b> Nedir</p>
+    <h2 id="h-what">Kısaca ne işe yarar?</h2>
+    <p class="intro">Çoğu masaüstü uygulamasının bir şeyleri aklında tutması gerekir: ayarlar, listeler, notlar, kullanıcının oluşturduğu her şey. nookdb bu işi üstlenir.</p>
+
+    <div class="cards">
+      <article class="card">
+        <span class="n">1</span>
+        <h3>Sunucu değil, dosya</h3>
+        <p>Veriler kullanıcının bilgisayarında tek bir dosyada, <code>app.db</code>'de durur. Sunucu kurmana ya da hesap açmana gerek yok, internet olmadan da çalışır.</p>
+      </article>
+      <article class="card">
+        <span class="n">2</span>
+        <h3>Verinin yapısını bir kez tanımlarsın</h3>
+        <p>Bir görevin ya da notun hangi alanlardan oluştuğunu birkaç satırla yazarsın. Editördeki otomatik tamamlama da, hatalı verinin kaydedilmesini engelleyen kontrol de bu tanımdan gelir.</p>
+      </article>
+      <article class="card">
+        <span class="n">3</span>
+        <h3>Pencereler kendiliğinden güncel kalır</h3>
+        <p>Listeyi <code>live()</code> ile alırsan veri her değiştiğinde kendini yeniden çizer; değişikliği hangi pencerenin yaptığı fark etmez. Yenileme kodu yazmana hiç gerek kalmaz.</p>
+      </article>
+    </div>
+
+    <div class="words">
+      <div>
+        <h3>Electron'a yeni misin? Karşına çıkacak dört terim</h3>
+        <p>Electron, bir web sitesini masaüstü uygulamasına dönüştürür. Parçaları şunlar; her birinin yukarıdaki çizimde nereye denk geldiği de yanında.</p>
+      </div>
+      <dl>
+        <div>
+          <dt>Ana süreç <small>"main process"</small></dt>
+          <dd>Uygulamanın arka planda çalışan kısmı. Dosyalara erişebildiği için veritabanı burada çalışır.<i>çizimde: gömme dolap</i></dd>
+        </div>
+        <div>
+          <dt>Pencere <small>"renderer" da denir</small></dt>
+          <dd>Kullanıcının gördüğü kısım. Aslında bir web sayfası olduğu için kendi başına dosya açamaz.<i>çizimde: odalar</i></dd>
+        </div>
+        <div>
+          <dt>Preload</dt>
+          <dd>Pencerenin sayfası yüklenmeden önce çalışan küçük bir betik. Pencere ile ana süreç arasında kapı görevi görür.<i>çizimde: kapılar</i></dd>
+        </div>
+        <div>
+          <dt>IPC</dt>
+          <dd>Pencerelerle ana sürecin birbirine gönderdiği mesajlar. Normalde her birini tek tek elle yazarsın; nookdb bunu senin yerine halleder.<i>çizimde: kırmızı çizgiler</i></dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- ═════════ 02 Try it ═════════ -->
+  <section class="sec" id="try" aria-labelledby="h-try">
+    <p class="label"><b>02</b> Dene</p>
+    <h2 id="h-try">İki pencere, tek liste</h2>
+    <p class="intro">Pencerelerden birinde bir kutuyu işaretle ya da yeni görev ekle, sonra öbür pencereye bak. Altta, her seferinde arka planda olan üç adımı görebilirsin.</p>
+
+    <div class="stage" id="stage">
+      <div class="win" data-win="1">
+        <div class="win-bar">PENCERE 1<i></i></div>
+        <div class="win-body">
+          <form autocomplete="off"><input type="text" placeholder="Ne yapılacak?" aria-label="1. pencereye yeni görev" maxlength="60"><button type="submit">Ekle</button></form>
+          <ul aria-live="polite"></ul>
+          <p class="tally"></p>
+        </div>
+      </div>
+
+      <div class="nook" id="nook">
+        <span class="wire a"><span class="dot"></span></span>
+        <span class="wire b"><span class="dot"></span></span>
+        <svg class="db" aria-hidden="true"><use href="#db"/></svg>
+        <span class="name">app.db<small id="rowcount"></small></span>
+      </div>
+
+      <div class="win" data-win="2">
+        <div class="win-bar">PENCERE 2<i></i></div>
+        <div class="win-body">
+          <form autocomplete="off"><input type="text" placeholder="Ne yapılacak?" aria-label="2. pencereye yeni görev" maxlength="60"><button type="submit">Ekle</button></form>
+          <ul aria-live="polite"></ul>
+          <p class="tally"></p>
+        </div>
+      </div>
+    </div>
+
+    <ol class="trace" id="trace">
+      <li><small>1 · pencere istek gönderir</small><b id="t1">Hamleni bekliyor</b><code id="t1c">bir kutuyu işaretle, görev ekle ya da sil</code></li>
+      <li><small>2 · dosya güncellenir</small><b>app.db'ye yazılır</b><code>tek dosya, ana süreçte</code></li>
+      <li><small>3 · bütün pencereler yeniden çizilir</small><b>İki liste de güncel</b><code>useLive(() =&gt; db.todos.live())</code></li>
+    </ol>
+    <p class="demo-foot fine"><span>Bu sayfada çalışan bir simülasyon; takip edebilmen için yavaşlatıldı. Gerçekte bu gidiş-dönüş birkaç milisaniye sürüyor.</span><button type="button" id="reset">Baştan başlat</button></p>
+
+    <div class="real">
+      <h3>Gerçek uygulamada da aynısı</h3>
+      <p>Depodaki görev listesi örneği; bu sayfaya uysun diye stil verildi ve gerçek bir Electron uygulaması olarak çalışıyor: iki pencere, tek veritabanı dosyası. Aşağıda tek bir tıklamadan önce ve sonra alınmış ekran görüntüleri yavaş oynatılıyor.</p>
+
+      <figure class="rec" id="rec">
+        <p class="rec-label"><span>Gerçek uygulamadan ekran görüntüleri</span><span lang="en">examples/electron-todo · Electron 30 · Windows 11</span></p>
+        <div class="stage rec-stage">
+          <div class="photo rwin done" data-rw="1">
+            <div class="rshot">
+              <img class="b" src="../img/tr/todo-w1-before.png" width="1136" height="640" loading="lazy" alt="" aria-hidden="true">
+              <img class="a" src="../img/tr/todo-w1-after.png" width="1136" height="640" loading="lazy" alt="Görev listesi örneğinin 1. penceresi. Üç görev var; ilki, Şemayı yaz, işaretli ve üstü çizili. Sayaçta 3 görev · 2 bekliyor yazıyor.">
+              <span class="hl on" data-n="1" style="left:3.2%;top:35%;width:40%;height:17%"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M9 23 C6 10 36 3 60 4 C84 5 98 12 96 22 C94 33 62 38 40 37 C17 36 3 31 5 21 C7 13 17 9 28 7"/></svg></span>
+              <svg class="cursor" viewBox="0 0 20 24" aria-hidden="true"><path d="M2 2 L2 19 L6.6 14.8 L9.6 21.6 L12.6 20.3 L9.7 13.6 L16 13.6 Z"/></svg>
+            </div>
+          </div>
+
+          <div class="nook rnook" aria-hidden="true">
+            <span class="wire a"><span class="dot"></span></span>
+            <span class="wire b"><span class="dot"></span></span>
+            <svg class="db"><use href="#db"/></svg>
+            <span class="name">app.db<small>ana süreç</small></span>
+          </div>
+
+          <div class="photo rwin done" data-rw="2">
+            <div class="rshot">
+              <img class="b" src="../img/tr/todo-w2-before.png" width="1136" height="640" loading="lazy" alt="" aria-hidden="true">
+              <img class="a" src="../img/tr/todo-w2-after.png" width="1136" height="640" loading="lazy" alt="Aynı listeyi gösteren 2. pencere: Şemayı yaz burada da üstü çizili, sayaçta yine 3 görev · 2 bekliyor yazıyor.">
+              <span class="hl on" data-n="2" style="left:3.2%;top:35%;width:40%;height:17%"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M9 23 C6 10 36 3 60 4 C84 5 98 12 96 22 C94 33 62 38 40 37 C17 36 3 31 5 21 C7 13 17 9 28 7"/></svg></span>
+              <span class="hl on" data-n="3" style="left:1.6%;top:86%;width:33%;height:12.5%"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M9 23 C6 10 36 3 60 4 C84 5 98 12 96 22 C94 33 62 38 40 37 C17 36 3 31 5 21 C7 13 17 9 28 7"/></svg></span>
+            </div>
+          </div>
+        </div>
+        <figcaption class="rec-foot">
+          <p><b>Yaklaşık 4 ms:</b> 1. pencerede tıklandıktan sonra 2. pencerenin bunu göstermesi bu kadar sürüyor (bu uygulamada 7 tıklamanın medyanı, en yavaşı 7 ms). Yukarıdaki oynatma, takip edebilmen için yavaşlatıldı.</p>
+          <button type="button" id="replay">Tekrar oynat</button>
+        </figcaption>
+      </figure>
+
+      <ol class="photo-notes">
+        <li><b>1 · burada işaretlendi</b>Kutu 1. pencerede işaretleniyor. Bu penceredeki kod değişikliği kaydediyor, o kadar.</li>
+        <li><b>2 · öbürü kendiliğinden güncellendi</b>2. pencere görevin üstünü çiziyor. Kodunda dinlenen bir olay yok; sadece canlı bir listeyi okuyor.</li>
+        <li><b>3 · sayaç da güncellendi</b>Sayaç da aynı canlı listeden hesaplandığı için hiçbir zaman geride kalmaz.</li>
+      </ol>
+      <p class="fine">Kaynak: <a href="https://github.com/nookwright/nookdb/tree/main/examples/electron-todo">examples/electron-todo</a></p>
+    </div>
+  </section>
+
+  <!-- ═════════ 03 Why ═════════ -->
+  <section class="sec" id="why" aria-labelledby="h-why">
+    <p class="label"><b>03</b> Neden</p>
+    <h2 id="h-why">nookdb olmasa ne yazardın?</h2>
+    <p class="intro">Pencere dosya açamadığı için genelde şöyle yapılır: veritabanı ana süreçte açılır, pencerenin sorabileceği her soru için de elle bir mesaj yazılır. Aşağıda bu yöntemle yazılmış bir görev listesi, yanında da aynı listenin nookdb'li hali var.</p>
+
+    <div class="ba">
+      <div>
+        <h3><b>nookdb olmadan</b> · birbirine uyumlu tutulması gereken üç dosya</h3>
+        <p class="ba-hint">Diğer iki dosya kapalı, gerisini görmek için aç.</p>
+        <details class="gone" open>
+          <summary><span>electron/main.ts</span><span class="tag">17 SATIR</span></summary>
+<pre>const db = new Database(file);
+
+ipcMain.handle('todos:list', () =&gt;
+  db.prepare('SELECT * FROM todos ORDER BY created_at').all());
+
+ipcMain.handle('todos:add', (_e, title: string) =&gt; {
+  db.prepare('INSERT INTO todos (id, title, done) VALUES (?, ?, 0)')
+    .run(randomUUID(), title);
+  broadcast('todos:changed');
+});
+
+ipcMain.handle('todos:toggle', (_e, id: string) =&gt; {
+  db.prepare('UPDATE todos SET done = NOT done WHERE id = ?').run(id);
+  broadcast('todos:changed');
+});
+
+function broadcast(channel: string) {
+  for (const w of BrowserWindow.getAllWindows()) {
+    w.webContents.send(channel);
+  }
+}</pre>
+        </details>
+        <details class="gone">
+          <summary><span>electron/preload.ts</span><span class="tag">8 SATIR</span></summary>
+<pre>contextBridge.exposeInMainWorld('todos', {
+  list: () =&gt; ipcRenderer.invoke('todos:list'),
+  add: (title: string) =&gt;
+    ipcRenderer.invoke('todos:add', title),
+  toggle: (id: string) =&gt;
+    ipcRenderer.invoke('todos:toggle', id),
+  onChanged: (fn: () =&gt; void) =&gt; { … },
+});</pre>
+        </details>
+        <details class="gone">
+          <summary><span>src/App.tsx</span><span class="tag">7 SATIR</span></summary>
+<pre>const [todos, setTodos] = useState([]);
+useEffect(() =&gt; {
+  const load = () =&gt;
+    window.todos.list().then(setTodos);
+  load();
+  return window.todos.onChanged(load);
+}, []);</pre>
+        </details>
+      </div>
+
+      <div class="after">
+        <h3><b>nookdb ile</b> · veriye nerede ihtiyacın varsa orada tek satır</h3>
+        <figure class="code">
+          <figcaption>src/App.tsx · listeyi oku, hep güncel</figcaption>
+<pre><code>const todos = useLive(() =&gt; db.todos.live(), [db]);</code></pre>
+        </figure>
+        <figure class="code">
+          <figcaption>src/App.tsx · değiştir</figcaption>
+<pre><code>await db.todos.insert({ title });
+await db.todos.update({ id }, { done: true });</code></pre>
+        </figure>
+        <div class="sum">
+          <div class="num"><s>32</s></div>
+          <p><b>Üç soru için 32 satır ara kod</b>, her yeni soru için de üç dosyaya dağılan altı satır kadar daha. nookdb'de aşağıdaki kurulumu bir kez yaparsın; sonrasında her yeni soru tek satır.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ 04 Setup ═════════ -->
+  <section class="sec" id="setup" aria-labelledby="h-setup">
+    <p class="label"><b>04</b> Kurulum</p>
+    <h2 id="h-setup">5 adımda kurulum</h2>
+    <p class="intro">Pencere açan bir Electron uygulaman varsa hazırsın. Aşağıdaki her blok bir dosyanın ya da komutun tamamı, olduğu gibi kopyalayabilirsin.</p>
+
+    <div class="setup">
+      <aside class="side">
+        <div>
+          <h3>Hangi dosya nereye</h3>
+<div class="tree">my-app/
+├─ electron/
+│  ├─ <a href="#step-3">main.ts</a>      <i>adım 3</i>
+│  └─ <a href="#step-4">preload.ts</a>   <i>adım 4</i>
+└─ src/
+   ├─ <a href="#step-2">schema.ts</a>    <i>adım 2</i>
+   ├─ <a href="#step-5">renderer.tsx</a> <span class="pair"><i>adım 5</i></span>
+   └─ <a href="#step-5">App.tsx</a></div>
+        </div>
+        <div>
+          <h3>Gerekenler</h3>
+          <ul class="need">
+            <li><b>Node 22</b> veya üstü</li>
+            <li><b>Electron 28</b> veya üstü</li>
+            <li><code>package.json</code> dosyasında <b><code>"type": "module"</code></b>. nookdb <code>require</code> ile değil, <code>import</code> ile yüklenir</li>
+            <li>Derleme gerekmez: paket Windows, macOS ve Linux için, x64 ve arm64 üzerinde önceden derlenmiş gelir</li>
+            <li>React şart değil. Vue, Svelte ve Solid için de yardımcılar var</li>
+            <li>Ana süreci bir bundler ile paketliyorsan <code>nookdb</code>'yi bundle'ın dışında tut, çünkü kendi klasöründeki önceden derlenmiş dosyayı yükler. electron-vite'ta bunun için <code>externalizeDepsPlugin()</code> var</li>
+          </ul>
+        </div>
+      </aside>
+
+      <div>
+        <ol class="steps">
+          <li class="step" id="step-1">
+            <span class="n">1</span>
+            <div>
+              <h3>Paketleri kur</h3>
+              <p>Proje klasöründe şunu çalıştır. React kullanmıyorsan son paketin yerine <code>@nookdb/vue</code>, <code>@nookdb/svelte</code> ya da <code>@nookdb/solid</code> yaz, ya da hiç ekleme.</p>
+              <figure class="code" data-lang="sh">
+                <figcaption>terminal</figcaption>
+<pre><code>npm i nookdb @nookdb/electron @nookdb/react</code></pre>
+              </figure>
+            </div>
+          </li>
+
+          <li class="step" id="step-2">
+            <span class="n">2</span>
+            <div>
+              <h3>Verinin yapısını tanımla</h3>
+              <p>Buna şema diyoruz: neleri sakladığını ve her birinin hangi alanlardan oluştuğunu listeler. Burada tek bir koleksiyon var: <code>todos</code>. Bu dosyayı hem ana süreç hem de pencereler import eder; bu yüzden nookdb'nin pencerede güvenle yüklenebilen kısmından, <code>nookdb/schema</code>'dan import ediyor.</p>
+              <figure class="code">
+                <figcaption>src/schema.ts</figcaption>
+<pre><code>import { s } from 'nookdb/schema';
+
+export const schema = {
+  todos: s
+    .collection({
+      // id otomatik atanır.
+      id: s.id(),
+      title: s.string(),
+      done: s.boolean().default(false),
+      createdAt: s.date().default(() =&gt; new Date()),
+    })
+    // "done" alanına göre aramayı hızlandırır.
+    .index('done'),
+};</code></pre>
+              </figure>
+            </div>
+          </li>
+
+          <li class="step" id="step-3">
+            <span class="n">3</span>
+            <div>
+              <h3>Veritabanını ana süreçte aç</h3>
+              <p>Dosya yalnızca burada açılır. <code>allowCollections</code> pencerelerin neyi kullanabileceğini belirler: bir koleksiyonu listeye eklemediğin sürece pencere ondan hiçbir şey alamaz. <code>host.attach(win)</code> pencereyi veritabanına bağlar, sayfa yenilenince de bağlantıyı tazeler.</p>
+              <figure class="code">
+                <figcaption>electron/main.ts</figcaption>
+<pre><code>import { app, BrowserWindow } from 'electron';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { allowCollections, openHost } from '@nookdb/electron/main';
+import { schema } from '../src/schema';
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+app.whenReady().then(async () =&gt; {
+  // userData, Electron'un uygulamana ayırdığı klasör.
+  const host = await openHost(join(app.getPath('userData'), 'app.db'), {
+    schema,
+    // Pencereler yalnızca bu koleksiyonları kullanabilir.
+    authorizer: allowCollections(['todos']),
+  });
+
+  const win = new BrowserWindow({
+    webPreferences: {
+      preload: join(here, 'preload.mjs'),
+      contextIsolation: true,
+      sandbox: false, // preload'un nookdb'yi yükleyebilmesi için
+    },
+  });
+  host.attach(win); // her pencere için tek satır
+  await win.loadFile(join(here, '../dist/index.html'));
+});</code></pre>
+              </figure>
+            </div>
+          </li>
+
+          <li class="step" id="step-4">
+            <span class="n">4</span>
+            <div>
+              <h3>Preload dosyasını ekle</h3>
+              <p>Dosyanın tamamı bu kadar. Pencereyi veritabanına bağlar, başka bir şey yapmaz.</p>
+              <figure class="code">
+                <figcaption>electron/preload.ts</figcaption>
+<pre><code>import { ipcRenderer } from 'electron';
+import { exposeNookBridge } from '@nookdb/electron/preload';
+
+exposeNookBridge(ipcRenderer);</code></pre>
+              </figure>
+            </div>
+          </li>
+
+          <li class="step" id="step-5">
+            <span class="n">5</span>
+            <div>
+              <h3>Pencerede kullan</h3>
+              <p>Sayfa açılırken bir kez bağlan. Sana bir <code>db</code> nesnesi döner; bundan sonra onu sıradan bir nesne gibi kullanırsın.</p>
+              <figure class="code">
+                <figcaption>src/renderer.tsx</figcaption>
+<pre><code>import { createRoot } from 'react-dom/client';
+import { connectNook } from '@nookdb/electron/renderer';
+import { schema } from './schema';
+import { App } from './App';
+
+const db = await connectNook({ schema });
+
+createRoot(document.getElementById('root')!).render(&lt;App db={db} /&gt;);</code></pre>
+              </figure>
+              <figure class="code">
+                <figcaption>src/App.tsx</figcaption>
+<pre><code>import { useLive } from '@nookdb/react';
+import type { RemoteDatabase } from '@nookdb/electron/renderer';
+import type { schema } from './schema';
+
+// RemoteDatabase sayesinde db.todos ve alanları otomatik tamamlanır.
+export function App({ db }: { db: RemoteDatabase&lt;typeof schema&gt; }) {
+  // Liste hep güncel. Herhangi bir pencere değiştirdiğinde yeniden çizilir.
+  const todos = useLive(() =&gt; db.todos.live(), [db]);
+  return &lt;ul&gt;{todos.map((t) =&gt; &lt;li key={t.id}&gt;{t.title}&lt;/li&gt;)}&lt;/ul&gt;;
+}</code></pre>
+              </figure>
+              <p class="tip">Listeyi değiştirmek için herhangi bir olay işleyicisinden <code>db.todos.insert</code>, <code>update</code> ya da <code>delete</code> çağırman yeterli; hepsi aşağıdaki hızlı başvuruda. Vue, Svelte ya da Solid mi kullanıyorsun? Onların tek satırı da hızlı başvuruda. Hiç framework kullanmıyorsan <code>useLive</code> yerine <code>db.todos.live().subscribe(draw)</code> kullan.</p>
+            </div>
+          </li>
+        </ol>
+
+        <div class="finish">
+          <b>kurulum bu kadar</b>
+          <p>4. adıma bir daha dokunmazsın, 3. adıma da yalnızca yeni bir pencere ya da koleksiyon adı eklersin. Uygulamana bundan sonra ekleyeceğin her şey, 5. adımdakine benzer satırlardan ibaret. Eksiksiz çalışan bir örnek uygulama <a href="https://github.com/nookwright/nookdb/tree/main/examples/electron-todo">examples/electron-todo</a> klasöründe.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="ai">
+      <div>
+        <p class="hand">yapay zekâyla mı kod yazıyorsun?</p>
+        <h3>İşe başlamadan önce ona bunu ver</h3>
+        <p>Cursor, Copilot ya da hangi asistanı kullanıyorsan ona verebileceğin kısa bir özet. Kurulumu, bütün metotları ve nookdb'nin yapmadığı şeyleri anlatıyor; böylece asistan tahminle iş yapmaz, gereksiz IPC kodu da yazmaz. Asistanlar İngilizceyi en iyi anladığı için özet İngilizce. Aynı metin şu adreste de var: <a href="../llms.txt">/llms.txt</a>.</p>
+      </div>
+      <button type="button" class="btn" id="copy-ai">Özeti kopyala</button>
+      <details>
+        <summary>İçinde neler var?</summary>
+<pre id="ai-prompt"># nookdb: briefing for AI coding assistants
+
+nookdb is an embedded database for Electron apps. The main process owns one
+database file. Each window (renderer) gets a typed proxy with the same API.
+There is no SQL and there are no ipcMain handlers to write.
+Packages: nookdb, @nookdb/electron, and one optional UI helper: @nookdb/react,
+@nookdb/vue, @nookdb/svelte or @nookdb/solid. Tools: @nookdb/cli, @nookdb/mcp.
+Version 2.x. Needs Node 22+ and Electron 28+. Prebuilt binaries for Windows
+x64/arm64, macOS x64/arm64, Linux x64/arm64 (glibc) and x64 (musl).
+Docs: https://nookdb.pages.dev   Source: https://github.com/nookwright/nookdb
+
+## Install
+npm i nookdb @nookdb/electron @nookdb/react
+(swap @nookdb/react for @nookdb/vue, @nookdb/svelte or @nookdb/solid, or leave
+it out if the app uses no UI framework)
+
+## Setup: four files
+
+// src/schema.ts  (imported by BOTH the main process and the renderer)
+// 'nookdb/schema' has no Node code, so it is safe to bundle into a window.
+import { s } from 'nookdb/schema';
+export const schema = {
+  todos: s
+    .collection({
+      id: s.id(),
+      title: s.string(),
+      done: s.boolean().default(false),
+      createdAt: s.date().default(() =&gt; new Date()),
+    })
+    .index('done'),
+};
+
+// electron/main.ts
+import { app, BrowserWindow } from 'electron';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { allowCollections, openHost } from '@nookdb/electron/main';
+import { schema } from '../src/schema';
+const here = dirname(fileURLToPath(import.meta.url));
+app.whenReady().then(async () =&gt; {
+  const host = await openHost(join(app.getPath('userData'), 'app.db'), {
+    schema,
+    authorizer: allowCollections(['todos']), // without one, windows get nothing
+  });
+  const win = new BrowserWindow({
+    webPreferences: { preload: join(here, 'preload.mjs'), contextIsolation: true, sandbox: false },
+  });
+  host.attach(win); // once per window; reconnects after a reload
+  await win.loadFile(join(here, '../dist/index.html'));
+});
+
+// electron/preload.ts  (the whole file)
+import { ipcRenderer } from 'electron';
+import { exposeNookBridge } from '@nookdb/electron/preload';
+exposeNookBridge(ipcRenderer);
+
+// src/renderer.tsx
+import { connectNook } from '@nookdb/electron/renderer';
+import { schema } from './schema';
+const db = await connectNook({ schema });
+// Type for passing db around: RemoteDatabase&lt;typeof schema&gt;,
+// imported from '@nookdb/electron/renderer'.
+
+## Rules that are easy to get wrong
+- Only the main process opens the file, with openHost(). Never call open() from
+  'nookdb' in a renderer. Renderers call connectNook().
+- Do not write ipcMain.handle, ipcRenderer.invoke or contextBridge code for data.
+  The bridge already does it.
+- openHost() refuses every renderer call (NookForbiddenError) unless it gets an
+  authorizer. Use allowCollections([...]) for the collections windows may use,
+  or a custom Authorizer to decide per window and per operation.
+- Connect windows with host.attach(win). Do not hand-roll MessageChannelMain
+  code; attach also reconnects after a reload and cleans up when the window closes.
+- Main and every window must import the same schema. A mismatch throws
+  NookSchemaError when the window connects. Import s from 'nookdb/schema' in
+  schema files shared with a renderer.
+- The app must be ESM: "type": "module" in package.json. @nookdb/electron has no
+  CommonJS build, so a main process that require()s it fails at startup with
+  ERR_PACKAGE_PATH_NOT_EXPORTED. With ESM the preload is built as preload.mjs
+  and must pass ipcRenderer to exposeNookBridge().
+- Keep nookdb and @nookdb/* out of the main-process bundle. It loads a native
+  .node file from its own folder. In electron-vite use externalizeDepsPlugin().
+- The preload imports a package, so the window needs sandbox: false, with
+  contextIsolation: true.
+- Keep the file under app.getPath('userData').
+- openHost() returns only attach, connectPort and close. Main-process code cannot
+  query the database, and the file is locked while the app runs, so the nookdb
+  CLI and the MCP server only work while the app is closed.
+- s.date() fields are ISO-8601 strings, for reads and writes. Write
+  date.toISOString(); a .default(() =&gt; new Date()) is converted for you. Wrap
+  reads in new Date(...). Sorting and $gt/$gte/$lt/$lte work in time order.
+- insert() rejects a document whose id already exists (NookConflictError) and
+  any field the schema does not declare. Use upsert() to insert or replace.
+- An unknown filter or update operator rejects with NookInvalidArgError.
+
+## API. Every collection in the schema becomes db.&lt;name&gt;
+insert(doc)                -&gt; Promise&lt;void&gt;       id and defaults are filled in
+upsert(doc)                -&gt; Promise&lt;'inserted' | 'replaced'&gt;  replaces the whole doc
+find(filter?, options?)    -&gt; Promise&lt;Doc[]&gt;
+findOne(filter?, options?) -&gt; Promise&lt;Doc | null&gt;
+count(filter?, options?)   -&gt; Promise&lt;number&gt;
+update(filter, ops)        -&gt; Promise&lt;number&gt;     atomic over every match
+delete(filter?)            -&gt; Promise&lt;number&gt;     removes every match
+live(filter?, options?)    -&gt; LiveQuery&lt;Doc&gt;      a find() that stays current
+explain(filter?, options?) -&gt; Promise&lt;QueryPlan&gt;  { index, kind, examined, returned, ... }
+                              not available from a renderer
+
+filter:  { field: value }, several fields mean AND. Per-field operators:
+         $ne $in $nin $gt $gte $lt $lte $exists $startsWith (strings)
+         $contains $all (array fields). Ranges work on numbers, strings and dates.
+         Combine sub-filters with { $or: [...] } and { $and: [...] }; they nest.
+update:  a plain object is a patch ($set). Operators: $set $unset (optional
+         fields) $inc (numbers) $push (one item or { $each: [...] }) $pull.
+         Do not mix operators and plain fields. No dotted paths.
+options: { sort: { field: 'asc' | 'desc' }, limit: number, offset: number }
+LiveQuery: .subscribe(fn) returns an unsubscribe function, .value is the current
+         snapshot, .ready() resolves after the first one, .dispose() ends it,
+         and it works with for await.
+React:   const rows = useLive(() =&gt; db.todos.live(filter, options), [deps]);  // always an array
+Vue:     const { data, error, ready } = useLive(() =&gt; db.todos.live(filter));  // refs
+Svelte:  const rows = liveStore(() =&gt; db.todos.live(filter));  // read $rows
+Solid:   const [rows, { error, ready }] = createLive(() =&gt; db.todos.live(filter));
+
+## Transactions and migrations (main process via open() or openHost())
+db.transaction(async (tx) =&gt; { ... }) groups writes in a Node script that called
+open(). It is not available from a renderer.
+open(path, { schema, migrations }) and openHost(path, { schema, authorizer,
+migrations }) run pending migrations in version order before resolving:
+migrations: [{ version: 1, name: 'seed', up: async (tx) =&gt; { await tx.todos.insert({ title: 'Hi' }); } }]
+Each runs once, in its own transaction; a failure rejects with NookMigrationError.
+
+## Schema builders
+s.id()  s.string() [.email() .min(n) .max(n) .regex(re)]
+s.number() [.int() .min(n) .max(n)]  s.boolean()  s.date()
+s.enum(['a', 'b'] as const)  s.array(item)
+Any field: .optional() .nullable() .default(value | () =&gt; value)
+Collection: .index('field') .uniqueIndex('field')
+            .index(['a', 'b']) .uniqueIndex(['a', 'b'])   composite
+Indexes serve equality, $in, ranges, $startsWith and sort + limit. open() builds
+or drops indexes to match the schema.
+Document type: type Todo = (typeof schema)['todos']['$type'];
+
+## Errors
+All extend NookError, imported from 'nookdb' or 'nookdb/schema'. The common ones:
+NookSchemaError (a value does not fit the schema), NookConflictError (duplicate
+id or unique value), NookInvalidArgError (bad filter or update), NookForbiddenError
+and NookTimeoutError (renderer, from '@nookdb/electron/renderer'),
+NookMigrationError. Branch with instanceof, not on message text.
+
+## Command line (app closed)
+npx @nookdb/cli backup ./app.db ./snapshot.nbkp
+npx @nookdb/cli restore ./snapshot.nbkp ./app.db --allow-overwrite
+npx @nookdb/cli inspect ./app.db
+npx @nookdb/cli export ./app.db --collection todos --out todos.csv     (json, jsonl, csv)
+npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/schema.js
+npx @nookdb/mcp ./app.db      read-only MCP server; --write needs --schema
+
+## What nookdb does not do. Do not generate these
+- No SQL, joins, groupBy or aggregations. No $not or $regex in filters.
+- No s.object() and no s.ref(). No dotted paths into fields.
+- db.transaction() and explain() are not available from a renderer.
+- No sync between computers. No browser, web or React Native support.
+
+## Docs
+- Quick start: https://nookdb.pages.dev/quick-start/
+- Schema DSL: https://nookdb.pages.dev/guides/schema-dsl/
+- Queries: https://nookdb.pages.dev/guides/queries/
+- Reactive live(): https://nookdb.pages.dev/guides/reactive-live/
+- Vue / Svelte / Solid: https://nookdb.pages.dev/guides/vue/  /guides/svelte/  /guides/solid/
+- Migrations: https://nookdb.pages.dev/guides/migrations/
+- Electron bridge: https://nookdb.pages.dev/guides/electron-bridge/
+- CLI: https://nookdb.pages.dev/guides/cli/
+- MCP server: https://nookdb.pages.dev/guides/mcp/
+- Backup / restore: https://nookdb.pages.dev/guides/backup-restore/
+- API reference: https://nookdb.pages.dev/reference/api/
+- Errors: https://nookdb.pages.dev/reference/errors/
+- Everything in one file: https://nookdb.pages.dev/llms-full.txt
+</pre>
+      </details>
+    </div>
+  </section>
+
+  <!-- ═════════ 05 Cheat sheet ═════════ -->
+  <section class="sec" id="cheatsheet" aria-labelledby="h-sheet">
+    <p class="label"><b>05</b> Hızlı başvuru</p>
+    <h2 id="h-sheet">Yapabileceğin her şey</h2>
+    <p class="intro">En sık yazacağın satırlar, kopyalamaya hazır. Hepsi kurulumdaki <code>todos</code> koleksiyonunu kullanıyor; kendi koleksiyonların da aynı şekilde çalışır.</p>
+
+    <h3 class="sheet-group">Kaydetme ve güncelleme</h3>
+    <ul class="rows">
+      <li>
+        <div><b>Kayıt ekle</b><small>id ve varsayılan değeri olan alanlar otomatik doldurulur.</small></div>
+        <figure class="code bare"><pre><code>await db.todos.insert({ title: 'Süt al' });</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Kaydı güncelle</b><small>Sadece verdiğin alanlar değişir, diğerleri olduğu gibi kalır. Eşleşen bütün kayıtlar tek adımda değişir, ya da hiçbiri değişmez.</small></div>
+        <figure class="code bare"><pre><code>await db.todos.update({ id }, { done: true });</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Kaydı sil</b><small>Eşleşen bütün kayıtları siler ve kaç tane sildiğini döndürür.</small></div>
+        <figure class="code bare"><pre><code>await db.todos.delete({ id });</code></pre></figure>
+      </li>
+    </ul>
+
+    <h3 class="sheet-group">Okuma</h3>
+    <ul class="rows">
+      <li>
+        <div><b>Liste al</b><small>Hepsini almak için parantezin içini boş bırak.</small></div>
+        <figure class="code bare"><pre><code>const open = await db.todos.find({ done: false });</code></pre></figure>
+      </li>
+      <li>
+        <div><b>React'te kendini güncelleyen liste</b><small><code>find</code> ile aynı filtreleri ve seçenekleri alır.</small></div>
+        <figure class="code bare"><pre><code>const open = useLive(() =&gt; db.todos.live({ done: false }), [db]);</code></pre></figure>
+      </li>
+    </ul>
+
+    <p class="caveat"><b>Pencerelerde henüz yok:</b> <code>db.transaction()</code>. Bir pencere, farklı yazma işlemlerini ya hep birlikte başarılı ya hep birlikte başarısız olacak şekilde gruplayamaz; her <code>insert</code>, <code>update</code>, <code>upsert</code> ya da <code>delete</code> ayrı ayrı kaydedilir.</p>
+
+    <details class="sheet-all">
+      <summary>Gerisini göster<span>sayaçlar ve listeler, ekle ya da yerine koy, tek kayıt, sıralama ve sayfalama, karşılaştırma ve "ya o ya bu", Vue, Svelte ve Solid, hatalar, migration'lar, yedekleme ve dışa aktarma, alan tipleri</span></summary>
+
+    <h3 class="sheet-group">Diğer güncelleme yöntemleri</h3>
+    <ul class="rows">
+      <li>
+        <div><b>Sayacı artır ya da listeye ekle</b><small>Örnek, sayısal <code>views</code> alanı ve <code>tags</code> listesi olan bir <code>posts</code> koleksiyonu. Diğerleri: <code>$set</code>, <code>$unset</code> ve <code>$pull</code>.</small></div>
+        <figure class="code bare"><pre><code>await db.posts.update({ id }, { $inc: { views: 1 }, $push: { tags: 'taslak' } });</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Ekle, varsa yerine koy</b><small>id üzerinden eşleşir. Var olan kaydın tamamı değiştirilir: vermediğin alanlar varsayılan değerlerine döner.</small></div>
+        <figure class="code bare"><pre><code>const what = await db.todos.upsert({ id, title: 'Süt al' });
+// 'inserted' ya da 'replaced'</code></pre></figure>
+      </li>
+    </ul>
+
+    <h3 class="sheet-group">Diğer okuma yöntemleri</h3>
+    <ul class="rows">
+      <li>
+        <div><b>Tek kayıt al</b><small>İlk eşleşeni döndürür, hiç yoksa <code>null</code>.</small></div>
+        <figure class="code bare"><pre><code>const todo = await db.todos.findOne({ id });</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Kayıt say</b></div>
+        <figure class="code bare"><pre><code>const left = await db.todos.count({ done: false });</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Sırala ya da sayfa sayfa al</b><small><code>find</code>, <code>findOne</code>, <code>count</code> ve <code>live</code>'da çalışır.</small></div>
+        <figure class="code bare"><pre><code>const page = await db.todos.find(
+  { done: false },
+  { sort: { createdAt: 'desc' }, limit: 20, offset: 40 },
+);</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Eşitlik yerine karşılaştırma</b><small>Örnek, sayısal <code>price</code> alanı olan bir <code>products</code> koleksiyonu. Diğer operatörler: <code>$ne</code> <code>$in</code> <code>$nin</code> <code>$gt</code> <code>$gte</code> <code>$lte</code> <code>$exists</code>. Aralık sorguları sayılarda, metinlerde ve tarihlerde çalışır.</small></div>
+        <figure class="code bare"><pre><code>const cheap = await db.products.find({ price: { $lt: 100 } });
+const recent = await db.todos.find({ createdAt: { $gte: lastWeek.toISOString() } });</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Ya o ya bu</b><small><code>$or</code> ve <code>$and</code> bir filtre listesi alır, iç içe de kullanılabilir. <code>$startsWith</code> metnin başına bakar; liste alanlarında <code>$contains</code> ve <code>$all</code> listedeki değerleri arar.</small></div>
+        <figure class="code bare"><pre><code>const some = await db.todos.find({
+  $or: [{ done: false }, { title: { $startsWith: 'Acil' } }],
+});</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Sorgunun nasıl çalıştığını gör</b><small>Dosyayı <code>open()</code> ile açan bir Node betiğinde çalışır, pencereden çalışmaz. Hangi indeksin kullanıldığını ve kaç kaydın okunduğunu söyler.</small></div>
+        <figure class="code bare"><pre><code>const plan = await db.todos.explain({ done: false });
+// { index: 'done', kind: 'eq', examined: 12, returned: 12, … }</code></pre></figure>
+      </li>
+    </ul>
+
+    <h3 class="sheet-group">Güncel kalmak</h3>
+    <ul class="rows">
+      <li>
+        <div><b>React olmadan canlı liste</b><small>Fonksiyonun hemen bir kez çalışır, sonra her değişiklikte tekrar.</small></div>
+        <figure class="code bare"><pre><code>const stop = db.todos.live({ done: false }).subscribe((open) =&gt; {
+  draw(open);
+});
+// durdurmak için: stop();</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Vue, Svelte ya da Solid'de aynısı</b><small><code>@nookdb/vue</code>, <code>@nookdb/svelte</code> ve <code>@nookdb/solid</code> paketlerinden. Bileşen ekrandan kalkınca sorgu da durur.</small></div>
+        <figure class="code bare"><pre><code>const { data: todos } = useLive(() =&gt; db.todos.live());   // Vue
+const todos = liveStore(() =&gt; db.todos.live());           // Svelte: $todos
+const [todos] = createLive(() =&gt; db.todos.live());        // Solid</code></pre></figure>
+      </li>
+    </ul>
+
+    <h3 class="sheet-group">Hata yönetimi ve verinin güvenliği</h3>
+    <ul class="rows">
+      <li>
+        <div><b>Reddedilen kaydı yakala</b><small>Örnek, <code>email</code> alanı geçerli ve benzersiz bir e-posta olması gereken bir <code>users</code> koleksiyonu. Her hatanın kendi tipi olduğu için mesaj metinlerini karşılaştırmana gerek kalmaz.</small></div>
+        <figure class="code bare"><pre><code>import { NookSchemaError, NookConflictError } from 'nookdb/schema';
+
+try {
+  await db.users.insert({ email });
+} catch (err) {
+  if (err instanceof NookSchemaError) show('Geçerli bir e-posta değil');
+  else if (err instanceof NookConflictError) show('Bu e-posta zaten kullanılıyor');
+  else throw err;
+}</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Uygulama güncellenince kayıtlı veriyi değiştir</b><small>Bir migration, <code>openHost</code> ya da <code>open</code> tamamlanmadan önce, kendi transaction'ı içinde bir kez çalışır. Başarısız olan migration hiçbir iz bırakmaz.</small></div>
+        <figure class="code bare"><pre><code>const host = await openHost(file, {
+  schema,
+  authorizer: allowCollections(['todos']),
+  migrations: [
+    { version: 1, up: async (tx) =&gt; { await tx.todos.insert({ title: 'Hoş geldin' }); } },
+  ],
+});</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Yedekle ve geri yükle</b><small>Uygulama kapalıyken terminalden yapılır. Dosya aynı anda yalnızca bir yerde açık olabilir.</small></div>
+        <figure class="code bare" data-lang="sh"><pre><code>npx @nookdb/cli backup ./app.db ./snapshot.nbkp
+npx @nookdb/cli restore ./snapshot.nbkp ./app.db --allow-overwrite</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Dışa ve içe aktar</b><small>JSON, JSON Lines ya da CSV; uygulama kapalıyken. İçe aktarma her kaydı şemana (derlenmiş bir <code>.js</code> dosyası) göre kontrol eder ve ya hepsini yazar ya hiçbirini.</small></div>
+        <figure class="code bare" data-lang="sh"><pre><code>npx @nookdb/cli export ./app.db --collection todos --out todos.csv
+npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/schema.js</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Veritabanı dosyasının içine bak</b><small>Koleksiyonları, her birindeki kayıt sayısını ve indeksleri listeler.</small></div>
+        <figure class="code bare" data-lang="sh"><pre><code>npx @nookdb/cli inspect ./app.db</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Dosyayı bir asistana okut</b><small>Masaüstü asistanları ve kod editörleri için bir MCP sunucusu. <code>--write</code> vermediğin sürece yalnızca okur. Bu da uygulama kapalıyken çalışır.</small></div>
+        <figure class="code bare" data-lang="sh"><pre><code>npx @nookdb/mcp ./app.db</code></pre></figure>
+      </li>
+    </ul>
+
+    <h3 class="sheet-group">Şemadaki alan tipleri</h3>
+    <dl class="types">
+      <div><dt>s.id()</dt><dd>Benzersiz id; kayıt eklenirken otomatik üretilir.</dd></div>
+      <div><dt>s.string()</dt><dd>Metin. Doğrulama için <code>.email()</code>, <code>.min(n)</code>, <code>.max(n)</code> ya da <code>.regex(/…/)</code> ekleyebilirsin.</dd></div>
+      <div><dt>s.number()</dt><dd>Sayı. <code>.int()</code>, <code>.min(n)</code> ya da <code>.max(n)</code> ekleyebilirsin.</dd></div>
+      <div><dt>s.boolean()</dt><dd><code>true</code> ya da <code>false</code>.</dd></div>
+      <div><dt>s.date()</dt><dd>Tarih ve saat; <code>2026-05-30T10:00:00.000Z</code> gibi metin olarak saklanır. <code>date.toISOString()</code> kaydet, okuduğunu <code>new Date(…)</code> ile çevir.</dd></div>
+      <div><dt>s.enum([…])</dt><dd><code>['admin', 'user']</code> gibi sabit bir listeden tek bir değer.</dd></div>
+      <div><dt>s.array(…)</dt><dd>Aynı tipte değerlerden oluşan liste, örneğin <code>s.array(s.string())</code>.</dd></div>
+      <div><dt>.default(…)</dt><dd>Değer verilmediğinde kullanılacak varsayılan. Her alanda kullanılabilir.</dd></div>
+      <div><dt>.optional()</dt><dd>Alan hiç verilmeyebilir. <code>.nullable()</code> ise <code>null</code> değerine izin verir.</dd></div>
+      <div><dt>.index('field')</dt><dd>Koleksiyon üzerinde: o alana göre filtrelemeyi ve sıralamayı hızlandırır. <code>.index(['a', 'b'])</code> iki alanı birlikte indeksler.</dd></div>
+      <div><dt>.uniqueIndex('field')</dt><dd>Aynısı, ayrıca iki kayıt aynı değere sahip olamaz.</dd></div>
+    </dl>
+    </details>
+    <p class="more">Tüm seçenekleriyle eksiksiz başvuru <a href="/quick-start/">belgelerde</a> (İngilizce).</p>
+  </section>
+
+  <!-- ═════════ 06 Speed ═════════ -->
+  <section class="sec" id="speed" aria-labelledby="h-speed">
+    <p class="label"><b>06</b> Hız</p>
+    <h2 id="h-speed">Ne kadar hızlı?</h2>
+    <p class="intro">Electron'da en yaygın seçenek olan better-sqlite3 ile aynı veri üzerinde karşılaştırıldı. Çubuklar saniyedeki işlem sayısını gösteriyor: uzun olan daha hızlı.</p>
+
+    <div class="speed">
+      <div>
+        <div class="key"><span><i class="n"></i>nookdb</span><span><i></i>better-sqlite3</span></div>
+        <p class="scale-note">Her satırın kendi ölçeği var; o yüzden farklı satırlardaki çubukları değil, aynı satırdaki iki çubuğu karşılaştır. Oranı her ismin altındaki etiket gösteriyor.</p>
+        <div class="load" id="load"></div>
+        <p class="fine" style="margin-top:22px"><span id="bench-meta"></span> · depodaki <a href="https://github.com/nookwright/nookdb/tree/main/benchmarks">benchmarks/</a> ile tek bir ölçüm. Sonuçları kesin rakam değil, oran olarak düşün.</p>
+      </div>
+      <!-- The bold headline of each item is written by site.js from the speed data. -->
+      <ul class="verdict">
+        <li data-bench="insert"><b></b>Her kayıt, kodun devam etmeden önce diske güvenli şekilde yazılır.</li>
+        <li data-bench="byId"><b></b>id ile arama doğrudan kayda gider, hiçbir şey taranmaz.</li>
+        <li data-bench="scan"><b></b>Birkaç yüz kayıtta iki tarafta da farkı hissetmezsin.</li>
+        <li data-bench="count" class="warn"><b></b>Uygulaman büyük koleksiyonları sık sık sayıyorsa kendi verinle ölç.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ═════════ 07 Fit ═════════ -->
+  <section class="sec" id="fit" aria-labelledby="h-fit">
+    <p class="label"><b>07</b> Sana uygun mu?</p>
+    <h2 id="h-fit">Uygulamana uygun mu?</h2>
+    <p class="intro">nookdb, masaüstü uygulamalarının kendi verileri için yapıldı ve bilerek küçük tutuldu. Aşağıda nerede işe yaradığını, nerede başka bir aracın daha iyi olacağını ve sık sorulan soruların kısa cevaplarını bulabilirsin.</p>
+
+    <div class="fit">
+      <article class="yes">
+        <h3>Doğru seçim, eğer…</h3>
+        <ul>
+          <li><b>Electron uygulaması geliştiriyorsan</b> ve veriler kullanıcının bilgisayarında kalıyorsa.</li>
+          <li><b>Uygulama ölçeğinde veri tutuyorsan:</b> ayarlar, listeler, notlar, taslaklar, geçmiş, ekranlarının arkasındaki durum.</li>
+          <li><b>Birden fazla pencere varsa</b> (ya da olacaksa) ve hepsi aynı veriyi göstermeliyse.</li>
+          <li><b>SQL ya da mesajlaşma kodu yazmak istemiyorsan</b> ve verini tanıyan otomatik tamamlamayı seviyorsan.</li>
+        </ul>
+      </article>
+      <article class="no">
+        <h3>Başka bir şey seç, eğer…</h3>
+        <ul>
+          <li><b>SQL gerekiyorsa:</b> join, <code>GROUP BY</code>, raporlar. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>
+          <li><b>Uygulaman Electron değil de</b> bir web sitesi ya da PWA ise. <a href="https://dexie.org/">Dexie</a> kullan.</li>
+          <li><b>Veriler cihazlar arasında</b> ya da bir sunucuyla eşitlenmeliyse. <a href="https://rxdb.info/">RxDB</a> kullan.</li>
+          <li><b>Çok büyük koleksiyonları sürekli sayıyor ya da tarıyorsan.</b> Yukarıdaki hız bölümüne göz at.</li>
+          <li><b>Pencerelerin yazma işlemlerini gruplaması gerekiyorsa,</b> yani hepsi birlikte ya başarılı ya başarısız olmalıysa. <code>db.transaction()</code> pencereden henüz çağrılamıyor.</li>
+        </ul>
+      </article>
+    </div>
+
+    <h3 class="faq-h" id="faq">Sık sorulan sorular</h3>
+    <div class="faq">
+      <details>
+        <summary>Hangi filtreler hızlı çalışır?</summary>
+        <div><p>İndeksli bir alan üzerindeki filtreler: <code>.index('done')</code> tanımlıyken <code>{ done: false }</code> gibi birebir eşleşme, <code>$in</code>, <code>$gt</code> ya da <code>$lt</code> gibi bir aralık ve <code>$startsWith</code>. İndeksli bir alana göre <code>limit</code> ile sıralama da gereğinden fazla okumaz. İki alanlı bir indeks, <code>.index(['authorId', 'createdAt'])</code>, ilk alanda eşleşmeyi, ikincisinde aralığı ya da sıralamayı karşılar. Bunların dışındaki her şey koleksiyondaki kayıtları tek tek okur; hangisinin olduğunu <code>explain()</code> söyler.</p></div>
+      </details>
+      <details>
+        <summary>Tek seferde çok fazla veri aktarabilir miyim?</summary>
+        <div><p>Evet, tek bir yazma işlemiyle. <code>npx @nookdb/cli import</code> bir JSON, JSON Lines ya da CSV dosyasını okur, her kaydı kontrol eder ve hepsini tek bir transaction içinde kaydeder; bir migration ya da Node betiğindeki <code>db.transaction()</code> da aynısını koddan yapabilir. Pencereden kayıtları tek tek kaydetmek daha yavaştır: her kayıt diske ayrı ve güvenli bir yazma işlemidir (hız grafiğindeki "Tek kayıt yaz" satırına bak). Kullanıcının yaptığı işlemler için bu yeterli, 100.000 satır için değil.</p></div>
+      </details>
+      <details>
+        <summary>Tarihler neden metin?</summary>
+        <div><p>Tarih alanı <code>2026-05-30T10:00:00.000Z</code> gibi bir metin tutar, tipi de bunu söyler. <code>date.toISOString()</code> kaydet (<code>.default(() =&gt; new Date())</code> senin yerine metne çevrilir), okuduğunu da <code>new Date(…)</code> ile çevir. Bu metin zaman sırasına göre sıralandığı için tarih alanlarında sıralama ve <code>$gte</code> gibi aralık sorguları beklendiği gibi çalışır.</p></div>
+      </details>
+      <details>
+        <summary>Kim geliştiriyor, ne kadar kararlı?</summary>
+        <div><p>Tek bir geliştirici var ve 1.0 Mayıs 2026'da çıktı, yani proje henüz genç. API semver'e uyuyor: 2.x boyunca kullandığın hiçbir şey bozulmaz. Bütün düzeltmeler ve değişiklikler <a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">sürüm notlarında</a>.</p></div>
+      </details>
+      <details>
+        <summary>Sunucu ya da hesap gerekiyor mu?</summary>
+        <div><p>Hayır. nookdb uygulamanın içinde çalışan bir paket, veriler de kullanıcının bilgisayarındaki bir dosya. Hiçbir şey bir sunucuda tutulmaz, hiçbir veri bilgisayardan dışarı çıkmaz.</p></div>
+      </details>
+      <details>
+        <summary>Veriler tam olarak nerede duruyor?</summary>
+        <div><p>Açarken verdiğin yoldaki tek bir dosyada. Yukarıdaki kurulum dosyayı, Electron'un uygulama verileri için ayırdığı klasöre (<code>app.getPath('userData')</code>) koyuyor; gerçek bir uygulama için de doğru yer burası.</p></div>
+      </details>
+      <details>
+        <summary>React kullanmak zorunda mıyım?</summary>
+        <div><p>Hayır. <code>@nookdb/react</code> tek bir küçük hook'tan ibaret: <code>useLive</code>. <code>@nookdb/vue</code>, <code>@nookdb/svelte</code> ve <code>@nookdb/solid</code> de bir o kadar küçük. Hiçbirini kullanmıyorsan canlı sorguda <code>.subscribe()</code> çağır, ekranı da istediğin gibi güncelle.</p></div>
+      </details>
+      <details>
+        <summary>Bilgisayarlar arasında eşitleme yapıyor mu?</summary>
+        <div><p>Hayır. Buradaki "canlı", aynı bilgisayardaki bir uygulamanın bütün pencerelerinin güncel kalması demek. Bulut eşitlemesi bilerek yok: nookdb tek bir makinede çalışır.</p></div>
+      </details>
+      <details>
+        <summary>Normal bir web sitesinde, Next.js'te ya da React Native'de kullanabilir miyim?</summary>
+        <div><p>Hayır. Node gerekiyor; Electron'da Node var, tarayıcı sekmesinde yok. Düz Node betiklerinde de çalışır, orada doğrudan <code>open()</code> çağırırsın.</p></div>
+      </details>
+      <details>
+        <summary>Uygulama tam kayıt sırasında çökerse ne olur?</summary>
+        <div><p>Kayıt ya tamamen yapılmıştır ya da hiç yapılmamıştır. Alttaki depolama motoru (Rust ile <a href="https://www.redb.org/">redb</a> üzerine yazıldı) tam olarak bu durum için tasarlandı; uygulamanın yazma sırasında zorla kapatılması da buna dahil.</p></div>
+      </details>
+      <details>
+        <summary>İki pencere şemanın farklı sürümlerini kullanırsa ne olur?</summary>
+        <div><p>Pencere bağlanmaya çalışırken <code>NookSchemaError</code> ile reddedilir; böylece uyumsuz kod sessizce hatalı veri yazamaz. Kurulumda olduğu gibi her yerde aynı şema dosyasını import et.</p></div>
+      </details>
+      <details>
+        <summary>Şemayı sonradan değiştirirsem ne olur?</summary>
+        <div><p>İsteğe bağlı bir alan ya da yeni bir koleksiyon eklemek sorunsuz çalışır; eklediğin ya da kaldırdığın indeksler de dosya bir sonraki açılışında güncellenir. Ancak nookdb kayıtlı verileri kendiliğinden yeniden yazmaz: kaldırdığın alan eski kayıtlarda durmaya devam eder. Böyle değişiklikler için bir migration yaz: veritabanı açılırken kendi transaction'ı içinde bir kez çalışan, numaralı bir fonksiyon.</p></div>
+      </details>
+      <details>
+        <summary>Bir pencerenin bazı verileri değiştirmesini engelleyebilir miyim?</summary>
+        <div><p>Evet, hatta varsayılan olarak bir pencere hiçbir şey yapamaz. <code>allowCollections(['todos'])</code> pencerelerin listelediğin koleksiyonları kullanmasına izin verir. Daha ince ayar için kendi <code>authorizer</code>'ını yaz ve her işleme pencere bazında izin ver ya da reddet. Nasıl yapılacağı <a href="/guides/electron-bridge/">Electron köprüsü rehberinde</a> (İngilizce) anlatılıyor.</p></div>
+      </details>
+      <details>
+        <summary>Verileri nasıl yedeklerim?</summary>
+        <div><p>Komut satırı aracıyla: <code>npx @nookdb/cli backup ./app.db ./snapshot.nbkp</code>. Önce uygulamayı kapat, çünkü dosya aynı anda yalnızca bir yerde açık olabilir. Yedek, mevcut bir dosyanın yerine geçmeden önce eksiksiz yazılır ve nookdb'nin sonraki sürümleriyle de geri yüklenebilir.</p></div>
+      </details>
+      <details>
+        <summary>Hangi işletim sistemlerinde çalışır?</summary>
+        <div><p>Windows (x64 ve arm64), macOS (Intel ve Apple Silicon) ve Linux (x64 ve arm64, ayrıca Alpine'deki gibi musl ile x64). Kurulumda platformuna uygun, önceden derlenmiş dosya otomatik seçilir; derlemen gereken bir şey yok.</p></div>
+      </details>
+      <details>
+        <summary>1.x kullanıyorum. Neyi değiştirmem gerekiyor?</summary>
+        <div><p>Çoğunlukla yukarıdaki kurulum satırlarını. Artık bir <code>authorizer</code> verene kadar pencerelerin istekleri reddediliyor, preload <code>exposeNookBridge</code>'e <code>ipcRenderer</code> veriyor ve elle yazılan port kodunun yerini <code>host.attach(win)</code> alıyor. Var olan bir id'yi eklemek artık kaydın yerine geçmiyor, hata veriyor; tarih alanlarının tipi de metin. İlk açılışta indeksler bir kez yeniden oluşturulur. Bütün değişiklikler <a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">sürüm notlarında</a>.</p></div>
+      </details>
+      <details>
+        <summary>Ticari uygulamalarda ücretsiz mi?</summary>
+        <div><p>Evet, MIT lisanslı.</p></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <div class="who">
+      <b>nookdb</b>
+      <p>Ömer Arslan geliştiriyor ve bakımını yapıyor. Çekirdek Rust ile <a href="https://www.redb.org/">redb</a> üzerine yazıldı, Node'a napi-rs ile bağlanıyor. MIT lisanslı.</p>
+    </div>
+    <div>
+      <h3>Sürümler</h3>
+      <ul class="rev">
+        <li><b>2.0.0</b><span>yarıda kalmayan güncellemeler ve <code>upsert</code>, migration'lar, indeksi kullanan daha zengin sorgular, varsayılan olarak her şeyi reddeden köprü, Vue, Svelte ve Solid, bir MCP sunucusu.</span></li>
+        <li><b>1.1.0</b><span>30 Mayıs 2026 · tüm okumalarda ve <code>live</code>'da sıralama, limit ve sayfalama.</span></li>
+        <li><b>1.0.1</b><span>25 Mayıs 2026 · npm'den kurulamayan paketler düzeltildi.</span></li>
+        <li><b>1.0.0</b><span>25 Mayıs 2026 · ilk kararlı sürüm.</span></li>
+      </ul>
+    </div>
+    <div>
+      <h3>Bağlantılar</h3>
+      <ul class="links">
+        <li><a href="/quick-start/">Belgeler</a></li>
+        <li><a href="https://github.com/nookwright/nookdb">GitHub</a></li>
+        <li><a href="https://www.npmjs.com/package/nookdb">npm</a></li>
+        <li><a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">Sürüm notları</a></li>
+        <li><a href="https://github.com/nookwright/nookdb/issues">Sorun bildir</a></li>
+        <li><a href="../llms.txt">llms.txt</a></li>
+        <li><a href="../llms-full.txt">llms-full.txt</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js?v=20261206a"></script>
+</body>
+</html>
