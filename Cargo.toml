@@ -28,3 +28,8 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+# redb runs every test's storage; unoptimised it dominates the debug test
+# suites (opening a database alone takes a large share of a test).
+[profile.dev.package.redb]
+opt-level = 3

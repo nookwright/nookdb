@@ -1,0 +1,170 @@
+---
+title: Testing your app
+description: Use an in-memory database in unit tests, with Vitest or Jest examples, live queries in tests, and an Electron host on ':memory:'.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+Tests that talk to a real database file have to create a temporary directory, wait for the disk on every commit and clean up afterwards. nookdb can skip all of that: open the database at `':memory:'` and it lives in memory only.
+
+```ts
+import { open } from 'nookdb';
+import { schema } from './schema';
+
+const db = await open(':memory:', { schema });
+```
+
+An in-memory database:
+
+- **is the real thing.** It runs the same storage engine, validation, indexes, transactions, live queries and migrations as a file. Only the storage underneath is different, so a test that passes in memory exercises the same code your app runs.
+- **touches no disk.** No file, no directory, no lock. Commits do not wait for the disk, which makes write-heavy tests much faster.
+- **starts empty and is independent.** Every `open(':memory:')` creates a new database, so tests running in parallel cannot see each other's data.
+- **is gone on `close()`.** Nothing is left to clean up. Close it anyway when the test ends, to free the memory and stop its live queries.
+
+## A test setup
+
+Open a fresh database for every test so tests do not depend on each other's data.
+
+<Tabs>
+<TabItem label="Vitest">
+
+```ts
+// users.test.ts
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { open, type SchemaDatabase } from 'nookdb';
+import { schema } from '../src/schema';
+import { registerUser } from '../src/users';
+
+let db: SchemaDatabase<typeof schema>;
+
+beforeEach(async () => {
+  db = await open(':memory:', { schema });
+});
+
+afterEach(() => {
+  db.close();
+});
+
+describe('registerUser', () => {
+  it('stores the user with the default role', async () => {
+    await registerUser(db, { email: 'ada@example.com' });
+    expect(await db.users.findOne({ email: 'ada@example.com' })).toMatchObject({ role: 'user' });
+  });
+
+  it('refuses a second account with the same email', async () => {
+    await registerUser(db, { email: 'ada@example.com' });
+    await expect(registerUser(db, { email: 'ada@example.com' })).rejects.toThrow();
+  });
+});
+```
+
+</TabItem>
+<TabItem label="Jest">
+
+```ts
+// users.test.ts
+import { open, type SchemaDatabase } from 'nookdb';
+import { schema } from '../src/schema';
+import { registerUser } from '../src/users';
+
+let db: SchemaDatabase<typeof schema>;
+
+beforeEach(async () => {
+  db = await open(':memory:', { schema });
+});
+
+afterEach(() => {
+  db.close();
+});
+
+test('stores the user with the default role', async () => {
+  await registerUser(db, { email: 'ada@example.com' });
+  expect(await db.users.findOne({ email: 'ada@example.com' })).toMatchObject({ role: 'user' });
+});
+```
+
+nookdb is an ES module, so Jest needs its ESM mode: run it with `NODE_OPTIONS=--experimental-vm-modules npx jest`, and use a transform that keeps `import` syntax (for example `ts-jest` with `useESM: true`).
+
+</TabItem>
+</Tabs>
+
+Write your app code so it receives the database (as a parameter, or from a small factory) instead of opening a file itself. Then the app opens its file and tests pass in a memory database.
+
+```ts
+// src/db.ts
+import { open } from 'nookdb';
+import { migrations, schema } from './schema';
+
+export function openAppDb(path: string) {
+  return open(path, { schema, migrations });
+}
+
+// app:   await openAppDb(join(app.getPath('userData'), 'app.db'))
+// tests: await openAppDb(':memory:')
+```
+
+Going through the same function also runs your migrations in tests, so a broken migration fails the suite instead of a user's first launch.
+
+## Seeding data
+
+Insert fixtures with `insertMany`: it writes all documents in one transaction, which is faster than inserting one by one and leaves nothing behind if a fixture is invalid.
+
+```ts
+beforeEach(async () => {
+  db = await open(':memory:', { schema });
+  await db.users.insertMany([
+    { id: 'ada', email: 'ada@example.com', role: 'admin' },
+    { id: 'bob', email: 'bob@example.com' },
+  ]);
+});
+```
+
+To share a bigger dataset between test files, build it once, write it with `db.backup('fixtures/seed.nbkp')`, and load it into each fresh in-memory database with `await db.restore('fixtures/seed.nbkp')`.
+
+## Live queries in tests
+
+A live query emits its first snapshot and then one snapshot after every commit that changes its result. Emissions arrive asynchronously, so wait for the value you expect instead of checking right after the write.
+
+```ts
+import { expect, it, vi } from 'vitest';
+
+it('the admin list updates when an admin signs up', async () => {
+  const admins = db.users.live({ role: 'admin' });
+  const counts: number[] = [];
+  const stop = admins.subscribe((docs) => counts.push(docs.length));
+
+  await vi.waitFor(() => expect(counts.at(-1)).toBe(0)); // first snapshot
+  await db.users.insert({ email: 'root@example.com', role: 'admin' });
+  await vi.waitFor(() => expect(counts.at(-1)).toBe(1));
+
+  stop();
+  admins.dispose();
+});
+```
+
+`await admins.ready()` resolves once the first snapshot is in, and `admins.value` holds the latest one. Without Vitest, a small polling helper does what `vi.waitFor` does. Dispose live queries when a test ends; `db.close()` also ends every live query on that database.
+
+## Electron: a host on `:memory:`
+
+`openHost` accepts `':memory:'` too. Renderers connect to it exactly as they connect to a file-backed host, which is useful for end-to-end tests (for example with Playwright's Electron support) and for demos that should start empty every time.
+
+```ts
+// main.ts
+const dbPath = process.env.APP_DB === 'memory'
+  ? ':memory:'
+  : join(app.getPath('userData'), 'app.db');
+
+const host = await openHost(dbPath, { schema, authorizer: allowCollections(['todos']) });
+```
+
+Start the app with `APP_DB=memory` in your end-to-end tests: every run starts from an empty database and leaves nothing in the user's data folder.
+
+## What still needs a file
+
+Use a real file, in a temporary directory, for tests about behaviour that only a file has:
+
+- data surviving a restart (close and reopen the same path),
+- two processes or two handles competing for the same file,
+- backup files written by the app, or a file being restored on startup.
+
+The CLI and the MCP server work on database files and refuse `:memory:`: they run in their own process, where an in-memory database would be new and empty.

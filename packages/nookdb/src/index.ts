@@ -51,12 +51,18 @@ export interface OpenSchemaOptions<TSchema extends SchemaShape> {
 /**
  * Opens (or creates) a Nook database at `path`.
  *
+ * Pass `':memory:'` as the path for a new, empty database held entirely in
+ * memory: nothing touches disk, every such `open` is independent, and the
+ * data is gone on `close()`. The full API works on it, `backup()` included.
+ *
  * **Bytes-only overload.** Returns the unstable bytes-level
  * {@link Database}.
  */
 export async function open(path: string): Promise<Database>;
 /**
  * Opens (or creates) a Nook database at `path`, bound to `options.schema`.
+ * `':memory:'` opens a new in-memory database instead of a file (ideal for
+ * tests).
  *
  * Returns the typed {@link SchemaDatabase} handle: `db[collectionName]`
  * is a fully-typed collection proxy whose document type derives from the

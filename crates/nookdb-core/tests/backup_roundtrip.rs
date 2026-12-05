@@ -1,5 +1,6 @@
 //! End-to-end backup → read-back-as-bytes round-trip via the public
-//! `write_backup` API over a real redb-backed Database.
+//! `write_backup` API over a real redb-backed Database, and backup files
+//! taken from or restored into an in-memory database.
 
 use std::io::Cursor;
 
@@ -7,8 +8,7 @@ use nookdb_core::{write_backup, BackupStats, Database};
 
 #[test]
 fn write_backup_streams_all_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("db.nbkp")).unwrap();
+    let db = Database::open_in_memory().unwrap();
     db.write(|tx| {
         tx.put("users", b"alice", b"value-a")?;
         tx.put("users", b"bob", b"value-b")?;
@@ -32,8 +32,7 @@ use nookdb_core::{read_backup, RestoreOptions, RestoreStats};
 
 #[test]
 fn write_then_read_roundtrips_via_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    let db1 = nookdb_core::Database::open(dir.path().join("src.db")).unwrap();
+    let db1 = nookdb_core::Database::open_in_memory().unwrap();
     db1.write(|tx| {
         tx.put("users", b"alice", b"value-a")?;
         tx.put("users", b"bob", b"value-b")?;
@@ -45,7 +44,7 @@ fn write_then_read_roundtrips_via_bytes() {
     let mut buf = Vec::new();
     let _ = nookdb_core::write_backup(&db1, &mut buf, None).unwrap();
 
-    let db2 = nookdb_core::Database::open(dir.path().join("dst.db")).unwrap();
+    let db2 = nookdb_core::Database::open_in_memory().unwrap();
     let stats: RestoreStats = read_backup(
         &db2,
         &mut buf.as_slice(),
@@ -65,4 +64,40 @@ fn write_then_read_roundtrips_via_bytes() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn an_in_memory_database_backs_up_to_a_file_and_restores_into_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let snap = dir.path().join("mem.nbkp");
+    let src = Database::open_in_memory().unwrap();
+    src.write(|tx| {
+        tx.put("users", b"alice", b"value-a")?;
+        tx.put("posts", b"p1", b"hello")?;
+        Ok(())
+    })
+    .unwrap();
+    let stats = nookdb_core::backup_to_path(&src, &snap, None).unwrap();
+    assert_eq!(stats.entry_count, 2);
+    assert!(snap.exists());
+
+    // Into a file database (the backup outlives the memory database) ...
+    let file_db = Database::open(dir.path().join("restored.db")).unwrap();
+    nookdb_core::restore_from_path(&file_db, &snap, RestoreOptions::default()).unwrap();
+    assert_eq!(
+        file_db
+            .read(|tx| tx.get("users", b"alice"))
+            .unwrap()
+            .as_deref(),
+        Some(&b"value-a"[..])
+    );
+
+    // ... and into a fresh in-memory database.
+    let mem = Database::open_in_memory().unwrap();
+    let restored = nookdb_core::restore_from_path(&mem, &snap, RestoreOptions::default()).unwrap();
+    assert_eq!(restored.entry_count, 2);
+    assert_eq!(
+        mem.read(|tx| tx.list_collection("posts")).unwrap(),
+        vec![(b"p1".to_vec(), b"hello".to_vec())]
+    );
 }

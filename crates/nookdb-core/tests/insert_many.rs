@@ -9,9 +9,8 @@ use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::{Database, NookErrorKind};
 use serde_json::{json, Value};
 
-fn setup() -> (tempfile::TempDir, Database, SchemaIr) {
-    let d = tempfile::tempdir().unwrap();
-    let db = Database::open(d.path().join("t.db")).unwrap();
+fn setup() -> (Database, SchemaIr) {
+    let db = Database::open_in_memory().unwrap();
     let ir = SchemaIr::compile(
         r#"{"u":{"idField":"id","fields":[
           {"name":"id","type":"id"},{"name":"email","type":"string"},
@@ -19,7 +18,7 @@ fn setup() -> (tempfile::TempDir, Database, SchemaIr) {
           "indexes":[{"field":"email","unique":true},{"field":"role","unique":false}]}}"#,
     )
     .unwrap();
-    (d, db, ir)
+    (db, ir)
 }
 
 fn doc(id: &str, email: &str) -> Value {
@@ -36,7 +35,7 @@ impl CommitObserver for Commits {
 
 #[test]
 fn inserts_every_document_in_one_commit() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let commits = Arc::new(Commits::default());
     let _h = db.add_observer(commits.clone());
     let c = Collection::new(&db, &ir, "u").unwrap();
@@ -53,7 +52,7 @@ fn inserts_every_document_in_one_commit() {
 
 #[test]
 fn an_empty_batch_writes_nothing() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let commits = Arc::new(Commits::default());
     let _h = db.add_observer(commits.clone());
     let c = Collection::new(&db, &ir, "u").unwrap();
@@ -63,7 +62,7 @@ fn an_empty_batch_writes_nothing() {
 
 #[test]
 fn an_invalid_document_rejects_the_whole_batch_and_names_its_index() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     let docs = vec![
         doc("a", "a@x"),
@@ -81,7 +80,7 @@ fn an_invalid_document_rejects_the_whole_batch_and_names_its_index() {
 
 #[test]
 fn a_duplicate_id_inside_the_batch_is_a_conflict_at_the_second_copy() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     let docs = vec![doc("a", "a@x"), doc("b", "b@x"), doc("a", "z@x")];
     let err = c.insert_many(&docs).unwrap_err();
@@ -92,7 +91,7 @@ fn a_duplicate_id_inside_the_batch_is_a_conflict_at_the_second_copy() {
 
 #[test]
 fn a_stored_id_or_unique_value_is_a_conflict() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     c.insert(&doc("a", "a@x")).unwrap();
 
@@ -110,7 +109,7 @@ fn a_stored_id_or_unique_value_is_a_conflict() {
 
 #[test]
 fn the_first_failing_document_in_order_is_reported() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     // Document 1 collides with document 0; document 2 is invalid. The
     // earlier failure wins.
@@ -126,7 +125,7 @@ fn the_first_failing_document_in_order_is_reported() {
 
 #[test]
 fn insert_many_in_tx_shares_the_callers_transaction() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     let n = db
         .write(|tx| {

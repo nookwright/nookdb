@@ -1,4 +1,5 @@
-//! `Database` — top-level handle owning the redb file lock.
+//! `Database` — top-level handle owning the redb file lock (or, for an
+//! in-memory database, the in-memory storage).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,19 +11,39 @@ use crate::error::NookError;
 use crate::notify::{CommitEvent, CommitObserver, Notifier, ObserverHandle};
 use crate::storage::{Overlay, ReadTx, WriteTx};
 
-/// Owning handle to a Nook database file.
+/// Owning handle to a Nook database: a file ([`Database::open`]) or an
+/// in-memory database ([`Database::open_in_memory`]).
 ///
-/// Holds the OS-level file lock for the duration of its lifetime. Drop
-/// releases the lock. There is no explicit `close()` method on this type;
-/// the NAPI binding implements its own closure semantics on top.
+/// A file database holds the OS-level file lock for the duration of its
+/// lifetime; drop releases the lock. There is no explicit `close()`
+/// method on this type; the NAPI binding implements its own closure
+/// semantics on top.
+///
+/// Both kinds share every code path above the storage layer: redb runs
+/// the same B-trees and transactions on top of either a file or a
+/// growable byte buffer, so collections, indexes, transactions, live
+/// queries, migrations and backups behave identically. Only durability
+/// differs: an in-memory database lives exactly as long as its handle.
 pub struct Database {
     pub(crate) inner: RedbDatabase,
+    /// Which storage backend `inner` runs on.
+    backend: Backend,
     notifier: Notifier,
     /// Counts write transactions that reached commit. Bumped while the
     /// writer slot is still held (just before the commit), so a reader
     /// holding the writer slot sees a value that covers every commit.
     /// Lets an [`Overlay`] tell whether its snapshot is still current.
     commit_seq: AtomicU64,
+}
+
+/// The storage a [`Database`] runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    /// A redb file on disk.
+    File,
+    /// A byte buffer in memory ([`crate::memory::MemoryBackend`]): nothing
+    /// touches disk.
+    Memory,
 }
 
 impl Database {
@@ -42,11 +63,41 @@ impl Database {
             }
         }
         let inner = RedbDatabase::create(path).map_err(map_redb_db_error)?;
-        Ok(Self {
+        Ok(Self::with_backend(inner, Backend::File))
+    }
+
+    /// Opens a new, empty database held entirely in memory. Nothing is
+    /// read from or written to disk, and every call returns an independent
+    /// database: its contents are gone once the handle is dropped.
+    ///
+    /// Behaves exactly like a file database otherwise, which makes it a
+    /// good fit for tests and for scratch data. Write it to disk with
+    /// [`crate::backup_to_path`] if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NookError::Storage` if redb cannot initialise the
+    /// in-memory storage (in practice only on allocation failure).
+    pub fn open_in_memory() -> Result<Self, NookError> {
+        let inner = redb::Builder::new()
+            .create_with_backend(crate::memory::MemoryBackend::new())
+            .map_err(map_redb_db_error)?;
+        Ok(Self::with_backend(inner, Backend::Memory))
+    }
+
+    fn with_backend(inner: RedbDatabase, backend: Backend) -> Self {
+        Self {
             inner,
+            backend,
             notifier: Notifier::new(),
             commit_seq: AtomicU64::new(0),
-        })
+        }
+    }
+
+    /// `true` for a database opened with [`Self::open_in_memory`].
+    #[must_use]
+    pub fn is_in_memory(&self) -> bool {
+        self.backend == Backend::Memory
     }
 
     /// Registers a commit observer.
@@ -268,11 +319,39 @@ mod tests {
     use super::*;
     use crate::error::NookErrorKind;
 
-    fn fresh_db() -> (tempfile::TempDir, Database) {
+    /// Tests below exercise transaction semantics, not the file; the
+    /// file-specific behaviour (creation, parent dirs, reopen) is tested
+    /// on disk explicitly.
+    fn fresh_db() -> Database {
+        Database::open_in_memory().unwrap()
+    }
+
+    // ---- open_in_memory() tests ----
+
+    #[test]
+    fn open_in_memory_round_trips_without_a_file() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.is_in_memory());
+        db.write(|tx| tx.put("c", b"k", b"v")).unwrap();
+        assert_eq!(
+            db.read(|tx| tx.get("c", b"k")).unwrap().as_deref(),
+            Some(&b"v"[..])
+        );
+    }
+
+    #[test]
+    fn in_memory_databases_are_independent() {
+        let a = Database::open_in_memory().unwrap();
+        let b = Database::open_in_memory().unwrap();
+        a.write(|tx| tx.put("c", b"k", b"a")).unwrap();
+        assert_eq!(b.read(|tx| tx.get("c", b"k")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_file_database_is_not_in_memory() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.db");
-        let db = Database::open(&path).unwrap();
-        (dir, db)
+        let db = Database::open(dir.path().join("test.db")).unwrap();
+        assert!(!db.is_in_memory());
     }
 
     // ---- open() tests ----
@@ -310,7 +389,7 @@ mod tests {
 
     #[test]
     fn write_then_read_round_trips_a_value() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         db.write(|tx| tx.put("users", b"u1", b"Ali")).unwrap();
         let got = db.read(|tx| tx.get("users", b"u1")).unwrap();
         assert_eq!(got.as_deref(), Some(&b"Ali"[..]));
@@ -318,14 +397,14 @@ mod tests {
 
     #[test]
     fn read_of_missing_key_returns_none() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let got = db.read(|tx| tx.get("users", b"missing")).unwrap();
         assert_eq!(got, None);
     }
 
     #[test]
     fn write_get_inside_same_tx_returns_current_value() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let observed = db
             .write(|tx| {
                 tx.put("c", b"k", b"v1")?;
@@ -337,7 +416,7 @@ mod tests {
 
     #[test]
     fn delete_returns_true_when_key_existed() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         db.write(|tx| tx.put("c", b"k", b"v")).unwrap();
         let removed = db.write(|tx| tx.delete("c", b"k")).unwrap();
         assert!(removed);
@@ -347,14 +426,14 @@ mod tests {
 
     #[test]
     fn delete_returns_false_when_key_missing() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let removed = db.write(|tx| tx.delete("c", b"missing")).unwrap();
         assert!(!removed);
     }
 
     #[test]
     fn list_collection_returns_all_entries_for_that_collection_only() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         db.write(|tx| {
             tx.put("users", b"u1", b"Ali")?;
             tx.put("users", b"u2", b"Veli")?;
@@ -377,7 +456,7 @@ mod tests {
 
     #[test]
     fn list_collection_returns_empty_for_unknown_collection() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let entries = db.read(|tx| tx.list_collection("nope")).unwrap();
         assert_eq!(entries, vec![]);
     }
@@ -386,7 +465,7 @@ mod tests {
 
     #[test]
     fn write_rolls_back_when_callback_returns_err() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let result = db.write(|tx| -> Result<(), NookError> {
             tx.put("c", b"k", b"v")?;
             Err(NookError::Transaction {
@@ -400,7 +479,7 @@ mod tests {
 
     #[test]
     fn write_rolls_back_when_callback_panics() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = db.write(|tx| -> Result<(), NookError> {
                 tx.put("c", b"k", b"v")?;
@@ -433,14 +512,14 @@ mod tests {
 
     #[test]
     fn put_rejects_collection_with_null_byte() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let err = db.write(|tx| tx.put("bad\0name", b"k", b"v")).unwrap_err();
         assert_eq!(err.kind(), NookErrorKind::InvalidArg);
     }
 
     #[test]
     fn put_rejects_empty_collection() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let err = db.write(|tx| tx.put("", b"k", b"v")).unwrap_err();
         assert_eq!(err.kind(), NookErrorKind::InvalidArg);
     }
@@ -449,7 +528,7 @@ mod tests {
 
     #[test]
     fn read_tx_sees_snapshot_not_later_writes() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         db.write(|tx| tx.put("c", b"k", b"v_old")).unwrap();
         let read_observed: Option<Vec<u8>> = db
             .read(|tx| {
@@ -462,7 +541,7 @@ mod tests {
 
     #[test]
     fn list_collection_inside_read_returns_committed_entries() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         db.write(|tx| {
             tx.put("c", b"k1", b"v1")?;
             tx.put("c", b"k2", b"v2")?;
@@ -493,7 +572,7 @@ mod tests {
 
     #[test]
     fn commit_dispatches_one_event_with_touched_collections() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let spy = Arc::new(Spy::default());
         let _h = db.add_observer(spy.clone());
         db.write(|tx| {
@@ -508,7 +587,7 @@ mod tests {
 
     #[test]
     fn rollback_and_panic_never_dispatch() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let spy = Arc::new(Spy::default());
         let _h = db.add_observer(spy.clone());
 
@@ -535,7 +614,7 @@ mod tests {
 
     #[test]
     fn write_discard_returns_value_but_persists_nothing() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let seen = db
             .write_discard(|tx| {
                 tx.put("c", b"k", b"v")?;
@@ -548,7 +627,7 @@ mod tests {
 
     #[test]
     fn write_discard_propagates_closure_error() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let err = db
             .write_discard(|tx| -> Result<(), NookError> {
                 tx.put("c", b"k", b"v")?;
@@ -561,7 +640,7 @@ mod tests {
 
     #[test]
     fn write_discard_never_dispatches() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let spy = Arc::new(Spy::default());
         let _h = db.add_observer(spy.clone());
         db.write_discard(|tx| tx.put("c", b"k", b"v")).unwrap();
@@ -573,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_no_op_commit_does_not_dispatch() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let spy = Arc::new(Spy::default());
         let _h = db.add_observer(spy.clone());
         db.write(|_tx| Ok(())).unwrap(); // committed but touched nothing

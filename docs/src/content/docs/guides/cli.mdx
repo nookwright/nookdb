@@ -19,6 +19,8 @@ A database file can be open in one process at a time. If your app has it open, e
 
 ## Commands
 
+Every `<db>` is a database file. The in-memory path `:memory:` is refused with an `[invalid_arg]` error: a command runs in its own process, so it would get a new, empty database that is gone when the command exits.
+
 ### `nookdb backup <db> <out>`
 
 Create a portable `.nbkp` snapshot of `<db>` at `<out>`. The write is atomic (writes to `<out>.tmp` then renames).

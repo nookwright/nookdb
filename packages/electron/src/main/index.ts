@@ -160,6 +160,12 @@ function electronChannelFactory(): () => ElectronChannel {
   return newElectronChannel;
 }
 
+/**
+ * Opens the database at `path` in the main process and returns the handle
+ * renderers connect to. `':memory:'` opens a new in-memory database instead
+ * of a file, which is handy for tests and demos: its data is gone once the
+ * host closes.
+ */
 export async function openHost<TSchema extends SchemaShape>(
   path: string,
   options: OpenHostOptions<TSchema>,

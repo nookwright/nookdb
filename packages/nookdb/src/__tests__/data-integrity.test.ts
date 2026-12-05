@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 import { open } from '../index.js';
 import { s } from '../schema/s.js';
@@ -15,15 +12,9 @@ const schema = {
   }).uniqueIndex('email'),
 };
 
-function freshDb(): { path: string; dir: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'nookdb-integrity-'));
-  return { path: join(dir, 'app.db'), dir };
-}
-
 describe('insert of an existing id', () => {
   it('rejects with NookConflictError and keeps the original document', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ id: 'u1', name: 'Ali', email: 'ali@x.io' });
       await expect(
@@ -35,13 +26,11 @@ describe('insert of an existing id', () => {
       expect(await db.users.count()).toBe(2);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('update still replaces the document in place', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ id: 'u1', name: 'Ali', email: 'ali@x.io' });
       expect(await db.users.update({ id: 'u1' }, { name: 'Ali K.' })).toBe(1);
@@ -52,15 +41,13 @@ describe('insert of an existing id', () => {
       });
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
 
 describe('filter operators', () => {
   it('an unsupported operator rejects with NookInvalidArgError', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ id: 'u1', name: 'Ali', email: 'ali@x.io' });
       await expect(db.users.find({ name: { $regex: 'a' } })).rejects.toThrow(
@@ -81,15 +68,13 @@ describe('filter operators', () => {
       expect(await db.users.count()).toBe(1);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
 
 describe('bulk update', () => {
   it('updating 1000 documents scales linearly', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.transaction(async (tx) => {
         for (let i = 0; i < 1000; i++) {
@@ -104,15 +89,13 @@ describe('bulk update', () => {
       expect(await db.users.count({ name: 'new' })).toBe(1000);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
 });
 
 describe('a failed delete inside a transaction', () => {
   it('is not kept in the transaction once its error is caught', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.transaction(async (tx) => {
         await tx.users.insert({ id: 'a', name: 'A', email: 'a@x.io' });
@@ -126,7 +109,6 @@ describe('a failed delete inside a transaction', () => {
       expect(ids).toEqual(['a', 'b']);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

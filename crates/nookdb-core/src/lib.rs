@@ -15,6 +15,7 @@ pub mod filter;
 pub mod fuzzing;
 pub mod index;
 pub mod live;
+mod memory;
 pub mod migrate;
 pub mod notify;
 pub mod planner;

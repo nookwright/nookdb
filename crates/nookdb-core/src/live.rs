@@ -414,9 +414,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    fn setup() -> (tempfile::TempDir, Arc<Database>, Arc<SchemaIr>) {
-        let d = tempfile::tempdir().unwrap();
-        let db = Arc::new(Database::open(d.path().join("t.db")).unwrap());
+    fn setup() -> (Arc<Database>, Arc<SchemaIr>) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
         let ir = Arc::new(
             SchemaIr::compile(
                 r#"{"u":{"idField":"id","fields":[
@@ -427,7 +426,7 @@ mod tests {
             )
             .unwrap(),
         );
-        (d, db, ir)
+        (db, ir)
     }
 
     /// Test sink: records every emitted envelope string.
@@ -462,7 +461,7 @@ mod tests {
 
     #[test]
     fn register_returns_initial_snapshot_then_emits_on_matching_commit() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         insert(&db, &ir, &serde_json::json!({"id":"1","role":"admin"}));
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let sink = Arc::new(VecSink::default());
@@ -486,7 +485,7 @@ mod tests {
 
     #[test]
     fn a_commit_landing_while_register_computes_the_snapshot_is_not_lost() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let engine = LiveEngine::new(db.clone(), ir.clone());
         *engine.shared.after_initial_snapshot.lock().unwrap() = Some(Box::new(move || {
             insert(&db, &ir, &serde_json::json!({"id":"late","role":"admin"}));
@@ -527,9 +526,10 @@ mod tests {
 
     #[test]
     fn live_queries_refresh_after_restore() {
-        let (d, db, ir) = setup();
+        let (db, ir) = setup();
+        let d = tempfile::tempdir().unwrap();
         // Backup source: two admins.
-        let src = Database::open(d.path().join("src.db")).unwrap();
+        let src = Database::open_in_memory().unwrap();
         insert(&src, &ir, &serde_json::json!({"id":"r1","role":"admin"}));
         insert(&src, &ir, &serde_json::json!({"id":"r2","role":"admin"}));
         crate::index::sync_indexes(&src, &ir).unwrap();
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn register_with_options_sorts_and_limits_initial_and_recompute() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         for (id, n) in [("a", 3), ("b", 1), ("c", 2)] {
             insert(
                 &db,
@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_commit_to_an_unrelated_collection_does_not_emit() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let engine = LiveEngine::new(db.clone(), ir);
         let sink = Arc::new(VecSink::default());
         let (_s, _i) = engine.register(
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_commit_that_leaves_the_result_unchanged_does_not_emit() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         insert(&db, &ir, &serde_json::json!({"id":"a1","role":"admin"}));
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let sink = Arc::new(VecSink::default());
@@ -654,7 +654,7 @@ mod tests {
 
     #[test]
     fn a_matching_document_outside_a_limited_result_does_not_emit() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         insert(
             &db,
             &ir,
@@ -686,7 +686,7 @@ mod tests {
 
     #[test]
     fn cancel_stops_further_emissions() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let sink = Arc::new(VecSink::default());
         let (sub, _i) = engine.register(
@@ -703,7 +703,7 @@ mod tests {
 
     #[test]
     fn rapid_commits_coalesce_to_a_snapshot_with_the_final_state() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let sink = Arc::new(VecSink::default());
         let (_s, _i) = engine.register(
@@ -892,7 +892,7 @@ mod tests {
         fn emitted_snapshot_equals_one_shot_find(
             ops in proptest::collection::vec((0u32..8, proptest::bool::ANY), 1..16)
         ) {
-            let (_d, db, ir) = setup();
+            let (db, ir) = setup();
             let engine = LiveEngine::new(db.clone(), ir.clone());
             let sink = Arc::new(VecSink::default());
             let (_s, _i) = engine.register("u", serde_json::json!({"role":"admin"}), crate::query::QueryOptions::default(), sink.clone());

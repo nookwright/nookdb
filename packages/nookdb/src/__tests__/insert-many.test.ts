@@ -1,7 +1,4 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 import { open, type SchemaDatabase } from '../index.js';
 import { s } from '../schema/s.js';
@@ -29,12 +26,8 @@ afterEach(() => {
 });
 
 async function freshDb(): Promise<SchemaDatabase<typeof schema>> {
-  const dir = mkdtempSync(join(tmpdir(), 'nookdb-many-'));
-  const db = await open(join(dir, 'app.db'), { schema });
-  cleanup.push(() => {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
+  const db = await open(':memory:', { schema });
+  cleanup.push(() => db.close());
   return db;
 }
 

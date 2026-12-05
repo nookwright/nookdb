@@ -66,9 +66,7 @@ describe('schema API end-to-end', () => {
   // Exercises put/get/delete/listCollection on the bytes-only open(path) handle
   // end-to-end against the real .node, alongside the schema-aware handle.
   it('bytes round-trip: put/get/delete/listCollection', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'nook-bytes-'));
-    const path = join(dir, 'bytes.db');
-    const db = await open(path);
+    const db = await open(':memory:');
 
     // put then get
     await db.put('things', Buffer.from('k1'), Buffer.from('hello'));

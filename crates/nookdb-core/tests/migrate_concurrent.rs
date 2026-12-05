@@ -15,8 +15,7 @@ fn concurrent_run_does_not_lose_updates() {
     // that a non-atomic implementation would lost-update at least once across the rounds.
     for round in 0..16 {
         // Fresh ledger each round.
-        let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(Database::open(dir.path().join("l.db")).unwrap());
+        let db = Arc::new(Database::open_in_memory().unwrap());
 
         let db1 = db.clone();
         let h1 = std::thread::spawn(move || {

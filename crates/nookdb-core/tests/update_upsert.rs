@@ -8,9 +8,8 @@ use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::{ChangeOp, CommitEvent, CommitObserver, Database, NookErrorKind};
 use serde_json::{json, Value};
 
-fn setup() -> (tempfile::TempDir, Database, SchemaIr) {
-    let d = tempfile::tempdir().unwrap();
-    let db = Database::open(d.path().join("t.db")).unwrap();
+fn setup() -> (Database, SchemaIr) {
+    let db = Database::open_in_memory().unwrap();
     let ir = SchemaIr::compile(
         r#"{"u":{"idField":"id","fields":[
           {"name":"id","type":"id"},
@@ -21,7 +20,7 @@ fn setup() -> (tempfile::TempDir, Database, SchemaIr) {
           "indexes":[{"field":"email","unique":true},{"field":"role","unique":false}]}}"#,
     )
     .unwrap();
-    (d, db, ir)
+    (db, ir)
 }
 
 fn seed(c: &Collection<'_>) {
@@ -50,7 +49,7 @@ fn all(c: &Collection<'_>) -> Vec<Value> {
 
 #[test]
 fn update_applies_operators_to_every_match_and_returns_the_count() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     let n = c
@@ -70,7 +69,7 @@ fn update_applies_operators_to_every_match_and_returns_the_count() {
 
 #[test]
 fn plain_object_update_is_set_and_unset_pull_work() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     assert_eq!(
@@ -95,7 +94,7 @@ fn plain_object_update_is_set_and_unset_pull_work() {
 
 #[test]
 fn update_with_no_match_returns_zero() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     assert_eq!(
@@ -107,7 +106,7 @@ fn update_with_no_match_returns_zero() {
 
 #[test]
 fn invalid_result_on_any_doc_rolls_back_every_doc() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     c.update(&json!({"id":"1"}), &json!({"age":5})).unwrap();
@@ -129,7 +128,7 @@ fn invalid_result_on_any_doc_rolls_back_every_doc() {
 
 #[test]
 fn unique_conflict_during_update_rolls_back_everything() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     let before = all(&c);
@@ -155,7 +154,7 @@ fn unique_conflict_during_update_rolls_back_everything() {
 
 #[test]
 fn index_entries_follow_the_update() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     c.update(&json!({"id":"1"}), &json!({"email":"new@x","role":"admin"}))
@@ -182,7 +181,7 @@ fn index_entries_follow_the_update() {
 
 #[test]
 fn updating_a_doc_to_its_own_unique_value_is_not_a_conflict() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     assert_eq!(
@@ -198,7 +197,7 @@ fn updating_a_doc_to_its_own_unique_value_is_not_a_conflict() {
 
 #[test]
 fn id_field_cannot_change() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     let before = all(&c);
@@ -222,7 +221,7 @@ fn id_field_cannot_change() {
 
 #[test]
 fn malformed_ops_are_rejected_before_anything_is_written() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     for ops in [
@@ -238,7 +237,7 @@ fn malformed_ops_are_rejected_before_anything_is_written() {
 
 #[test]
 fn update_in_tx_sees_earlier_writes_of_the_same_tx() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     let n = db
         .write(|tx| {
@@ -260,7 +259,7 @@ fn update_in_tx_sees_earlier_writes_of_the_same_tx() {
 
 #[test]
 fn upsert_inserts_then_replaces() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     let first = c
         .upsert(&json!({"id":"1","email":"a@x","role":"user","age":1}))
@@ -292,7 +291,7 @@ fn upsert_inserts_then_replaces() {
 
 #[test]
 fn upsert_rejects_invalid_docs_and_unique_conflicts_without_writing() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     let before = all(&c);
@@ -317,7 +316,7 @@ fn upsert_rejects_invalid_docs_and_unique_conflicts_without_writing() {
 
 #[test]
 fn upsert_in_tx_sees_a_doc_inserted_earlier_in_the_tx() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     let outcome = db
         .write(|tx| {
@@ -348,7 +347,7 @@ impl CommitObserver for Spy {
 
 #[test]
 fn update_and_replace_notify_with_change_op_update() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     let spy = Arc::new(Spy::default());
@@ -372,7 +371,7 @@ fn update_and_replace_notify_with_change_op_update() {
 
 #[test]
 fn unchanged_docs_are_counted_but_not_rewritten() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let c = Collection::new(&db, &ir, "u").unwrap();
     seed(&c);
     let spy = Arc::new(Spy::default());
@@ -391,7 +390,7 @@ fn unchanged_docs_are_counted_but_not_rewritten() {
 
 #[test]
 fn concurrent_inc_updates_never_lose_an_increment() {
-    let (_d, db, ir) = setup();
+    let (db, ir) = setup();
     let db = Arc::new(db);
     let ir = Arc::new(ir);
     Collection::new(&db, &ir, "u")

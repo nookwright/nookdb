@@ -22,8 +22,7 @@ impl Read for MaxBufReader<'_> {
 
 #[test]
 fn restore_does_not_allocate_for_a_declared_frame_length_it_never_receives() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
     let mut file = Vec::new();
     write_backup(&db, &mut file, None).unwrap();
     // Keep the header (everything before the 4-byte sentinel and the
@@ -70,8 +69,7 @@ fn schema_regex_accepts_perl_character_classes() {
 fn stored_floats_read_back_bit_for_bit() {
     use nookdb_core::collection::Collection;
 
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
     let ir = SchemaIr::compile(
         r#"{"c":{"idField":"id","fields":[
           {"name":"id","type":"id"},{"name":"x","type":"number"}]}}"#,

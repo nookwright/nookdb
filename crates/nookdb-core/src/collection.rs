@@ -951,9 +951,8 @@ mod tests {
     use crate::schema::ir::SchemaIr;
     use serde_json::json;
 
-    fn setup() -> (tempfile::TempDir, Database, SchemaIr) {
-        let d = tempfile::tempdir().unwrap();
-        let db = Database::open(d.path().join("t.db")).unwrap();
+    fn setup() -> (Database, SchemaIr) {
+        let db = Database::open_in_memory().unwrap();
         let ir = SchemaIr::compile(
             r#"{"u":{"idField":"id","fields":[
           {"name":"id","type":"id"},{"name":"email","type":"string"},
@@ -961,12 +960,12 @@ mod tests {
           "indexes":[{"field":"email","unique":true},{"field":"role","unique":false}]}}"#,
         )
         .unwrap();
-        (d, db, ir)
+        (db, ir)
     }
 
     #[test]
     fn insert_validates_stores_and_indexes() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -976,7 +975,7 @@ mod tests {
 
     #[test]
     fn insert_rejects_invalid_document_with_schema_error() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         let e = c
             .insert(&json!({"id":"1","email":"a@b","role":"ghost"}))
@@ -986,7 +985,7 @@ mod tests {
 
     #[test]
     fn unique_index_violation_is_conflict_and_rolls_back() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1002,7 +1001,7 @@ mod tests {
 
     #[test]
     fn insert_rejects_nul_in_id_with_invalid_arg_and_persists_nothing() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         let e = c
             .insert(&json!({"id": "a\u{0}b", "email": "a@b", "role": "admin"}))
@@ -1019,7 +1018,7 @@ mod tests {
 
     #[test]
     fn find_by_id_index_and_scan_paths() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1042,7 +1041,7 @@ mod tests {
     proptest::proptest! {
         #[test]
         fn index_lookup_matches_full_scan(ids in proptest::collection::vec(0u32..50, 0..20)) {
-            let (_d, db, ir) = setup();
+            let (db, ir) = setup();
             let c = Collection::new(&db, &ir, "u").unwrap();
             for (i, n) in ids.iter().enumerate() {
                 let role = if n % 2 == 0 { "admin" } else { "user" };
@@ -1058,7 +1057,7 @@ mod tests {
 
     #[test]
     fn delete_removes_docs_and_their_index_entries() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1076,7 +1075,7 @@ mod tests {
 
     #[test]
     fn delete_by_filter_removes_all_matching_victims_atomically() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1106,7 +1105,7 @@ mod tests {
             roles in proptest::collection::vec(0u8..2, 1..12),
             keep  in proptest::collection::vec(proptest::bool::ANY, 1..12),
         ) {
-            let (_d, db, ir) = setup();
+            let (db, ir) = setup();
             let c = Collection::new(&db, &ir, "u").unwrap();
             let n = roles.len().min(keep.len());
             // insert n docs with distinct ids + distinct unique emails
@@ -1154,20 +1153,19 @@ mod tests {
 
     /// Opens a temp DB with a collection `"u"` that has a numeric field `n`,
     /// for exercising sort/limit/offset query options.
-    fn setup_numeric() -> (tempfile::TempDir, Database, SchemaIr) {
-        let d = tempfile::tempdir().unwrap();
-        let db = Database::open(d.path().join("t.db")).unwrap();
+    fn setup_numeric() -> (Database, SchemaIr) {
+        let db = Database::open_in_memory().unwrap();
         let ir = SchemaIr::compile(
             r#"{"u":{"idField":"id","fields":[
           {"name":"id","type":"id"},{"name":"n","type":"number"}]}}"#,
         )
         .unwrap();
-        (d, db, ir)
+        (db, ir)
     }
 
     #[test]
     fn find_with_sorts_limits_offsets() {
-        let (_d, db, ir) = setup_numeric();
+        let (db, ir) = setup_numeric();
         let c = Collection::new(&db, &ir, "u").unwrap();
         for (id, n) in [("a", 4), ("b", 1), ("c", 3), ("d", 2)] {
             c.insert(&serde_json::json!({"id": id, "n": n})).unwrap();
@@ -1183,7 +1181,7 @@ mod tests {
 
     #[test]
     fn count_with_applies_offset_and_limit_cap() {
-        let (_d, db, ir) = setup_numeric();
+        let (db, ir) = setup_numeric();
         let c = Collection::new(&db, &ir, "u").unwrap();
         for (id, n) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
             c.insert(&serde_json::json!({"id": id, "n": n})).unwrap();
@@ -1209,7 +1207,7 @@ mod tests {
     fn count_with_rejects_invalid_sort_field() {
         // count ignores sort for the tally, but must still reject an invalid
         // sort spec so count and find accept/reject identical options alike.
-        let (_d, db, ir) = setup_numeric();
+        let (db, ir) = setup_numeric();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&serde_json::json!({"id": "a", "n": 1})).unwrap();
         let opts =
@@ -1222,7 +1220,7 @@ mod tests {
 
     #[test]
     fn insert_of_existing_id_is_conflict_and_keeps_first_doc() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1239,7 +1237,7 @@ mod tests {
 
     #[test]
     fn failed_duplicate_insert_leaves_indexes_untouched() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1261,7 +1259,7 @@ mod tests {
 
     #[test]
     fn insert_after_delete_of_same_id_in_one_tx_succeeds() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1278,7 +1276,7 @@ mod tests {
 
     #[test]
     fn find_in_tx_sees_insert_from_same_tx() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         let opts = crate::query::QueryOptions::default();
         let (all, by_index, one, n) = db
@@ -1300,7 +1298,7 @@ mod tests {
 
     #[test]
     fn delete_in_tx_removes_doc_inserted_in_same_tx() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         let removed = db
             .write(|tx| {
@@ -1317,7 +1315,7 @@ mod tests {
 
     #[test]
     fn two_replacements_of_one_doc_in_one_tx_keep_index_consistent() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1347,7 +1345,7 @@ mod tests {
 
     #[test]
     fn delete_in_tx_counts_only_rows_actually_removed() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1374,7 +1372,7 @@ mod tests {
 
     #[test]
     fn unknown_filter_operator_is_invalid_arg_on_every_read_path() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();
@@ -1396,14 +1394,14 @@ mod tests {
 
     #[test]
     fn unknown_operator_is_rejected_even_on_the_id_fast_path() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         assert_invalid_arg(c.find(&json!({"id":"1","role":{"$like":"a"}})), "$like");
     }
 
     #[test]
     fn unknown_top_level_operator_key_is_invalid_arg() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         assert_invalid_arg(
             c.find(&json!({"$nor":[{"role":"admin"},{"role":"user"}]})),
@@ -1414,14 +1412,14 @@ mod tests {
 
     #[test]
     fn operator_object_mixing_plain_keys_is_invalid_arg() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         assert_invalid_arg(c.find(&json!({"role":{"$ne":"admin","x":1}})), "\"x\"");
     }
 
     #[test]
     fn malformed_operator_operands_are_invalid_arg() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         assert_invalid_arg(c.find(&json!({"role":{"$in":"admin"}})), "$in");
         assert_invalid_arg(c.find(&json!({"role":{"$nin":"admin"}})), "$nin");
@@ -1434,7 +1432,7 @@ mod tests {
 
     #[test]
     fn supported_operators_still_validate_cleanly() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"1","email":"a@b","role":"admin"}))
             .unwrap();

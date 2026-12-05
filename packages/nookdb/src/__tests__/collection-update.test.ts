@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 import { open } from '../index.js';
 import { s } from '../schema/s.js';
@@ -15,17 +12,9 @@ const schema = {
   }).uniqueIndex('email'),
 };
 
-// Returns both the .db file path AND the parent tmp dir, so cleanup uses
-// the dir ref directly (Windows-safe — does not depend on path separator).
-function freshDb(): { path: string; dir: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'nookdb-update-'));
-  return { path: join(dir, 'app.db'), dir };
-}
-
 describe('Collection.update', () => {
   it('updates each matched doc and returns the count', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ email: 'a@b.c', role: 'user' });
       await db.users.insert({ email: 'b@b.c', role: 'user' });
@@ -40,13 +29,11 @@ describe('Collection.update', () => {
       expect(users).toHaveLength(0);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('returns 0 and writes nothing when no doc matches', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ email: 'a@b.c', role: 'user' });
       const before = await db.users.find();
@@ -56,13 +43,11 @@ describe('Collection.update', () => {
       expect(after).toEqual(before);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('throws NookSchemaError when patch.id differs from a matched doc id (no partial state)', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ email: 'a@b.c', role: 'user' });
       const before = await db.users.find();
@@ -77,15 +62,13 @@ describe('Collection.update', () => {
       expect(after[0]?.id).toBe(stableId);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('throws NookSchemaError when patch.id is explicitly undefined', async () => {
     // Locks the `'id' in patch && patch.id !== doc.id`
     // guard against a regression to `patch.id !== undefined && ...`.
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ email: 'a@b.c', role: 'user' });
       await expect(
@@ -93,13 +76,11 @@ describe('Collection.update', () => {
       ).rejects.toThrow(NookSchemaError);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('rolls back when validation fails on a merged doc', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ email: 'orig@b.c', role: 'user' });
       const before = await db.users.find();
@@ -115,7 +96,6 @@ describe('Collection.update', () => {
       expect(after[0]?.id).toBe(origId);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -123,8 +103,7 @@ describe('Collection.update', () => {
     // Each update is a single atomic write in the core, so two concurrent
     // calls serialize: the first flips the row to 'admin', the second then
     // finds nothing left to match.
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ email: 'a@b.c', role: 'user' });
       const counts = await Promise.all([
@@ -137,7 +116,6 @@ describe('Collection.update', () => {
       expect(all[0]?.role).toBe('admin');
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

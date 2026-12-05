@@ -337,8 +337,7 @@ mod tests {
         use crate::query::QueryOptions;
         use serde_json::json;
 
-        let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(dir.path().join("old.db")).unwrap();
+        let db = Database::open_in_memory().unwrap();
         let schema = SchemaIr::compile(
             r#"{"t":{"idField":"id","fields":[{"name":"id","type":"id"},
               {"name":"name","type":"string"},{"name":"n","type":"number"}],

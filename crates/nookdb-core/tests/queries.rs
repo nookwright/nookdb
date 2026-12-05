@@ -36,22 +36,16 @@ fn schema() -> SchemaIr {
 }
 
 struct Fixture {
-    _dir: tempfile::TempDir,
     db: Database,
     schema: SchemaIr,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(dir.path().join("q.db")).unwrap();
+        let db = Database::open_in_memory().unwrap();
         let schema = schema();
         sync_indexes(&db, &schema).unwrap();
-        Self {
-            _dir: dir,
-            db,
-            schema,
-        }
+        Self { db, schema }
     }
 
     fn a(&self) -> Collection<'_> {
@@ -496,8 +490,7 @@ fn count_without_residual_reads_no_documents() {
 
 #[test]
 fn composite_index_is_built_for_existing_documents() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("c.db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
     let fields =
         r#"[{"name":"id","type":"id"},{"name":"a","type":"string"},{"name":"b","type":"number"}]"#;
     let plain =
@@ -524,8 +517,7 @@ fn composite_index_is_built_for_existing_documents() {
 
     // A duplicate combination blocks building a unique composite index.
     c.insert(&json!({"id":"4","a":"y","b":2})).unwrap();
-    let dir2 = tempfile::tempdir().unwrap();
-    let db2 = Database::open(dir2.path().join("d.db")).unwrap();
+    let db2 = Database::open_in_memory().unwrap();
     sync_indexes(&db2, &plain).unwrap();
     let p = Collection::new(&db2, &plain, "t").unwrap();
     p.insert(&json!({"id":"1","a":"x","b":1})).unwrap();

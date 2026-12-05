@@ -306,10 +306,8 @@ mod tests {
     use crate::database::Database;
     use serde_json::json;
 
-    fn db() -> (tempfile::TempDir, Database) {
-        let d = tempfile::tempdir().unwrap();
-        let db = Database::open(d.path().join("t.db")).unwrap();
-        (d, db)
+    fn db() -> Database {
+        Database::open_in_memory().unwrap()
     }
 
     fn single(field: &str) -> IndexIr {
@@ -435,7 +433,7 @@ mod tests {
 
     #[test]
     fn put_then_lookup_returns_doc_ids_and_delete_removes_them() {
-        let (_d, db) = db();
+        let db = db();
         let idx = single("role");
         db.write(|tx| {
             put_doc_entry(tx, "u", &idx, &json!({"role":"admin"}), b"u1")?;
@@ -459,7 +457,7 @@ mod tests {
     /// of one never returns another, whatever the doc ids look like.
     #[test]
     fn value_prefixes_and_nul_bytes_do_not_cross_match() {
-        let (_d, db) = db();
+        let db = db();
         let idx = single("name");
         db.write(|tx| {
             put_doc_entry(tx, "u", &idx, &json!({"name":"a"}), b"b")?;
@@ -477,7 +475,7 @@ mod tests {
     /// cross-match.
     #[test]
     fn adjacent_field_names_do_not_bleed() {
-        let (_d, db) = db();
+        let db = db();
         db.write(|tx| {
             put_doc_entry(tx, "u", &single("role"), &json!({"role":"x"}), b"r1")?;
             put_doc_entry(tx, "u", &single("roles"), &json!({"roles":"x"}), b"r2")
@@ -491,7 +489,7 @@ mod tests {
 
     #[test]
     fn unique_tuple_check_sees_the_write_transaction() {
-        let (_d, db) = db();
+        let db = db();
         let idx = IndexIr {
             fields: vec!["a".into(), "b".into()],
             unique: true,

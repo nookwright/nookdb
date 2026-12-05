@@ -139,9 +139,7 @@ proptest! {
     /// Storage matches the reference model under random operation sequences.
     #[test]
     fn storage_matches_reference_model(ops in prop::collection::vec(op_strategy(), 0..40)) {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("prop.db");
-        let db = Database::open(&path).unwrap();
+        let db = Database::open_in_memory().unwrap();
         let mut model: HashMap<(String, Vec<u8>), Vec<u8>> = HashMap::new();
         for op in &ops {
             apply_op(&db, &mut model, op)?;
@@ -267,8 +265,7 @@ fn assert_prefix_isolation(
 /// whether an identically-named key happens to exist in the other collection).
 #[test]
 fn collection_prefix_exclusion_users_vs_usersx() {
-    let dir = TempDir::new().unwrap();
-    let db = Database::open(dir.path().join("a.db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
     assert_prefix_isolation(
         &db,
         "users",
@@ -284,8 +281,7 @@ fn collection_prefix_exclusion_users_vs_usersx() {
 /// as the test above).
 #[test]
 fn collection_prefix_exclusion_user_vs_users() {
-    let dir = TempDir::new().unwrap();
-    let db = Database::open(dir.path().join("b.db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
     assert_prefix_isolation(
         &db,
         "user",
@@ -320,8 +316,7 @@ fn collection_prefix_exclusion_user_vs_users() {
 
 #[test]
 fn mvcc_snapshot_isolation_with_interleaved_write() {
-    let dir = TempDir::new().unwrap();
-    let db = Database::open(dir.path().join("mvcc.db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
 
     // Step 1: commit v_old.
     db.write(|tx| tx.put("c", b"k", b"v_old")).unwrap();
@@ -377,9 +372,8 @@ fn mvcc_snapshot_isolation_with_interleaved_write() {
 
 #[test]
 fn fresh_db_bad_collection_yields_invalid_arg() {
-    let dir = TempDir::new().unwrap();
     // Open but never write — the redb table does not exist yet.
-    let db = Database::open(dir.path().join("fresh.db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
 
     // get("") on a fresh db must return InvalidArg, not Ok(None).
     let err = db

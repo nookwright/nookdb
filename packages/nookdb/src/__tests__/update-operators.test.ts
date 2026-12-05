@@ -1,7 +1,4 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 import { open } from '../index.js';
 import { s } from '../schema/s.js';
@@ -27,13 +24,11 @@ type User = (typeof schema)['users']['$type'];
 async function withDb(
   fn: (db: Awaited<ReturnType<typeof open<typeof schema>>>) => Promise<void>,
 ): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), 'nookdb-update-ops-'));
-  const db = await open(join(dir, 'app.db'), { schema });
+  const db = await open(':memory:', { schema });
   try {
     await fn(db);
   } finally {
     db.close();
-    rmSync(dir, { recursive: true, force: true });
   }
 }
 

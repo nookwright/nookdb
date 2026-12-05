@@ -70,6 +70,19 @@ s.from(zodOrValibotObjectSchema, { id: 'id' }); // → collection builder; chain
 
 Collection input type `Partial<Doc>`, output type `Doc`. Unsupported constructs in `s.from` throw `NookSchemaError`. See [Zod, Valibot and Standard Schema](/guides/standard-schema/).
 
+## `open(path, options?)`
+
+Opens the database file at `path`, creating it and any missing parent directories if needed. With `options.schema` it returns the typed `SchemaDatabase`, without options the bytes-only `Database`. Pending `options.migrations` run before it resolves.
+
+`path` may be the string `':memory:'`: the database is then held in memory only. It supports the whole API (collections, indexes, transactions, live queries, migrations, `explain`, `backup` and `restore`), never touches disk, starts empty on every `open`, and is discarded on `close()`. A file actually named `:memory:` is still reachable as `./:memory:`. `openHost(':memory:', …)` in `@nookdb/electron/main` works the same way; the CLI and the MCP server refuse it. See [Testing your app](/guides/testing/).
+
+```ts
+const db = await open('./app.db', { schema });        // a file
+const scratch = await open(':memory:', { schema });   // in memory, e.g. in tests
+```
+
+In Rust, `nookdb_core::Database::open_in_memory()` opens the same kind of database, and `Database::is_in_memory()` tells the two apart.
+
 ## `Database` (bytes-only handle)
 
 Returned by `open(path)` without options. The minimal byte-level API:

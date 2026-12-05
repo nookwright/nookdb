@@ -40,6 +40,10 @@ await restoreFromPath(db, './snap.nbkp', { allowOverwrite: true });
 
 These are exactly equivalent to the method form — same NAPI call. The freestanding form exists so external packages can attach without depending on the `Database` instance shape.
 
+## In-memory databases
+
+A database opened with `open(':memory:', …)` backs up like a file: `db.backup('./snap.nbkp')` writes its current contents to a regular `.nbkp` file, which restores into a file database or into another in-memory one. `restore` into an in-memory database works too, which is a quick way to load a fixture dataset in tests (see [Testing your app](/guides/testing/)).
+
 ## While an Electron app is running
 
 `backup` and `restore` are methods of a database opened with `open()`. An app that uses the [Electron bridge](/guides/electron-bridge/) opens its database with `openHost`, which does not expose those methods, and the file stays locked while the app runs. Back such a database up with the CLI while the app is closed.

@@ -29,6 +29,22 @@ use crate::live::TsfnSink;
 /// no-op (registry miss).
 static LIVE_ID: AtomicU64 = AtomicU64::new(0);
 
+/// The path that opens an in-memory database instead of a file (the same
+/// spelling SQLite uses). Every open with it creates a new, empty,
+/// independent database. A file literally named `:memory:` is still
+/// reachable through any other spelling of its path, e.g. `./:memory:`.
+const MEMORY_PATH: &str = ":memory:";
+
+/// Opens the core database `path` names: [`MEMORY_PATH`] for an in-memory
+/// database, a file path otherwise.
+fn open_core(path: &str) -> Result<CoreDatabase, NookError> {
+    if path == MEMORY_PATH {
+        CoreDatabase::open_in_memory()
+    } else {
+        CoreDatabase::open(path)
+    }
+}
+
 /// Mints the next opaque live-subscription id.
 fn next_live_id() -> String {
     format!("live-{}", LIVE_ID.fetch_add(1, Ordering::Relaxed))
@@ -272,10 +288,11 @@ pub struct LiveRegistration {
 
 #[napi]
 impl JsDatabase {
-    /// Opens the database at `path`, creating it if necessary.
+    /// Opens the database at `path`, creating it if necessary. `":memory:"`
+    /// opens a new in-memory database instead.
     #[napi(factory)]
     pub async fn open(path: String) -> napi::Result<Self> {
-        let db = tokio::task::spawn_blocking(move || CoreDatabase::open(&path))
+        let db = tokio::task::spawn_blocking(move || open_core(&path))
             .await
             .map_err(map_join_error)?
             .map_err(map_nook_error)?;
@@ -291,7 +308,8 @@ impl JsDatabase {
         })
     }
 
-    /// Opens the database at `path` and binds it to the compiled schema
+    /// Opens the database at `path` (or, for `":memory:"`, a new in-memory
+    /// database) and binds it to the compiled schema
     /// described by `schema_descriptor` (the JSON descriptor produced by the
     /// TS `s.*` DSL). Required for the typed ops
     /// (`insert`/`find`/`findOne`/`count`/`delete`).
@@ -304,7 +322,7 @@ impl JsDatabase {
     #[napi(factory)]
     pub async fn open_with_schema(path: String, schema_descriptor: String) -> napi::Result<Self> {
         let (db, schema) = tokio::task::spawn_blocking(move || {
-            let db = CoreDatabase::open(&path)?;
+            let db = open_core(&path)?;
             let schema = SchemaIr::compile(&schema_descriptor)?;
             sync_indexes(&db, &schema)?;
             Ok::<_, NookError>((db, schema))

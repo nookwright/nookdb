@@ -19,7 +19,7 @@ MCP clients start the server themselves as a child process and talk to it over s
 
 | Option | Description |
 | --- | --- |
-| `<db-path>` | An existing database file. A missing file is an error; it is never created. |
+| `<db-path>` | An existing database file. A missing file is an error; it is never created. The in-memory path `:memory:` is refused, since the server process would only see a new, empty database. |
 | `--schema <module>` | A module exporting `schema`, the object your app passes to `open(path, { schema })`. Recommended. |
 | `--write` | Also expose `insert`, `update` and `delete`. Requires `--schema`. |
 | `--max-results <n>` | Most documents one `find` call returns. Default `100`, at most `10000`. |

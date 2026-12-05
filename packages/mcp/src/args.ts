@@ -47,7 +47,7 @@ export const MAX_RESULTS_LIMIT = 10_000;
  * Parses the `nookdb-mcp` arguments (without the node and script paths).
  *
  * @throws {NookInvalidArgError} on unknown options, a missing or extra
- *   database path, or a bad `--max-results`.
+ *   database path, the in-memory path `:memory:`, or a bad `--max-results`.
  */
 export function parseServerArgs(argv: readonly string[]): ServerArgs {
   let parsed;
@@ -71,6 +71,13 @@ export function parseServerArgs(argv: readonly string[]): ServerArgs {
   const [dbPath, ...extra] = positionals;
   if (dbPath === undefined) {
     throw new NookInvalidArgError('missing the database path');
+  }
+  if (dbPath === ':memory:') {
+    // The server runs in its own process: an in-memory database there would
+    // be a new, empty one that no app can see or fill.
+    throw new NookInvalidArgError(
+      ':memory: is an in-memory database that would be new and empty in the server process; pass the path of a database file',
+    );
   }
   if (extra.length > 0) {
     throw new NookInvalidArgError(

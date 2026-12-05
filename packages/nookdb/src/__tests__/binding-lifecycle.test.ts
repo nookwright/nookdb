@@ -94,7 +94,7 @@ describe('close() and open transactions', () => {
 
 describe('close() and live()', () => {
   it('live() after close rejects with NookClosedError', async () => {
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     db.close();
     const lq = db.items.live();
     await expect(lq.ready()).rejects.toBeInstanceOf(NookClosedError);
@@ -102,7 +102,7 @@ describe('close() and live()', () => {
 
   it('live() racing close() either registers before close or rejects as closed', async () => {
     for (let i = 0; i < 10; i += 1) {
-      const db = await open(path, { schema });
+      const db = await open(':memory:', { schema });
       const lq = db.items.live();
       db.close();
       const outcome = await lq.ready().then(
@@ -120,7 +120,7 @@ describe('close() and live()', () => {
 
 describe('raw API guards', () => {
   it('rejects raw put and delete on a database opened with a schema', async () => {
-    const native = await rawBinding().Database.openWithSchema(path, toDescriptor(schema));
+    const native = await rawBinding().Database.openWithSchema(':memory:', toDescriptor(schema));
     try {
       const putErr = mapNativeError(
         await rejection(native.put('items', Buffer.from('k'), Buffer.from('v'))),
@@ -138,7 +138,7 @@ describe('raw API guards', () => {
   });
 
   it('rejects raw writes to the reserved _meta collection', async () => {
-    const db = await open(path);
+    const db = await open(':memory:');
     try {
       await expect(
         db.put('_meta', Buffer.from('applied_versions'), Buffer.from('[]')),
@@ -152,7 +152,7 @@ describe('raw API guards', () => {
   });
 
   it('listCollectionNames hides internal collections', async () => {
-    const db = await open(path);
+    const db = await open(':memory:');
     try {
       await db.put('users', Buffer.from('u1'), Buffer.from('x'));
       await db.migrateRun([1]);
@@ -165,7 +165,7 @@ describe('raw API guards', () => {
 
 describe('transaction reads with options', () => {
   it('applies sort and limit to tx.find, including uncommitted inserts', async () => {
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.items.insert({ n: 1 });
       await db.items.insert({ n: 5 });

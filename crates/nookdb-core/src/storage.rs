@@ -899,16 +899,13 @@ mod tests {
     use crate::database::Database;
     use crate::notify::ChangeOp;
 
-    fn fresh_db() -> (tempfile::TempDir, Database) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.db");
-        let db = Database::open(&path).unwrap();
-        (dir, db)
+    fn fresh_db() -> Database {
+        Database::open_in_memory().unwrap()
     }
 
     #[test]
     fn write_tx_records_put_as_insert_and_real_delete_as_delete() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let touched = db
             .write(|tx| {
                 tx.put("users", b"u1", b"Ali")?;
@@ -936,7 +933,7 @@ mod tests {
     // Method paths do not infer the higher-ranked `WriteTx` lifetime here.
     #[allow(clippy::redundant_closure_for_method_calls)]
     fn whole_table_operations_are_refused_inside_an_overlay() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         db.write(|tx| tx.put("c", b"k", b"v")).unwrap();
         let mut o = db.begin_overlay().unwrap();
         for result in [
@@ -954,7 +951,7 @@ mod tests {
 
     #[test]
     fn take_touched_drains_so_a_second_call_is_empty() {
-        let (_dir, db) = fresh_db();
+        let db = fresh_db();
         let (first, second) = db
             .write(|tx| {
                 tx.put("c", b"k", b"v")?;

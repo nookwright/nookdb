@@ -23,7 +23,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('open() returns a Database instance', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       expect(db).toBeInstanceOf(Database);
     } finally {
@@ -32,7 +32,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('put + get round-trips a value', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       await db.put('users', Buffer.from('u1'), Buffer.from('Ali'));
       const got = await db.get('users', Buffer.from('u1'));
@@ -44,7 +44,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('get returns null for a missing key', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       const got = await db.get('users', Buffer.from('missing'));
       expect(got).toBeNull();
@@ -54,7 +54,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('delete returns true when key existed, false otherwise', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       await db.put('c', Buffer.from('k'), Buffer.from('v'));
       const r1 = await db.delete('c', Buffer.from('k'));
@@ -67,7 +67,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('listCollection returns all entries for that collection', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       await db.put('users', Buffer.from('u1'), Buffer.from('Ali'));
       await db.put('users', Buffer.from('u2'), Buffer.from('Veli'));
@@ -88,7 +88,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('listCollection returns [] for an unknown collection', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       const entries = await db.listCollection('nope');
       expect(entries).toEqual([]);
@@ -119,7 +119,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('operations after close throw NookClosedError', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     db.close();
     await expect(db.put('c', Buffer.from('k'), Buffer.from('v'))).rejects.toBeInstanceOf(
       NookClosedError,
@@ -130,7 +130,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('empty collection name throws NookInvalidArgError', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       await expect(db.put('', Buffer.from('k'), Buffer.from('v'))).rejects.toBeInstanceOf(
         NookInvalidArgError,
@@ -141,7 +141,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('collection name with null byte throws NookInvalidArgError', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       await expect(
         db.put('bad\0name', Buffer.from('k'), Buffer.from('v')),
@@ -152,7 +152,7 @@ describe('Database (bytes API end-to-end)', () => {
   });
 
   it('handles binary values (non-UTF8 bytes) round-trip', async () => {
-    const db = await open(dbPath);
+    const db = await open(':memory:');
     try {
       const value = Buffer.from([0x00, 0xff, 0x42, 0x7f, 0x80]);
       await db.put('blobs', Buffer.from('b1'), value);

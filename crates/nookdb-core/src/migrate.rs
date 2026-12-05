@@ -44,8 +44,7 @@ pub struct MigrationStatus {
 /// ```
 /// use nookdb_core::Database;
 /// use nookdb_core::migrate::Runner;
-/// # let dir = tempfile::tempdir().unwrap();
-/// let db = Database::open(dir.path().join("m.db")).unwrap();
+/// let db = Database::open_in_memory().unwrap();
 /// let r = Runner::new(&db);
 /// assert_eq!(r.status().unwrap().current_version, 0);
 /// assert_eq!(r.list_pending(&[1, 2]).unwrap(), vec![1, 2]);
@@ -229,10 +228,8 @@ mod tests {
     use super::*;
     use crate::database::Database;
 
-    fn db() -> (tempfile::TempDir, Database) {
-        let d = tempfile::tempdir().unwrap();
-        let db = Database::open(d.path().join("t.db")).unwrap();
-        (d, db)
+    fn db() -> Database {
+        Database::open_in_memory().unwrap()
     }
 
     #[test]
@@ -244,7 +241,7 @@ mod tests {
 
     #[test]
     fn status_starts_at_zero_and_run_advances_version() {
-        let (_d, db) = db();
+        let db = db();
         let r = Runner::new(&db);
         assert_eq!(r.status().unwrap().current_version, 0);
         assert_eq!(r.list_applied().unwrap(), Vec::<u32>::new());
@@ -257,7 +254,7 @@ mod tests {
 
     #[test]
     fn plan_returns_pending_versions_in_ascending_order() {
-        let (_d, db) = db();
+        let db = db();
         let r = Runner::new(&db);
         assert_eq!(r.plan(&[3, 1, 2]).unwrap(), vec![1, 2, 3]);
         r.run(&[1, 2]).unwrap();
@@ -267,7 +264,7 @@ mod tests {
 
     #[test]
     fn plan_rejects_duplicates_zero_and_versions_below_the_applied_maximum() {
-        let (_d, db) = db();
+        let db = db();
         let r = Runner::new(&db);
         let msg = |e: NookError| {
             assert_eq!(e.kind(), crate::error::NookErrorKind::Migration);
@@ -282,7 +279,7 @@ mod tests {
 
     #[test]
     fn record_in_tx_is_atomic_with_the_transaction() {
-        let (_d, db) = db();
+        let db = db();
         let r = Runner::new(&db);
         let err = db
             .write(|tx| -> Result<(), NookError> {
@@ -306,7 +303,7 @@ mod tests {
 
     #[test]
     fn run_is_idempotent_for_already_applied_versions() {
-        let (_d, db) = db();
+        let db = db();
         let r = Runner::new(&db);
         r.run(&[1]).unwrap();
         r.run(&[1]).unwrap(); // no-op, no error

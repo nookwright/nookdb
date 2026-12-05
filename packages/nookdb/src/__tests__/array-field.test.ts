@@ -1,7 +1,4 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 import { open } from '../index.js';
 import { NookSchemaError } from '../errors.js';
@@ -15,15 +12,9 @@ const schema = {
   }),
 };
 
-function freshDb(): { path: string; dir: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'nookdb-array-'));
-  return { path: join(dir, 'app.db'), dir };
-}
-
 describe('s.array', () => {
   it('round-trips an array field through insert + find', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.notes.insert({ title: 'a', tags: ['rust', 'electron'] });
       const all = await db.notes.find();
@@ -31,33 +22,28 @@ describe('s.array', () => {
       expect(all[0]?.tags).toEqual(['rust', 'electron']);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('handles empty array', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.notes.insert({ title: 'b', tags: [] });
       const all = await db.notes.find();
       expect(all[0]?.tags).toEqual([]);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('rejects wrong item type (server-side validation)', async () => {
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
     try {
       await expect(
         db.notes.insert({ title: 'c', tags: [123] as never }),
       ).rejects.toThrow();
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -68,8 +54,7 @@ describe('s.array', () => {
         tags: s.array(s.enum(['a', 'b'])),
       }),
     };
-    const { path, dir } = freshDb();
-    const db = await open(path, { schema: enumSchema });
+    const db = await open(':memory:', { schema: enumSchema });
     try {
       await db.posts.insert({ tags: ['a', 'b', 'a'] });
       expect(await db.posts.find()).toHaveLength(1);
@@ -80,7 +65,6 @@ describe('s.array', () => {
       expect(await db.posts.find()).toHaveLength(1);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 

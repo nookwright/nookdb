@@ -9,8 +9,8 @@ use nookdb_core::{
     NookErrorKind, RestoreOptions,
 };
 
-fn source_db(dir: &std::path::Path) -> Database {
-    let db = Database::open(dir.join("src.db")).unwrap();
+fn source_db() -> Database {
+    let db = Database::open_in_memory().unwrap();
     db.write(|tx| {
         tx.put("c", b"k1", b"v1")?;
         tx.put("c", b"k2", b"v2")?;
@@ -23,7 +23,7 @@ fn source_db(dir: &std::path::Path) -> Database {
 #[test]
 fn truncated_backup_file_is_rejected_as_corruption() {
     let dir = tempfile::tempdir().unwrap();
-    let src = source_db(dir.path());
+    let src = source_db();
     let snap = dir.path().join("snap.nbkp");
     backup_to_path(&src, &snap, None).unwrap();
 
@@ -33,7 +33,7 @@ fn truncated_backup_file_is_rejected_as_corruption() {
     for cut in [10, bytes.len() - 12, bytes.len() - 2] {
         let truncated = dir.path().join(format!("cut-{cut}.nbkp"));
         std::fs::write(&truncated, &bytes[..cut]).unwrap();
-        let dst = Database::open(dir.path().join(format!("dst-{cut}.db"))).unwrap();
+        let dst = Database::open_in_memory().unwrap();
         let err = restore_from_path(&dst, &truncated, RestoreOptions::default()).unwrap_err();
         assert_eq!(err.kind(), NookErrorKind::Corruption, "cut={cut}: {err}");
         let restored = dst.read(nookdb_core::ReadTx::list_entries_raw).unwrap();
@@ -47,7 +47,7 @@ fn truncated_backup_file_is_rejected_as_corruption() {
 #[test]
 fn oversized_length_field_is_rejected_before_allocating() {
     let dir = tempfile::tempdir().unwrap();
-    let src = source_db(dir.path());
+    let src = source_db();
     let snap = dir.path().join("snap.nbkp");
     backup_to_path(&src, &snap, None).unwrap();
 
@@ -57,7 +57,7 @@ fn oversized_length_field_is_rejected_before_allocating() {
     let crafted = dir.path().join("crafted.nbkp");
     std::fs::write(&crafted, &bytes).unwrap();
 
-    let dst = Database::open(dir.path().join("dst.db")).unwrap();
+    let dst = Database::open_in_memory().unwrap();
     let err = restore_from_path(&dst, &crafted, RestoreOptions::default()).unwrap_err();
     assert_eq!(err.kind(), NookErrorKind::Corruption, "{err}");
     assert!(err.to_string().contains("exceeds"), "{err}");
@@ -66,7 +66,7 @@ fn oversized_length_field_is_rejected_before_allocating() {
 #[test]
 fn failed_backup_removes_its_temporary_file() {
     let dir = tempfile::tempdir().unwrap();
-    let src = source_db(dir.path());
+    let src = source_db();
     // A directory at the destination makes the final rename fail after the
     // temporary file was fully written.
     let dest = dir.path().join("out.nbkp");
@@ -91,11 +91,11 @@ impl CommitObserver for Recorder {
 #[test]
 fn restore_dispatches_a_reset_for_every_affected_collection() {
     let dir = tempfile::tempdir().unwrap();
-    let src = source_db(dir.path());
+    let src = source_db();
     let snap = dir.path().join("snap.nbkp");
     backup_to_path(&src, &snap, None).unwrap();
 
-    let dst = Database::open(dir.path().join("dst.db")).unwrap();
+    let dst = Database::open_in_memory().unwrap();
     // `old` only exists in the target; overwriting must report it too.
     dst.write(|tx| tx.put("old", b"x", b"y")).unwrap();
     let rec = Arc::new(Recorder::default());

@@ -14,10 +14,8 @@ use nookdb_core::{Database, NookError, NookErrorKind, WriteTx};
 use proptest::prelude::*;
 use serde_json::json;
 
-fn fresh_db() -> (tempfile::TempDir, Database) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("t.db")).unwrap();
-    (dir, db)
+fn fresh_db() -> Database {
+    Database::open_in_memory().unwrap()
 }
 
 fn schema() -> SchemaIr {
@@ -45,7 +43,7 @@ impl CommitObserver for Spy {
 
 #[test]
 fn an_overlay_reads_its_own_writes_and_persists_nothing() {
-    let (_d, db) = fresh_db();
+    let db = fresh_db();
     db.write(|tx| tx.put("c", b"a", b"1")).unwrap();
     let mut o = db.begin_overlay().unwrap();
     o.apply(|tx| {
@@ -76,7 +74,7 @@ fn an_overlay_reads_its_own_writes_and_persists_nothing() {
 
 #[test]
 fn a_failed_apply_is_undone_and_earlier_applies_stay() {
-    let (_d, db) = fresh_db();
+    let db = fresh_db();
     let mut o = db.begin_overlay().unwrap();
     o.apply(|tx| tx.put("c", b"kept", b"1")).unwrap();
     let err = o
@@ -104,7 +102,7 @@ fn a_failed_apply_is_undone_and_earlier_applies_stay() {
 
 #[test]
 fn committing_a_current_overlay_writes_it_in_one_transaction() {
-    let (_d, db) = fresh_db();
+    let db = fresh_db();
     let ir = schema();
     let c = Collection::new(&db, &ir, "u").unwrap();
     c.insert(&json!({"id":"1","email":"a@x","n":1})).unwrap();
@@ -142,7 +140,7 @@ fn committing_a_current_overlay_writes_it_in_one_transaction() {
 
 #[test]
 fn a_commit_after_the_snapshot_makes_the_overlay_stale_and_commit_replays() {
-    let (_d, db) = fresh_db();
+    let db = fresh_db();
     let mut o = db.begin_overlay().unwrap();
     o.apply(|tx| tx.put("c", b"mine", b"1")).unwrap();
     db.write(|tx| tx.put("c", b"theirs", b"2")).unwrap();
@@ -166,7 +164,7 @@ fn a_commit_after_the_snapshot_makes_the_overlay_stale_and_commit_replays() {
 
 #[test]
 fn a_failed_replay_commits_nothing() {
-    let (_d, db) = fresh_db();
+    let db = fresh_db();
     let o = db.begin_overlay().unwrap();
     db.write(|tx| tx.put("c", b"other", b"1")).unwrap();
     let err = db
@@ -181,7 +179,7 @@ fn a_failed_replay_commits_nothing() {
 
 #[test]
 fn an_open_overlay_does_not_block_other_writers() {
-    let (_d, db) = fresh_db();
+    let db = fresh_db();
     let _o = db.begin_overlay().unwrap();
     // Would deadlock if the overlay held the writer slot.
     db.write(|tx| tx.put("c", b"k", b"v")).unwrap();
@@ -247,7 +245,7 @@ proptest! {
         seed in proptest::collection::vec(op_strategy(), 0..16),
         ops in proptest::collection::vec(op_strategy(), 1..24),
     ) {
-        let (_d, db) = fresh_db();
+        let db = fresh_db();
         db.write(|tx| { for op in &seed { run(tx, op)?; } Ok(()) }).unwrap();
 
         let (want_results, want_view) = db
@@ -283,7 +281,7 @@ proptest! {
         ns in proptest::collection::vec(0u32..6, 1..12),
         bump in 0u32..6,
     ) {
-        let (_d, db) = fresh_db();
+        let db = fresh_db();
         let ir = schema();
         let c = Collection::new(&db, &ir, "u").unwrap();
         c.insert(&json!({"id":"seed","email":"seed@x","n":3})).unwrap();

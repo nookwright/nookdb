@@ -24,13 +24,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"                            # schema_hash digest (SHA-256)
 arbitrary = { version = "1", optional = true }
-tempfile = { version = "3", optional = true }
 
 [features]
 # Exposes the shared fuzz harnesses (`nookdb_core::fuzzing`), used by the
 # cargo-fuzz targets in `fuzz/` and by `tests/fuzz_smoke.rs`. Not part of the
 # public API.
-fuzzing = ["dep:arbitrary", "dep:tempfile"]
+fuzzing = ["dep:arbitrary"]
 
 [dev-dependencies]
 tempfile = "3"

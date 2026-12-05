@@ -385,11 +385,10 @@ fn arb_filter(u: &mut Unstructured<'_>, depth: u32) -> ArbResult<Value> {
     Ok(Value::Object(map))
 }
 
-/// Owns a scratch database for [`FilterHarness::run`]. Every run happens
-/// inside a write transaction that is rolled back, so runs are independent
-/// and nothing reaches the disk.
+/// Owns a scratch in-memory database for [`FilterHarness::run`]. Every
+/// run happens inside a write transaction that is rolled back, so runs are
+/// independent.
 pub struct FilterHarness {
-    _dir: tempfile::TempDir,
     db: Database,
     schema: SchemaIr,
 }
@@ -403,14 +402,9 @@ impl Default for FilterHarness {
 impl FilterHarness {
     #[must_use]
     pub fn new() -> Self {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let db = Database::open(dir.path().join("fuzz-filter.db")).expect("open db");
+        let db = Database::open_in_memory().expect("open db");
         let schema = SchemaIr::compile(FILTER_SCHEMA).expect("filter schema compiles");
-        Self {
-            _dir: dir,
-            db,
-            schema,
-        }
+        Self { db, schema }
     }
 
     /// Inserts the case's documents, then runs `find`, `count` and `delete`
@@ -526,11 +520,10 @@ fn sorted_ids(docs: &[Value]) -> Vec<String> {
 /// The schema hash variant B restores against.
 const RESTORE_SCHEMA_HASH: [u8; 32] = [0x11; 32];
 
-/// Owns a scratch database for [`RestoreHarness::run`]. The database is
-/// emptied before each restore attempt that follows a successful one, so
-/// every run starts from the same state.
+/// Owns a scratch in-memory database for [`RestoreHarness::run`]. The
+/// database is emptied before each restore attempt that follows a
+/// successful one, so every run starts from the same state.
 pub struct RestoreHarness {
-    _dir: tempfile::TempDir,
     db: Database,
     dirty: AtomicBool,
 }
@@ -544,10 +537,8 @@ impl Default for RestoreHarness {
 impl RestoreHarness {
     #[must_use]
     pub fn new() -> Self {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let db = Database::open(dir.path().join("fuzz-restore.db")).expect("open db");
+        let db = Database::open_in_memory().expect("open db");
         Self {
-            _dir: dir,
             db,
             dirty: AtomicBool::new(false),
         }

@@ -50,9 +50,7 @@ describe('reactive E2E', () => {
         priority: s.number().int(),
       }),
     };
-    const dir = mkdtempSync(join(tmpdir(), 'nook-live-sort-'));
-    const path = join(dir, 'app.db');
-    const db = await open(path, { schema });
+    const db = await open(':memory:', { schema });
 
     // Insert out of order so sorting is genuinely exercised.
     await db.tasks.insert({ title: 'c', priority: 3 });

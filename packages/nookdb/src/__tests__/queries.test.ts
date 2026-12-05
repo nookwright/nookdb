@@ -1,7 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 
 import { NookConflictError, NookInvalidArgError, open, s, toDescriptor } from '../index.js';
 import type { Filter } from '../index.js';
@@ -68,12 +65,8 @@ const rows: Omit<Post, 'id'>[] = [
   },
 ];
 
-const dirs: string[] = [];
-
 async function seeded() {
-  const dir = mkdtempSync(join(tmpdir(), 'nook-queries-'));
-  dirs.push(dir);
-  const db = await open(join(dir, 'app.db'), { schema });
+  const db = await open(':memory:', { schema });
   for (const [i, r] of rows.entries()) await db.posts.insert({ id: `p${i + 1}`, ...r });
   return db;
 }
@@ -81,10 +74,6 @@ async function seeded() {
 async function ids(p: Promise<Post[]>): Promise<string[]> {
   return (await p).map((d) => d.id);
 }
-
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-});
 
 describe('filter operators', () => {
   it('compares strings by code point and ISO dates in time order', async () => {

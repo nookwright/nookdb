@@ -35,8 +35,7 @@ impl EmitSink for RecordingSink {
 
 #[test]
 fn passive_observer_and_live_subscriber_both_receive_and_live_is_unchanged() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(dir.path().join("seam.db")).unwrap());
+    let db = Arc::new(Database::open_in_memory().unwrap());
     let schema = Arc::new(
         SchemaIr::compile(
             r#"{"u":{"idField":"id","fields":[

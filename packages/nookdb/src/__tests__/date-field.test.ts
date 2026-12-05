@@ -1,7 +1,4 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 import { open } from '../index.js';
 import { s } from '../schema/s.js';
@@ -26,8 +23,7 @@ describe('s.date() fields', () => {
   });
 
   it('read back as ISO-8601 strings', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'nookdb-date-'));
-    const db = await open(join(dir, 'app.db'), { schema });
+    const db = await open(':memory:', { schema });
     try {
       await db.events.insert({ id: 'e1', at: '2026-05-06T07:08:09.000Z' });
       const found = await db.events.find({ id: 'e1' });
@@ -40,7 +36,6 @@ describe('s.date() fields', () => {
       expect(new Date(ev.at).getTime()).toBe(Date.UTC(2026, 4, 6, 7, 8, 9));
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

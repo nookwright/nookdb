@@ -33,10 +33,8 @@ fn unique() -> SchemaIr {
     schema(r#"[{"field":"name","unique":true}]"#)
 }
 
-fn fresh() -> (tempfile::TempDir, Database) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("t.db")).unwrap();
-    (dir, db)
+fn fresh() -> Database {
+    Database::open_in_memory().unwrap()
 }
 
 /// Inserts `one`, `two`, `two` through the typed API under `s`.
@@ -62,7 +60,7 @@ fn pair(c: &str, f: &str) -> (String, String) {
 
 #[test]
 fn index_added_later_covers_existing_documents() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let before = plain();
     sync_indexes(&db, &before).unwrap();
     seed(&db, &before);
@@ -86,7 +84,7 @@ fn index_added_later_covers_existing_documents() {
 
 #[test]
 fn second_sync_with_the_same_schema_changes_nothing() {
-    let (_d, db) = fresh();
+    let db = fresh();
     seed(&db, &plain());
     let s = indexed();
     assert!(!sync_indexes(&db, &s).unwrap().is_noop());
@@ -95,7 +93,7 @@ fn second_sync_with_the_same_schema_changes_nothing() {
 
 #[test]
 fn unique_index_added_later_sees_existing_values() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let before = plain();
     sync_indexes(&db, &before).unwrap();
     let c = Collection::new(&db, &before, "t").unwrap();
@@ -112,7 +110,7 @@ fn unique_index_added_later_sees_existing_values() {
 
 #[test]
 fn unique_index_over_existing_duplicates_fails_and_changes_nothing() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let before = plain();
     sync_indexes(&db, &before).unwrap();
     seed(&db, &before); // "two" appears twice
@@ -136,7 +134,7 @@ fn unique_index_over_existing_duplicates_fails_and_changes_nothing() {
 
 #[test]
 fn turning_an_index_unique_checks_existing_values() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let s = indexed();
     sync_indexes(&db, &s).unwrap();
     seed(&db, &s);
@@ -150,7 +148,7 @@ fn turning_an_index_unique_checks_existing_values() {
 
 #[test]
 fn removed_index_leaves_no_entries_behind() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let s = indexed();
     sync_indexes(&db, &s).unwrap();
     seed(&db, &s);
@@ -168,7 +166,7 @@ fn removed_index_leaves_no_entries_behind() {
 
 #[test]
 fn index_removed_then_added_again_is_rebuilt() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let s = indexed();
     sync_indexes(&db, &s).unwrap();
     seed(&db, &s);
@@ -197,7 +195,7 @@ fn index_removed_then_added_again_is_rebuilt() {
 /// rebuild the index so it covers all of them.
 #[test]
 fn file_without_bookkeeping_is_rebuilt() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let p = plain();
     let c = Collection::new(&db, &p, "t").unwrap();
     c.insert(&json!({"id":"a","name":"one"})).unwrap();
@@ -217,7 +215,7 @@ fn file_without_bookkeeping_is_rebuilt() {
 /// They are indexed under `null`, the same way an insert would index them.
 #[test]
 fn documents_missing_the_field_are_indexed_as_null() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let old = SchemaIr::compile(
         r#"{"t":{"idField":"id","fields":[{"name":"id","type":"id"}],"indexes":[]}}"#,
     )
@@ -239,7 +237,7 @@ fn restore_drops_bookkeeping_so_the_next_sync_rebuilds() {
     let dir = tempfile::tempdir().unwrap();
     let s = indexed();
 
-    let src = Database::open(dir.path().join("src.db")).unwrap();
+    let src = Database::open_in_memory().unwrap();
     sync_indexes(&src, &s).unwrap();
     seed(&src, &s);
     let snap = dir.path().join("snap.nbkp");
@@ -247,7 +245,7 @@ fn restore_drops_bookkeeping_so_the_next_sync_rebuilds() {
 
     // The target already went through a sync, so it records the index as
     // built while holding no documents.
-    let dst = Database::open(dir.path().join("dst.db")).unwrap();
+    let dst = Database::open_in_memory().unwrap();
     sync_indexes(&dst, &s).unwrap();
     restore_from_path(&dst, &snap, RestoreOptions::default()).unwrap();
 
@@ -262,7 +260,7 @@ fn restore_drops_bookkeeping_so_the_next_sync_rebuilds() {
 
 #[test]
 fn collections_absent_from_the_schema_lose_their_indexes() {
-    let (_d, db) = fresh();
+    let db = fresh();
     let s = indexed();
     sync_indexes(&db, &s).unwrap();
     seed(&db, &s);

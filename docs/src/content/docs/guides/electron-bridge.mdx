@@ -143,6 +143,10 @@ A renderer's `update(filter, ops)` arrives as one `update` op: `filter` selects 
 
 A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb/electron/renderer`. Requests that are not well-formed (wrong field types, a filter that is not an object, a collection the schema does not declare) are refused with `NookInvalidArgError` before the authorizer is asked.
 
+## In-memory host
+
+`openHost(':memory:', { schema, authorizer })` opens a new in-memory database instead of a file. Renderers connect and work exactly as with a file, but nothing is written to disk and the data is gone when the host closes, which suits end-to-end tests and demos. See [Testing your app](/guides/testing/#electron-a-host-on-memory).
+
 ## Timeouts and closing
 
 - **Every renderer call has a timeout**, 30 seconds by default. A call the host does not answer in time rejects with `NookTimeoutError` (from `@nookdb/electron/renderer`). Change it with `connectNook({ schema, timeoutMs })`; `0` waits forever.

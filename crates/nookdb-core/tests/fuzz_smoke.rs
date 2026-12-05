@@ -168,14 +168,12 @@ fn write_restore_seeds() {
 
     let out = fuzz_dir().join("corpus").join("restore");
     fs::create_dir_all(&out).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-
-    let empty = Database::open(dir.path().join("empty.db")).unwrap();
+    let empty = Database::open_in_memory().unwrap();
     let mut buf = Vec::new();
     write_backup(&empty, &mut buf, None).unwrap();
     fs::write(out.join("empty.nbkp"), &buf).unwrap();
 
-    let db = Database::open(dir.path().join("docs.db")).unwrap();
+    let db = Database::open_in_memory().unwrap();
     db.write(|tx| {
         tx.put("users", b"1", br#"{"id":"1","name":"Al","role":"admin"}"#)?;
         tx.put("users", b"2", br#"{"id":"2","name":"Bo","role":"user"}"#)?;

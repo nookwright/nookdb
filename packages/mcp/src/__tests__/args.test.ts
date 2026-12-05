@@ -32,6 +32,7 @@ describe('parseServerArgs', () => {
     [['a.db', '--max-results', 'many'], /--max-results/],
     [['a.db', '--max-results', '0'], /--max-results/],
     [['a.db', '--bogus'], /bogus/],
+    [[':memory:'], /in-memory database .* database file/],
   ])('%j is a usage error', (argv, message) => {
     expect(() => parseServerArgs(argv)).toThrow(message);
   });
