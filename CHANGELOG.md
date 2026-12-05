@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **An index added to a collection that already held documents did not cover them.** Adding `.index('field')` or `.uniqueIndex('field')` to an existing collection left the stored documents out of the index until each was rewritten: an equality `find` or `count` on that field missed them, and a unique index accepted duplicates of their values. `open()` with a schema now brings the indexes in line before it returns: a newly declared index is built from the stored documents, an index the schema no longer declares is removed, and an index whose `unique` flag changed is rebuilt. When nothing changed this costs one small read.
+- **Opening with a new unique index over existing duplicates now fails clearly.** `open()` rejects with a `NookConflictError` naming the index, two of the documents and the shared value, and leaves the file unchanged, instead of opening with a unique index that does not hold.
+- **Indexes after `restore()`.** Restoring a backup emptied the secondary indexes until the next rewrite of each document. They are now rebuilt right after the restore when the database was opened with a schema, and on the next `open()` with a schema otherwise.
+
+The first open of an existing file with this version rebuilds every declared index once, since older files carry no record of which indexes are complete.
+
 ## [1.1.0] - 2026-05-30
 
 ### Added
