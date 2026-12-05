@@ -165,6 +165,17 @@ export type {
 } from './collection.js';
 export { idFieldOf, liveOneFilter, serializeUpdate } from './collection.js';
 export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter.js';
+export type {
+  AggregatePlan,
+  AggregateRow,
+  AggregateSortField,
+  AggregateSortKey,
+  AggregateSpec,
+  ExactAggregateSpec,
+  GroupableField,
+  NumberField,
+  OrderableField,
+} from './aggregate.js';
 export { LiveQuery, livePlaceholder } from './live.js';
 export type { LiveIdleValue, LiveKind, LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';

@@ -5,11 +5,15 @@ import {
   type LiveNative,
   NookError,
   RESERVED_COLLECTION_NAMES,
+  serializeAggregate,
   serializeUpdate,
   withDocumentIndex,
 } from 'nookdb/schema';
 import type {
+  AggregateRow,
+  AggregateSpec,
   Collection,
+  ExactAggregateSpec,
   CollectionBuilderLike,
   RelationsOf,
   Filter,
@@ -32,12 +36,12 @@ function serialize(options?: QueryOptions): string | undefined {
 
 /**
  * A collection as seen from a renderer: the main-process
- * {@link Collection} without `explain()`, which runs in the main process
- * only.
+ * {@link Collection} without `explain()` and `explainAggregate()`, which
+ * run in the main process only.
  */
 export type RemoteCollection<TDoc, TRel = Record<never, never>> = Omit<
   Collection<TDoc, TRel>,
-  'explain'
+  'explain' | 'explainAggregate'
 >;
 
 /**
@@ -117,6 +121,13 @@ export function makeRemoteCollection<TDoc>(
     async delete(filter: Filter<TDoc> = {}): Promise<number> {
       return rpc<number>(dispatcher, 'delete', collName, JSON.stringify(filter));
     },
+    async aggregate<const S extends AggregateSpec<TDoc>>(
+      spec: ExactAggregateSpec<S>,
+    ): Promise<AggregateRow<TDoc, S>[]> {
+      // The filter travels as the op's argument, the rest as its options.
+      const { filterJson, specJson } = serializeAggregate(spec);
+      return rpc<AggregateRow<TDoc, S>[]>(dispatcher, 'aggregate', collName, filterJson, specJson);
+    },
     async update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number> {
       // One request: the main process applies it in a single transaction.
       const argsJson = `{"filter":${JSON.stringify(filter)},"ops":${serializeUpdate(ops)}}`;
@@ -137,6 +148,19 @@ export function makeRemoteCollection<TDoc>(
     },
     liveCount(filter: Filter<TDoc> = {}): LiveQuery<TDoc, number> {
       return new LiveQuery<TDoc, number>(live, collName, filter, undefined, 'count');
+    },
+    liveAggregate<const S extends AggregateSpec<TDoc>>(
+      spec: ExactAggregateSpec<S>,
+    ): LiveQuery<TDoc, AggregateRow<TDoc, S>[]> {
+      const { specJson } = serializeAggregate(spec);
+      const filter = ((spec as { filter?: unknown }).filter ?? {}) as Record<string, unknown>;
+      return new LiveQuery<TDoc, AggregateRow<TDoc, S>[]>(
+        live,
+        collName,
+        filter,
+        specJson,
+        'aggregate',
+      );
     },
   };
   // The typed signatures (generic over `include`) are on `Collection`.

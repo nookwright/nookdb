@@ -6,6 +6,7 @@ import { runFindSuite } from './cases/find.bench.js';
 import { runCountSuite } from './cases/count.bench.js';
 import { runTransactionSuite } from './cases/transaction.bench.js';
 import { runLiveSuite } from './cases/live.bench.js';
+import { runAggregateSuite } from './cases/aggregate.bench.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS = join(HERE, '..', 'results.json');
@@ -26,15 +27,36 @@ function parseSeeds(): readonly number[] {
   return raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
 }
 
+const SUITES: Record<string, (seed: number) => Promise<SuiteResult>> = {
+  insert: runInsertSuite,
+  find: runFindSuite,
+  count: runCountSuite,
+  transaction: runTransactionSuite,
+  live: runLiveSuite,
+  aggregate: runAggregateSuite,
+};
+
+// NOOK_BENCH_CASES=aggregate,count runs only those cases. A partial run
+// prints its numbers but leaves results.json alone, so it never replaces
+// the full canonical run with a subset.
+function parseCases(): string[] | undefined {
+  const raw = process.env.NOOK_BENCH_CASES;
+  if (!raw) return undefined;
+  const cases = raw.split(',').map((c) => c.trim()).filter((c) => c.length > 0);
+  for (const c of cases) {
+    if (!(c in SUITES)) throw new Error(`unknown benchmark case '${c}' (cases: ${Object.keys(SUITES).join(', ')})`);
+  }
+  return cases;
+}
+
 async function main() {
   const seeds = parseSeeds();
+  const only = parseCases();
   const results: SuiteResult[] = [];
   for (const seed of seeds) {
-    results.push(await runInsertSuite(seed));
-    results.push(await runFindSuite(seed));
-    results.push(await runCountSuite(seed));
-    results.push(await runTransactionSuite(seed));
-    results.push(await runLiveSuite(seed));
+    for (const [name, run] of Object.entries(SUITES)) {
+      if (only === undefined || only.includes(name)) results.push(await run(seed));
+    }
   }
 
   const payload = {
@@ -43,8 +65,12 @@ async function main() {
     results,
   };
 
-  writeFileSync(RESULTS, JSON.stringify(payload, null, 2));
-  console.log(`\nWrote ${RESULTS}`);
+  if (only === undefined) {
+    writeFileSync(RESULTS, JSON.stringify(payload, null, 2));
+    console.log(`\nWrote ${RESULTS}`);
+  } else {
+    console.log(`\nPartial run (${only.join(', ')}): ${RESULTS} left unchanged.`);
+  }
 
   for (const s of results) {
     console.log(`\n## ${s.case} (seed=${s.seed})`);

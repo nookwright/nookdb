@@ -45,7 +45,7 @@ export const schema = {
 };
 ```
 
-With a schema, queries run in the database engine and use your indexes, `describe_schema` reports exact fields, constraints and indexes, and `explain` is available.
+With a schema, queries run in the database engine and use your indexes, `describe_schema` reports exact fields, constraints and indexes, and `explain` and `aggregate` are available.
 
 Without a schema the server still works, read-only: `describe_schema` reports field names and JSON types sampled from up to 50 stored documents per collection, and `find` / `count` read every document of the collection and evaluate the filter and sort in the server, with the same operators and rules as the engine. That is fine for app-sized data; pass `--schema` for large collections.
 
@@ -58,6 +58,7 @@ Without a schema the server still works, read-only: `describe_schema` reports fi
 | `find` | always | `collection`, `filter?`, `sort?`, `limit?`, `offset?` | `{ documents, returned, offset, limit, truncated, nextOffset? }` |
 | `count` | always | `collection`, `filter?` | `{ count }` |
 | `explain` | with `--schema` | same as `find` | `{ plan: { index, kind, sortedByIndex, residual, examined, returned } }` |
+| `aggregate` | with `--schema` | `collection`, `filter?`, `groupBy?`, `count?`, `sum?`, `avg?`, `min?`, `max?`, `sort?`, `limit?` | `{ rows, returned, truncated }` |
 | `insert` | with `--write` | `collection`, `documents` (1 to 100) | `{ inserted }` |
 | `update` | with `--write` | `collection`, `filter?`, `update`, `all?` | `{ matched }` |
 | `delete` | with `--write` | `collection`, `filter?`, `all?` | `{ deleted }` |
@@ -65,6 +66,7 @@ Without a schema the server still works, read-only: `describe_schema` reports fi
 - `filter` is a nookdb [query filter](/guides/queries/): `{ field: value }`, operators such as `$gte`, `$in`, `$startsWith`, `$contains`, and `$or` / `$and`.
 - `sort` is a list of `{ field, direction }`, highest priority first.
 - `find` returns at most `--max-results` documents per call, even when a larger `limit` is asked for. When more documents match, the response has `truncated: true` and `nextOffset` for the next page. Very large pages are also cut short to keep each response under about one megabyte.
+- `aggregate` runs an [aggregation](/guides/queries/#aggregations) in the core: one row per group, such as `{ status: 'paid', count: 12, sum: { total: 1234.5 } }`, or one row without `groupBy`. Field arguments take one name or a list; `sort` is a list of `{ key, direction }` where `key` is a group field, `count` or an output such as `sum.total`. It returns at most `--max-results` rows and sets `truncated` when more groups exist. It is read-only, so it is offered without `--write`.
 - `insert` runs in one transaction: if one document fails validation or hits a unique index, none is inserted. The id field and fields with defaults may be omitted.
 - `update` takes the [update operators](/guides/queries/#update) `$set`, `$unset`, `$inc`, `$push` and `$pull` (a plain object is shorthand for `$set`) and is atomic.
 - `update` and `delete` without a filter, or with an empty one, are refused unless the call also passes `all: true`.

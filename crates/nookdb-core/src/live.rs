@@ -9,9 +9,10 @@
 //! via the authoritative `Collection` query path, and emits a JSON
 //! envelope through `EmitSink` only when it differs from the last one
 //! the subscription delivered, so a commit that leaves a query's result
-//! unchanged emits nothing. A subscription is one of three [`LiveKind`]s:
+//! unchanged emits nothing. A subscription is one of four [`LiveKind`]s:
 //! the matching documents (`List`), the first match or `null` (`One`), or
-//! the number of matches (`Count`, computed without shipping documents). Coalescing is the natural consequence of
+//! the number of matches (`Count`, computed without shipping documents), or
+//! the rows of an aggregation (`Aggregate`). Coalescing is the natural consequence of
 //! draining the dirty set before recompute + the fresh MVCC read always
 //! observing the latest committed state.
 use std::collections::{BTreeSet, HashMap};
@@ -60,6 +61,10 @@ pub enum LiveKind {
     /// only decoded when the filter cannot be answered from the index or
     /// the id alone.
     Count,
+    /// The rows of an aggregation (see
+    /// [`AggregateSpec`](crate::collection::AggregateSpec)): a JSON array.
+    /// Registered with [`LiveEngine::register_aggregate`].
+    Aggregate,
 }
 
 impl LiveKind {
@@ -73,8 +78,11 @@ impl LiveKind {
             "list" => Ok(Self::List),
             "one" => Ok(Self::One),
             "count" => Ok(Self::Count),
+            "aggregate" => Ok(Self::Aggregate),
             other => Err(crate::error::NookError::InvalidArg {
-                msg: format!("unknown live query kind '{other}' (expected list, one or count)"),
+                msg: format!(
+                    "unknown live query kind '{other}' (expected list, one, count or aggregate)"
+                ),
             }),
         }
     }
@@ -86,6 +94,7 @@ impl LiveKind {
             Self::List => "list",
             Self::One => "one",
             Self::Count => "count",
+            Self::Aggregate => "aggregate",
         }
     }
 }
@@ -98,8 +107,11 @@ struct LiveSpec {
     filter: Value,
     options: crate::query::QueryOptions,
     /// The collections whose commits can change the result: the queried
-    /// one, plus the target of every included relation.
+    /// one, plus the target of every included relation. Filled in by
+    /// `register_spec`.
     watched: Vec<String>,
+    /// The aggregation of a [`LiveKind::Aggregate`] subscription.
+    aggregate: Option<Arc<crate::collection::AggregateSpec>>,
 }
 
 /// The collections a query on `collection` reads: `collection` itself and,
@@ -267,14 +279,53 @@ impl LiveEngine {
         options: crate::query::QueryOptions,
         sink: Arc<dyn EmitSink>,
     ) -> (SubId, String) {
+        self.register_spec(
+            &LiveSpec {
+                collection: collection.to_string(),
+                kind,
+                filter,
+                options,
+                watched: Vec::new(),
+                aggregate: None,
+            },
+            sink,
+        )
+    }
+
+    /// Registers a live aggregation ([`LiveKind::Aggregate`]): its value is
+    /// the rows of `spec`, recomputed on every commit that touches
+    /// `collection` and emitted only when they change. Returns the id and
+    /// the initial snapshot envelope, as [`register_kind`](Self::register_kind).
+    #[must_use]
+    pub fn register_aggregate(
+        &self,
+        collection: &str,
+        spec: crate::collection::AggregateSpec,
+        sink: Arc<dyn EmitSink>,
+    ) -> (SubId, String) {
+        self.register_spec(
+            &LiveSpec {
+                collection: collection.to_string(),
+                kind: LiveKind::Aggregate,
+                filter: Value::Null,
+                options: crate::query::QueryOptions::default(),
+                watched: Vec::new(),
+                aggregate: Some(Arc::new(spec)),
+            },
+            sink,
+        )
+    }
+
+    fn register_spec(&self, spec: &LiveSpec, sink: Arc<dyn EmitSink>) -> (SubId, String) {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let watched = watched_collections(&self.shared.schema, collection, kind, &options.include);
-        let spec = LiveSpec {
-            collection: collection.to_string(),
-            kind,
-            filter,
-            options,
-            watched,
+        let spec = &LiveSpec {
+            watched: watched_collections(
+                &self.shared.schema,
+                &spec.collection,
+                spec.kind,
+                &spec.options.include,
+            ),
+            ..spec.clone()
         };
         if let Ok(mut subs) = self.shared.subs.lock() {
             subs.insert(
@@ -288,7 +339,7 @@ impl LiveEngine {
                 },
             );
         }
-        let initial = recompute_envelope(&self.shared, &spec);
+        let initial = recompute_envelope(&self.shared, spec);
         #[cfg(test)]
         self.run_after_initial_snapshot_hook();
         let mut wake = false;
@@ -345,6 +396,15 @@ fn recompute_envelope(shared: &LiveShared, spec: &LiveSpec) -> String {
                 .find_one_json_with(&spec.filter, &spec.options)?
                 .unwrap_or_else(|| "null".to_string())),
             LiveKind::Count => Ok(coll.count_with(&spec.filter, &spec.options)?.to_string()),
+            LiveKind::Aggregate => spec.aggregate.as_ref().map_or_else(
+                || {
+                    Err(crate::error::NookError::InvalidArg {
+                        msg: "a live aggregate needs its aggregation; use register_aggregate"
+                            .to_string(),
+                    })
+                },
+                |agg| coll.aggregate_json(agg),
+            ),
         }
     };
     match catch_unwind(AssertUnwindSafe(run)) {
@@ -890,6 +950,57 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         let got = sink.0.lock().unwrap().clone();
         assert_eq!(got, vec![r#"{"ok":true,"value":2}"#.to_string()]);
+    }
+
+    #[test]
+    fn an_aggregate_subscription_emits_rows_only_when_they_change() {
+        let (db, ir) = setup();
+        crate::index::sync_indexes(&db, &ir).unwrap();
+        insert(
+            &db,
+            &ir,
+            &serde_json::json!({"id":"a1","role":"admin","n":2}),
+        );
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let sink = Arc::new(VecSink::default());
+        let spec = crate::collection::AggregateSpec::parse(
+            serde_json::json!({"role":"admin"}),
+            Some(r#"{"groupBy":"role","count":true,"sum":"n"}"#),
+        )
+        .unwrap();
+        let (_s, initial) = engine.register_aggregate("u", spec, sink.clone());
+        assert_eq!(
+            initial,
+            r#"{"ok":true,"value":[{"count":1,"role":"admin","sum":{"n":2}}]}"#
+        );
+        // Outside the filter: the rows do not change.
+        insert(
+            &db,
+            &ir,
+            &serde_json::json!({"id":"u1","role":"user","n":9}),
+        );
+        insert(&db, &ir, &serde_json::json!({"id":"a2","role":"admin"}));
+        wait_until(|| !sink.0.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        let got = sink.0.lock().unwrap().clone();
+        assert_eq!(
+            got,
+            vec![r#"{"ok":true,"value":[{"count":2,"role":"admin","sum":{"n":2}}]}"#.to_string()]
+        );
+    }
+
+    #[test]
+    fn an_invalid_aggregate_subscription_reports_the_error() {
+        let (db, ir) = setup();
+        let engine = LiveEngine::new(db, ir);
+        let spec = crate::collection::AggregateSpec::parse(
+            serde_json::json!({}),
+            Some(r#"{"sum":"role"}"#),
+        )
+        .unwrap();
+        let (_s, initial) = engine.register_aggregate("u", spec, Arc::new(VecSink::default()));
+        assert!(initial.contains(r#""ok":false"#), "{initial}");
+        assert!(initial.contains("[schema]"), "{initial}");
     }
 
     #[test]

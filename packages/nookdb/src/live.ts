@@ -40,8 +40,11 @@ import { mapNativeError, NookError } from './errors.js';
  * - `'one'`: the first match, or `null` (`collection.liveOne()`).
  * - `'count'`: the number of matches (`collection.liveCount()`); computed
  *   in the core, so no document crosses into JavaScript.
+ * - `'aggregate'`: the rows of an aggregation
+ *   (`collection.liveAggregate()`); its `optionsJson` carries the
+ *   aggregation (`{ groupBy, count, sum, … }`) instead of query options.
  */
-export type LiveKind = 'list' | 'one' | 'count';
+export type LiveKind = 'list' | 'one' | 'count' | 'aggregate';
 
 /** Native subscription surface (declared here so the proxy is unit-testable with a stub). */
 export interface LiveNative {
@@ -76,6 +79,7 @@ interface IterDriver<V> {
 function placeholderFor(kind: LiveKind): unknown {
   switch (kind) {
     case 'list':
+    case 'aggregate':
       return [];
     case 'one':
       return null;

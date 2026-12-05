@@ -13,7 +13,7 @@ npx -y @nookdb/mcp ./app.db --schema ./schema.mjs --write
 | Option | Description |
 | --- | --- |
 | `<db-path>` | An existing database file. It is never created. |
-| `--schema <module>` | A module exporting `schema` (the object your app passes to `open`). Enables typed queries in the core, `explain`, and exact schema details. |
+| `--schema <module>` | A module exporting `schema` (the object your app passes to `open`). Enables typed queries in the core, `explain`, `aggregate`, and exact schema details. |
 | `--write` | Also expose `insert`, `update` and `delete`. Needs `--schema`. |
 | `--max-results <n>` | Most documents one `find` call returns (default 100, at most 10000). |
 
@@ -41,6 +41,7 @@ The server speaks MCP over stdio, so MCP clients start it as a child process. A 
 | `find` | always | `filter`, `sort`, `limit`, `offset`. Capped at `--max-results`; the response says `truncated` and gives `nextOffset`. |
 | `count` | always | Number of documents matching a filter. |
 | `explain` | with `--schema` | The query plan: index used, scan kind, documents examined. |
+| `aggregate` | with `--schema` | Counts, sums, averages, minimums and maximums, overall or per group, computed in the engine. |
 | `insert` | with `--write` | 1 to 100 documents in one transaction. |
 | `update` | with `--write` | Update operators (`$set`, `$unset`, `$inc`, `$push`, `$pull`) on matching documents, atomically. |
 | `delete` | with `--write` | Deletes matching documents. |

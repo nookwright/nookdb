@@ -117,6 +117,8 @@ interface CollectionHandle {
   live(filter: Record<string, unknown>, options?: QueryOptions): LiveQueryHandle;
   liveOne(filter: Record<string, unknown>, options?: QueryOptions): LiveQueryHandle;
   liveCount(filter: Record<string, unknown>): LiveQueryHandle;
+  aggregate(spec: Record<string, unknown>): Promise<unknown[]>;
+  liveAggregate(spec: Record<string, unknown>): LiveQueryHandle;
 }
 
 /** The subset of LiveQuery<T, V> that Host depends on. */
@@ -144,6 +146,7 @@ function bridgeOp(
   docs?: Record<string, unknown>[],
   liveKind?: LiveKind,
   include?: IncludedRelation[],
+  aggregate?: Record<string, unknown>,
 ): BridgeOp {
   let op: BridgeOp;
   if (kind === 'insertMany') op = { collection, kind, docs: docs ?? [] };
@@ -153,6 +156,9 @@ function bridgeOp(
   if (options !== undefined && OPTION_OPS.has(kind)) op.options = options;
   if (kind === 'subscribe') op.liveKind = liveKind ?? 'list';
   if (include !== undefined && include.length > 0 && INCLUDE_OPS.has(kind)) op.include = include;
+  if (aggregate !== undefined && (kind === 'aggregate' || liveKind === 'aggregate')) {
+    op.aggregate = aggregate;
+  }
   return op;
 }
 
@@ -300,6 +306,7 @@ export class Host<TSchema extends SchemaShape> {
         req.docs,
         undefined,
         this.#includes(req.collection, req.options),
+        req.aggregate,
       );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
@@ -335,6 +342,7 @@ export class Host<TSchema extends SchemaShape> {
         undefined,
         req.liveKind,
         this.#includes(req.collection, req.options),
+        req.aggregate,
       );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
@@ -345,6 +353,9 @@ export class Host<TSchema extends SchemaShape> {
       }
       if (req.liveKind === 'one') lq = coll.liveOne(req.filter, req.options);
       else if (req.liveKind === 'count') lq = coll.liveCount(req.filter);
+      else if (req.liveKind === 'aggregate') {
+        lq = coll.liveAggregate({ ...op.aggregate, filter: req.filter });
+      }
       else lq = coll.live(req.filter, req.options);
 
       // The native registration is async: wait for the real initial snapshot,
@@ -469,6 +480,8 @@ export class Host<TSchema extends SchemaShape> {
         return coll.update(filter, op.update ?? {});
       case 'upsert':
         return coll.upsert(op.doc);
+      case 'aggregate':
+        return coll.aggregate({ ...op.aggregate, filter });
     }
   }
 

@@ -65,15 +65,27 @@ open.subscribe((n) => setBadge(n)); // n: number
 
 The count is computed in the core and only the number crosses into JavaScript: when an index (or the id) answers the whole filter, no document is even read. It emits only when the number changes, so editing a document without changing whether it matches emits nothing.
 
+## Aggregations: `liveAggregate`
+
+`liveAggregate(spec)` keeps the rows of an [aggregation](/guides/queries/#aggregations) up to date:
+
+```ts
+const totals = db.orders.liveAggregate({ groupBy: 'status', count: true, sum: 'total' });
+totals.subscribe((rows) => renderChart(rows)); // rows: { status, count, sum: { total } }[]
+```
+
+The aggregation is recomputed in the core on every commit to the collection, and only the rows cross into JavaScript. It emits only when the rows change, so a write that leaves every count and sum as it was emits nothing. The row type is inferred exactly as for `aggregate()`, and the framework helpers (`useLive`, `liveStore`, `createLive`) pass it through.
+
 ## Kinds and placeholders
 
-All three return a `LiveQuery<Doc, Value>` with the same `subscribe`, `for await`, `ready()` and `dispose()`. Only the value differs:
+All four return a `LiveQuery<Doc, Value>` with the same `subscribe`, `for await`, `ready()` and `dispose()`. Only the value differs:
 
 | Method               | Value          | Before the first snapshot |
 | -------------------- | -------------- | ------------------------- |
 | `live(filter?)`      | `Doc[]`        | `[]`                      |
 | `liveOne(idOrFilter)` | `Doc \| null` | `null`                    |
 | `liveCount(filter?)` | `number`       | `0`                       |
+| `liveAggregate(spec)` | `Row[]`       | `[]`                      |
 
 `lq.value` holds the placeholder until the first snapshot arrives. A real empty result, a real `null` and a real `0` look the same, so wait for `await lq.ready()` when the difference matters. `LiveQuery<Doc>` with one type argument is still a list query (`LiveQuery<Doc, Doc[]>`).
 

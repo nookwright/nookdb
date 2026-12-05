@@ -24,6 +24,12 @@ import {
 } from './collection.js';
 import type { Filter } from './filter.js';
 import type { IncludeKey, RelationsOf, WithIncluded } from './relations.js';
+import {
+  serializeAggregate,
+  type AggregateRow,
+  type AggregateSpec,
+  type ExactAggregateSpec,
+} from './aggregate.js';
 import { applyDefaults } from './schema/defaults.js';
 import type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
 
@@ -214,6 +220,10 @@ export interface TxCollection<TDoc, TRel = Record<never, never>> {
   ): Promise<WithIncluded<TDoc, TRel, I> | null>;
   findOne(filter?: Filter<TDoc>, options?: PlainOptions): Promise<TDoc | null>;
   count(filter?: Filter<TDoc>, options?: QueryOptions): Promise<number>;
+  /** {@link Collection.aggregate}, seeing the transaction's own writes. */
+  aggregate<const S extends AggregateSpec<TDoc>>(
+    spec: ExactAggregateSpec<S>,
+  ): Promise<AggregateRow<TDoc, S>[]>;
   delete(filter?: Filter<TDoc>): Promise<number>;
   update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number>;
   upsert(doc: Partial<TDoc>): Promise<UpsertResult>;
@@ -691,6 +701,18 @@ function makeTxCollection<TDoc>(
       } catch (err) {
         throw mapNativeError(err);
       }
+    },
+    async aggregate<const S extends AggregateSpec<TDoc>>(
+      spec: ExactAggregateSpec<S>,
+    ): Promise<AggregateRow<TDoc, S>[]> {
+      const { filterJson, specJson } = serializeAggregate(spec);
+      let rows: string;
+      try {
+        rows = await native.txAggregate(txHandle, collName, filterJson, specJson);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+      return JSON.parse(rows) as AggregateRow<TDoc, S>[];
     },
     async delete(filter: Filter<TDoc> = {}): Promise<number> {
       try {

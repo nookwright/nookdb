@@ -9,7 +9,7 @@ use napi::bindgen_prelude::Buffer;
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi::Status;
 use napi_derive::napi;
-use nookdb_core::collection::{Collection, UpsertOutcome};
+use nookdb_core::collection::{AggregateSpec, Collection, UpsertOutcome};
 use nookdb_core::index::sync_indexes;
 use nookdb_core::live::{LiveEngine, LiveKind, SubId};
 use nookdb_core::migrate::{is_reserved_collection, Runner};
@@ -1120,7 +1120,18 @@ impl JsDatabase {
                 msg: format!("invalid filter JSON: {e}"),
             })
         })?;
-        let opts = parse_options(options_json)?;
+        // A live aggregate carries its aggregation where other kinds carry
+        // their query options.
+        let aggregate = if kind == LiveKind::Aggregate {
+            Some(parse_aggregate_spec(&filter_json, options_json.as_deref())?)
+        } else {
+            None
+        };
+        let opts = if aggregate.is_some() {
+            nookdb_core::query::QueryOptions::default()
+        } else {
+            parse_options(options_json)?
+        };
         let sink = Arc::new(TsfnSink::new(on_emit));
         let sink_dyn: Arc<dyn nookdb_core::live::EmitSink> = sink.clone();
         // `register` computes the initial snapshot synchronously via
@@ -1128,7 +1139,10 @@ impl JsDatabase {
         // blocking pool like every other typed op so the async runtime
         // isn't stalled.
         let (engine, sub, initial) = tokio::task::spawn_blocking(move || {
-            let (sub, initial) = engine.register_kind(&collection, kind, filter, opts, sink_dyn);
+            let (sub, initial) = match aggregate {
+                Some(spec) => engine.register_aggregate(&collection, spec, sink_dyn),
+                None => engine.register_kind(&collection, kind, filter, opts, sink_dyn),
+            };
             (engine, sub, initial)
         })
         .await
@@ -1534,4 +1548,86 @@ fn value_to_json(v: serde_json::Value) -> napi::Result<String> {
 /// in practice and would saturate rather than wrap).
 fn clamp_count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+// ── Aggregations ───────────────────────────────────────────────────────────
+//
+// Every aggregation op takes the filter and the rest of the aggregation as
+// separate JSON strings (`specJson`: `{ groupBy, count, sum, avg, min, max,
+// sort, limit }`), the same split a live aggregate uses (`live(collection,
+// filterJson, specJson, onEmit, "aggregate")`).
+
+/// Builds a core [`AggregateSpec`] from the wire strings.
+fn parse_aggregate_spec(filter_json: &str, spec_json: Option<&str>) -> napi::Result<AggregateSpec> {
+    AggregateSpec::parse(parse_filter(filter_json)?, spec_json).map_err(map_nook_error)
+}
+
+#[napi]
+impl JsDatabase {
+    /// Runs an aggregation over `collection` and returns its rows as one
+    /// JSON array.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi]
+    pub async fn aggregate(
+        &self,
+        collection: String,
+        filter_json: String,
+        spec_json: String,
+    ) -> napi::Result<String> {
+        let (db, schema) = self.get_db_and_schema()?;
+        let spec = parse_aggregate_spec(&filter_json, Some(&spec_json))?;
+        tokio::task::spawn_blocking(move || {
+            let c = Collection::new(&db, &schema, &collection)?;
+            c.aggregate_json(&spec)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)
+    }
+
+    /// Runs an aggregation and returns how it was executed, as a JSON
+    /// string: `{ index, kind, residual, indexOnly, examined, groups,
+    /// returned }`.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi(js_name = "explainAggregate")]
+    pub async fn explain_aggregate(
+        &self,
+        collection: String,
+        filter_json: String,
+        spec_json: String,
+    ) -> napi::Result<String> {
+        let (db, schema) = self.get_db_and_schema()?;
+        let spec = parse_aggregate_spec(&filter_json, Some(&spec_json))?;
+        let explain = tokio::task::spawn_blocking(move || {
+            let c = Collection::new(&db, &schema, &collection)?;
+            c.explain_aggregate(&spec)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        value_to_json(explain.to_json())
+    }
+
+    /// `aggregate` as seen by the transaction `txHandle`, including its own
+    /// uncommitted writes.
+    ///
+    /// # Errors
+    ///
+    /// As `txFind`.
+    #[napi(js_name = "txAggregate")]
+    pub async fn tx_aggregate(
+        &self,
+        tx_handle: i64,
+        collection: String,
+        filter_json: String,
+        spec_json: String,
+    ) -> napi::Result<String> {
+        let spec = parse_aggregate_spec(&filter_json, Some(&spec_json))?;
+        self.with_session(tx_handle, move |s| {
+            s.read(&collection, |c, tx| c.aggregate_json_in_tx(tx, &spec))
+        })
+        .await
+    }
 }

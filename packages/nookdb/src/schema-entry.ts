@@ -40,7 +40,19 @@ export type {
   TxProxy,
 } from './database.js';
 export { idFieldOf, liveOneFilter, serializeUpdate } from './collection.js';
+export { serializeAggregate } from './aggregate.js';
 export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter.js';
+export type {
+  AggregatePlan,
+  AggregateRow,
+  AggregateSortField,
+  AggregateSortKey,
+  AggregateSpec,
+  ExactAggregateSpec,
+  GroupableField,
+  NumberField,
+  OrderableField,
+} from './aggregate.js';
 export type {
   Collection,
   CollectionBuilderLike,

@@ -17,8 +17,10 @@ use crate::schema::validate::validate_document;
 use crate::storage::{Entry, ReadTx, WriteTx};
 use crate::timestamps::Clock;
 
+mod aggregate;
 mod refs;
 mod replace;
+pub use aggregate::{AggregateExplain, AggregateSpec};
 pub use replace::UpsertOutcome;
 
 /// The storage view a query reads from: a committed snapshot

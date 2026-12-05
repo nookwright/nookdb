@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, expectTypeOf, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { LiveQuery, type LiveNative } from 'nookdb/schema';
+import { LiveQuery, type Collection, type LiveNative } from 'nookdb/schema';
 import { useLive } from '../index.js';
 
 afterEach(cleanup);
@@ -75,5 +75,42 @@ describe('useLive with non-list queries', () => {
     expect(screen.getByTestId('one').textContent).toBe('a');
     act(() => n.emit(null));
     expect(screen.getByTestId('one').textContent).toBe('none');
+  });
+
+  it('returns the typed rows of a live aggregate', async () => {
+    interface Order {
+      id: string;
+      status: 'paid' | 'open';
+      total: number;
+    }
+    const n = controlledNative([{ status: 'paid', count: 2, sum: { total: 9 } }]);
+    // The shape `db.orders` has; only `liveAggregate` is exercised.
+    const orders = {
+      liveAggregate: (spec: object) =>
+        new LiveQuery(n.native, 'orders', {}, JSON.stringify(spec), 'aggregate'),
+    } as unknown as Pick<Collection<Order>, 'liveAggregate'>;
+    function Totals(): React.ReactElement {
+      const rows = useLive(() =>
+        orders.liveAggregate({ groupBy: 'status', count: true, sum: 'total' }),
+      );
+      expectTypeOf(rows).toEqualTypeOf<
+        { status: 'paid' | 'open'; count: number; sum: { total: number } }[]
+      >();
+      return (
+        <div data-testid="rows">
+          {rows.map((r) => `${r.status}:${String(r.count)}:${String(r.sum.total)}`).join(',')}
+        </div>
+      );
+    }
+    render(<Totals />);
+    expect(screen.getByTestId('rows').textContent).toBe('');
+    expect((n.live.mock.calls[0] as unknown[] | undefined)?.[4]).toBe('aggregate');
+    await act(async () => {
+      n.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('rows').textContent).toBe('paid:2:9');
+    act(() => n.emit([{ status: 'paid', count: 3, sum: { total: 12 } }]));
+    expect(screen.getByTestId('rows').textContent).toBe('paid:3:12');
   });
 });

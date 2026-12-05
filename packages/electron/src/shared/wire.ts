@@ -28,7 +28,8 @@ export type QueryOp =
   | 'count'
   | 'delete'
   | 'update'
-  | 'upsert';
+  | 'upsert'
+  | 'aggregate';
 
 export type BridgeOpKind = QueryOp | 'subscribe';
 
@@ -46,6 +47,7 @@ export interface IncludedRelation {
  *
  * | kind         | filter | doc | docs | update | options    |
  * | ------------ | ------ | --- | ---- | ------ | ---------- |
+ * | `aggregate`  | yes    |     |      |        |            |
  * | `insert`     |        | yes |      |        |            |
  * | `insertMany` |        |     | yes  |        |            |
  * | `upsert`     |        | yes |      |        |            |
@@ -62,7 +64,9 @@ export interface IncludedRelation {
  * reveal documents of a collection it does not allow.
  * A `subscribe` also carries `liveKind`: `'list'` for `live()`, `'one'`
  * for `liveOne()` (an id is sent as a filter on the id field) and
- * `'count'` for `liveCount()` (never with options).
+ * `'count'` for `liveCount()` (never with options), `'aggregate'` for
+ * `liveAggregate()`. An `aggregate` op and an `'aggregate'` subscription
+ * carry the aggregation (everything but its filter) in `aggregate`.
  * A renderer `update(filter, ops)`, `upsert(doc)` and `insertMany(docs)`
  * each reach the host as one operation and run atomically in the main
  * process: an authorizer sees a whole `insertMany` batch at once and
@@ -96,6 +100,13 @@ export interface BridgeOp {
    * or `'count'` (`liveCount()`). Present for `subscribe` only.
    */
   liveKind?: LiveKind;
+  /**
+   * The aggregation of an `aggregate` op or an `'aggregate'` subscription,
+   * without its filter (which is in `filter`): `{ groupBy, count, sum,
+   * avg, min, max, sort, limit }` with field lists as arrays and `sort` as
+   * `[key, direction]` pairs. Present for those two only.
+   */
+  aggregate?: Record<string, unknown>;
 }
 
 /** The `[kind] message` convention mirrors NAPI's error mapping. */
@@ -118,6 +129,7 @@ export type Envelope =
        * for `update`, the filter for every other op.
        */
       argsJson: string;
+      /** Query options, or for `aggregate` the aggregation without its filter. */
       optionsJson?: string | undefined;
     }
   | {
@@ -126,8 +138,9 @@ export type Envelope =
       subscriptionId: string;
       collection: string;
       filterJson: string;
+      /** Query options, or for an `'aggregate'` query the aggregation without its filter. */
       optionsJson?: string | undefined;
-      /** `'one'` or `'count'`; absent for a list query. */
+      /** `'one'`, `'count'` or `'aggregate'`; absent for a list query. */
       liveKind?: LiveKind | undefined;
     }
   | { type: 'subscribe-cancel'; subscriptionId: string }

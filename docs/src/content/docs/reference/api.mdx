@@ -150,12 +150,40 @@ interface Collection<Doc, Rel> {
   find<I>(filter, options: { include: I, ... }): Promise<WithIncluded<Doc, Rel, I>[]>;
   count(filter?: Filter<Doc>, options?: QueryOptions): Promise<number>;
   explain(filter?: Filter<Doc>, options?: QueryOptions): Promise<QueryPlan>; // runs the query, reports the plan
+  aggregate<S extends AggregateSpec<Doc>>(spec: S): Promise<AggregateRow<Doc, S>[]>; // group, count, sum, avg, min, max
+  explainAggregate<S extends AggregateSpec<Doc>>(spec: S): Promise<AggregatePlan>;
   update(filter: Filter<Doc>, ops: UpdateOps<Doc>): Promise<number>;  // every match, atomic; returns matches
   upsert(doc: Partial<Doc>): Promise<'inserted' | 'replaced'>;        // insert, or replace the whole doc
   delete(filter?: Filter<Doc>): Promise<number>;                      // every match
   live(filter?: Filter<Doc>, options?: QueryOptions): LiveQuery<Doc>;            // Doc[]
   liveOne(idOrFilter: string | Filter<Doc>, options?: QueryOptions): LiveQuery<Doc, Doc | null>;
   liveCount(filter?: Filter<Doc>): LiveQuery<Doc, number>;
+  liveAggregate<S extends AggregateSpec<Doc>>(spec: S): LiveQuery<Doc, AggregateRow<Doc, S>[]>;
+}
+
+interface AggregateSpec<Doc> {
+  filter?: Filter<Doc>;
+  groupBy?: GroupableField<Doc> | readonly GroupableField<Doc>[];   // any field but arrays
+  count?: boolean;
+  sum?: NumberField<Doc> | readonly NumberField<Doc>[];
+  avg?: NumberField<Doc> | readonly NumberField<Doc>[];
+  min?: OrderableField<Doc> | readonly OrderableField<Doc>[];       // number, string, date
+  max?: OrderableField<Doc> | readonly OrderableField<Doc>[];
+  sort?: { [key in AggregateSortField<Doc>]?: 'asc' | 'desc' } | readonly AggregateSortKey<Doc>[];
+  limit?: number;
+}
+// AggregateRow<Doc, S>: the group fields (optional fields add null), then
+// count: number, sum: { [f]: number }, avg: { [f]: number | null },
+// min / max: { [f]: Doc[f] | null }, for what S asks for.
+
+interface AggregatePlan {
+  index: string | readonly string[] | null;
+  kind: 'id' | 'eq' | 'in' | 'range' | 'prefix' | 'ordered' | 'scan';
+  residual: boolean;
+  indexOnly: boolean;   // values read from index keys only, no document read
+  examined: number;     // documents read, or index entries when indexOnly
+  groups: number;
+  returned: number;
 }
 
 // { field: value }, { field: { $op: operand } }, { $or: [...] }, { $and: [...] },
@@ -199,16 +227,16 @@ s.collection(fields).timestamps(options?: {
 
 `insertMany` writes every document or none, in one durable commit. When it rejects, the error's `index` property is the position of the first failing document. See [Insert many](/guides/queries/#insert-many).
 
-`Filter`, `FieldOperators` and `QueryPlan` are exported type names (`Filter` is simplified above). The operators, the sort rules, indexes and `explain` are in the [Queries guide](/guides/queries/).
+`Filter`, `FieldOperators`, `QueryPlan`, `AggregateSpec`, `AggregateRow`, `AggregatePlan`, `NumberField`, `OrderableField` and `GroupableField` are exported type names (`Filter` and `AggregateSpec` are simplified above). Aggregations are described in [Queries: Aggregations](/guides/queries/#aggregations). The operators, the sort rules, indexes and `explain` are in the [Queries guide](/guides/queries/).
 
 ## `LiveQuery<Doc, Value>`
 
-Returned by `collection.live(...)` (`Value` is `Doc[]`, the default), `collection.liveOne(...)` (`Doc | null`) and `collection.liveCount(...)` (`number`).
+Returned by `collection.live(...)` (`Value` is `Doc[]`, the default), `collection.liveOne(...)` (`Doc | null`), `collection.liveCount(...)` (`number`) and `collection.liveAggregate(...)` (the rows).
 
 ```ts
 class LiveQuery<Doc, Value = Doc[]> {
   readonly value: Value;                                          // [] / null / 0 until the first snapshot
-  readonly kind: 'list' | 'one' | 'count';
+  readonly kind: 'list' | 'one' | 'count' | 'aggregate';
   ready(): Promise<void>;                                         // resolves once the first snapshot is in
   subscribe(next: (value: Value) => void, onError?: (e: NookError) => void): () => void;
   [Symbol.asyncIterator](): AsyncIterator<Value>;

@@ -335,7 +335,8 @@ function instructions(mode: 'typed' | 'raw', writable: boolean, maxResults: numb
     );
   } else {
     lines.push(
-      'Queries run in the database engine with its indexes; explain shows how a query runs.',
+      'Queries run in the database engine with its indexes; explain shows how a query runs. ' +
+        'For counts, sums, averages, minimums or maximums (overall or per group), use aggregate instead of fetching documents.',
     );
   }
   lines.push(
@@ -505,7 +506,7 @@ export async function createNookMcpServer(options: NookMcpServerOptions): Promis
   );
 
   if (typedDb !== undefined) {
-    registerTypedTools(server, typedDb, requireCollection, readOnly, writable);
+    registerTypedTools(server, typedDb, requireCollection, readOnly, writable, maxResults);
   }
 
   let closed = false;
@@ -531,6 +532,7 @@ function registerTypedTools(
   requireCollection: (name: string) => Promise<void>,
   readOnly: { readOnlyHint: true; openWorldHint: false },
   writable: boolean,
+  maxResults: number,
 ): void {
   const coll = (name: string): Collection<unknown> =>
     (db as unknown as Record<string, Collection<unknown>>)[name]!;
@@ -560,6 +562,80 @@ function registerTypedTools(
         if (offset !== undefined) options.offset = offset;
         const plan = await coll(collection).explain((filter ?? {}) as Filter<unknown>, options);
         return { collection, plan };
+      }),
+  );
+
+  const fieldsArg = (what: string) =>
+    z
+      .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+      .optional()
+      .describe(what);
+
+  server.registerTool(
+    'aggregate',
+    {
+      title: 'Aggregate documents',
+      description:
+        'Computes summaries in the database engine instead of returning documents: groups the documents matching a filter by groupBy fields and returns one row per group, ' +
+        'e.g. { "status": "paid", "count": 12, "sum": { "total": 1234.5 }, "avg": { "total": 102.9 }, "min": { "createdAt": "..." }, "max": { "createdAt": "..." } }. ' +
+        'Without groupBy it returns exactly one row over all matching documents. Missing and null values are skipped; sum of no values is 0, avg/min/max of no values are null. ' +
+        `Rows are ordered by the group values unless sort is given; at most ${String(maxResults)} rows are returned per call. ` +
+        'Prefer this over find when the question is "how many", "how much" or "per what".',
+      inputSchema: {
+        collection: collectionArg,
+        filter: filterArg,
+        groupBy: fieldsArg('Field or fields to group by (not array fields). Omit for one row over everything.'),
+        count: z.boolean().optional().describe('Count the documents of each group.'),
+        sum: fieldsArg('Number field(s) to sum.'),
+        avg: fieldsArg('Number field(s) to average.'),
+        min: fieldsArg('Number, string or date field(s) to take the smallest value of.'),
+        max: fieldsArg('Number, string or date field(s) to take the largest value of.'),
+        sort: z
+          .array(
+            z.object({
+              key: z
+                .string()
+                .min(1)
+                .describe('A groupBy field, "count", or an output such as "sum.total".'),
+              direction: z.enum(['asc', 'desc']).default('asc'),
+            }),
+          )
+          .max(8)
+          .optional()
+          .describe('Order of the rows, e.g. [{ "key": "sum.total", "direction": "desc" }].'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe(`Most rows to return (default and maximum ${String(maxResults)}).`),
+      },
+      annotations: readOnly,
+    },
+    ({ collection, filter, groupBy, count, sum, avg, min, max, sort, limit }) =>
+      guard(async () => {
+        await requireCollection(collection);
+        const pageSize = Math.min(limit ?? maxResults, maxResults);
+        const spec: Record<string, unknown> = { filter: filter ?? {}, limit: pageSize + 1 };
+        if (groupBy !== undefined) spec.groupBy = groupBy;
+        if (count !== undefined) spec.count = count;
+        if (sum !== undefined) spec.sum = sum;
+        if (avg !== undefined) spec.avg = avg;
+        if (min !== undefined) spec.min = min;
+        if (max !== undefined) spec.max = max;
+        if (sort !== undefined) spec.sort = sort.map(({ key, direction }) => [key, direction]);
+        const rows = await coll(collection).aggregate(spec as never);
+        const truncated = rows.length > pageSize;
+        const result: Record<string, unknown> = {
+          collection,
+          rows: rows.slice(0, pageSize),
+          returned: Math.min(rows.length, pageSize),
+          truncated,
+        };
+        if (truncated) {
+          result.note = `More than ${String(pageSize)} groups match; narrow the filter, sort the rows or group by fewer fields.`;
+        }
+        return result;
       }),
   );
 

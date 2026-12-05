@@ -20,6 +20,7 @@ const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'delete',
   'update',
   'upsert',
+  'aggregate',
 ]);
 
 export type ParsedRequest =
@@ -39,6 +40,8 @@ export type ParsedRequest =
       /** The update operators (or plain patch) for `update`; otherwise undefined. */
       update: Record<string, unknown> | undefined;
       options: QueryOptions | undefined;
+      /** The aggregation (without its filter) of an `aggregate`; otherwise undefined. */
+      aggregate: Record<string, unknown> | undefined;
     }
   | {
       kind: 'subscribe';
@@ -48,6 +51,8 @@ export type ParsedRequest =
       filter: Record<string, unknown>;
       options: QueryOptions | undefined;
       liveKind: LiveKind;
+      /** The aggregation (without its filter) of an `'aggregate'` query; otherwise undefined. */
+      aggregate: Record<string, unknown> | undefined;
     }
   | { kind: 'cancel'; subscriptionId: string }
   /** A host-to-renderer envelope type; never sent by a well-behaved renderer. */
@@ -100,7 +105,21 @@ function optionsJson(env: Record<string, unknown>): QueryOptions | undefined {
   return objectJson(env, 'optionsJson', 'options') as QueryOptions;
 }
 
-const LIVE_KINDS: ReadonlySet<string> = new Set<LiveKind>(['list', 'one', 'count']);
+const LIVE_KINDS: ReadonlySet<string> = new Set<LiveKind>(['list', 'one', 'count', 'aggregate']);
+
+/**
+ * The aggregation carried in `optionsJson` by an `aggregate` op or an
+ * `'aggregate'` subscription: a JSON object (its fields are checked by the
+ * core).
+ */
+function aggregationJson(env: Record<string, unknown>): Record<string, unknown> {
+  if (env.optionsJson === undefined) throw new Invalid('an aggregation needs its spec in optionsJson');
+  const spec = objectJson(env, 'optionsJson', 'the aggregation');
+  if (Object.hasOwn(spec, 'filter')) {
+    throw new Invalid("the aggregation's filter belongs in the filter argument");
+  }
+  return spec;
+}
 
 /** The `liveKind` of a `subscribe` (absent means `'list'`). */
 function liveKindOf(env: Record<string, unknown>): LiveKind {
@@ -145,6 +164,20 @@ export function parseRequest(raw: unknown): ParsedRequest {
             docs: undefined,
             update,
             options: optionsJson(raw),
+            aggregate: undefined,
+          };
+        }
+        if (op === 'aggregate') {
+          return {
+            kind: 'query',
+            id: reqId,
+            collection,
+            op,
+            payload: objectJson(raw, 'argsJson', 'the filter'),
+            docs: undefined,
+            update: undefined,
+            options: undefined,
+            aggregate: aggregationJson(raw),
           };
         }
         if (op === 'insertMany') {
@@ -157,6 +190,7 @@ export function parseRequest(raw: unknown): ParsedRequest {
             docs: documentsJson(raw, 'argsJson'),
             update: undefined,
             options: optionsJson(raw),
+            aggregate: undefined,
           };
         }
         const payload = objectJson(
@@ -173,11 +207,13 @@ export function parseRequest(raw: unknown): ParsedRequest {
           docs: undefined,
           update: undefined,
           options: optionsJson(raw),
+          aggregate: undefined,
         };
       }
       case 'subscribe': {
         const liveKind = liveKindOf(raw);
-        const options = optionsJson(raw);
+        const aggregate = liveKind === 'aggregate' ? aggregationJson(raw) : undefined;
+        const options = liveKind === 'aggregate' ? undefined : optionsJson(raw);
         if (liveKind === 'count' && options !== undefined) {
           throw new Invalid('a count subscription takes no options');
         }
@@ -189,6 +225,7 @@ export function parseRequest(raw: unknown): ParsedRequest {
           filter: objectJson(raw, 'filterJson', 'the filter'),
           options,
           liveKind,
+          aggregate,
         };
       }
       case 'subscribe-cancel':

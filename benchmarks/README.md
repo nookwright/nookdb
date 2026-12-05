@@ -20,6 +20,7 @@ The runner writes `results.json` and prints a Markdown-friendly summary.
 | `count` | Count under a filter |
 | `transaction` | Read-modify-write loop of 100 docs: one commit per op, and inside one `db.transaction` |
 | `live` | One insert, then wait for the live query's emission (nookdb only) |
+| `aggregate` | `GROUP BY` count on an indexed field, count + sum + avg per customer (every row), filtered sum per year |
 
 Each case runs across seed sizes of 1k / 10k / 100k rows.
 
@@ -29,6 +30,14 @@ Each case runs across seed sizes of 1k / 10k / 100k rows.
 - `tinybench` orchestrates each `Bench`; we report `hz` (operations/second) and `meanMs` (milliseconds per operation; tinybench 2.x already reports `mean` in ms).
 - Numbers are advisory: they come from whichever machine ran the suite (recorded in `results.json`). No CI job runs the benchmarks yet. The docs landing page reads the 1k-seed rows from the committed `results.json`.
 - Build the native binding in release mode (`pnpm --filter @nookdb/binding build`) before running, so the numbers reflect what ships on npm.
+
+## Running some cases
+
+`NOOK_BENCH_CASES` runs only the listed cases. A partial run prints its numbers and leaves `results.json` unchanged:
+
+```bash
+NOOK_BENCH_CASES=aggregate NOOK_BENCH_SEEDS=10000 pnpm --filter @nookdb/benchmarks run run
+```
 
 ## Seed sizes
 

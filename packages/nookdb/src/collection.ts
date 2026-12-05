@@ -35,6 +35,13 @@ import {
   withDocumentIndex,
 } from './errors.js';
 import type { Filter, QueryPlan } from './filter.js';
+import {
+  serializeAggregate,
+  type AggregatePlan,
+  type AggregateRow,
+  type AggregateSpec,
+  type ExactAggregateSpec,
+} from './aggregate.js';
 import { applyDefaults } from './schema/defaults.js';
 import { LiveQuery, type LiveNative } from './live.js';
 import type { IncludeKey, WithIncluded } from './relations.js';
@@ -238,6 +245,9 @@ export interface NativeSchemaDatabase extends LiveNative {
   findOne(collection: string, filterJson: string, optionsJson?: string): Promise<string | null>;
   count(collection: string, filterJson: string, optionsJson?: string): Promise<number>;
   explain(collection: string, filterJson: string, optionsJson?: string): Promise<string>;
+  /** Resolves to the rows of an aggregation as one JSON array. */
+  aggregate(collection: string, filterJson: string, specJson: string): Promise<string>;
+  explainAggregate(collection: string, filterJson: string, specJson: string): Promise<string>;
   deleteMany(collection: string, filterJson: string): Promise<number>;
   update(collection: string, filterJson: string, opsJson: string): Promise<number>;
   upsert(collection: string, docJson: string): Promise<string>;
@@ -270,6 +280,12 @@ export interface NativeSchemaDatabase extends LiveNative {
     filterJson: string,
     optionsJson?: string,
   ): Promise<number>;
+  txAggregate(
+    txHandle: number,
+    collection: string,
+    filterJson: string,
+    specJson: string,
+  ): Promise<string>;
   txDeleteMany(txHandle: number, collection: string, filterJson: string): Promise<number>;
   txUpdate(
     txHandle: number,
@@ -375,6 +391,28 @@ export interface Collection<TDoc, TRel = Record<never, never>> {
    * how many documents were read. See {@link QueryPlan}.
    */
   explain(filter?: Filter<TDoc>, options?: QueryOptions): Promise<QueryPlan>;
+  /**
+   * Groups the documents matching `spec.filter` by `spec.groupBy` and
+   * computes `count`, `sum`, `avg`, `min` and `max` per group, in the
+   * core: no document is sent to JavaScript, only the rows. The row type
+   * is inferred from the schema and the spec. Missing and `null` values
+   * are skipped; see {@link AggregateSpec} for the details.
+   *
+   * @throws {NookSchemaError} when a field is unknown or has a type its
+   *   operator does not accept (e.g. `sum` of a string field).
+   * @throws {NookInvalidArgError} when the spec is malformed.
+   */
+  aggregate<const S extends AggregateSpec<TDoc>>(
+    spec: ExactAggregateSpec<S>,
+  ): Promise<AggregateRow<TDoc, S>[]>;
+  /**
+   * Runs `aggregate(spec)` and reports how it was executed: which index
+   * was read, and whether the values came from the index alone. See
+   * {@link AggregatePlan}.
+   */
+  explainAggregate<const S extends AggregateSpec<TDoc>>(
+    spec: ExactAggregateSpec<S>,
+  ): Promise<AggregatePlan>;
   /** Deletes every document matching `filter`, returning the count removed. */
   delete(filter?: Filter<TDoc>): Promise<number>;
   /**
@@ -429,6 +467,15 @@ export interface Collection<TDoc, TRel = Record<never, never>> {
    * real zero.
    */
   liveCount(filter?: Filter<TDoc>): LiveQuery<TDoc, number>;
+  /**
+   * Opens a live aggregation: its value is the rows of `aggregate(spec)`,
+   * recomputed in the core on every commit to the collection and emitted
+   * only when the rows change. Its value is `[]` before the first
+   * snapshot; `ready()` tells the placeholder from a real result.
+   */
+  liveAggregate<const S extends AggregateSpec<TDoc>>(
+    spec: ExactAggregateSpec<S>,
+  ): LiveQuery<TDoc, AggregateRow<TDoc, S>[]>;
 }
 
 /**
@@ -578,6 +625,32 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
       return JSON.parse(plan) as QueryPlan;
     },
 
+    async aggregate<const S extends AggregateSpec<TDoc>>(
+      spec: ExactAggregateSpec<S>,
+    ): Promise<AggregateRow<TDoc, S>[]> {
+      const { filterJson, specJson } = serializeAggregate(spec);
+      let rows: string;
+      try {
+        rows = await native.aggregate(collName, filterJson, specJson);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+      return JSON.parse(rows) as AggregateRow<TDoc, S>[];
+    },
+
+    async explainAggregate<const S extends AggregateSpec<TDoc>>(
+      spec: ExactAggregateSpec<S>,
+    ): Promise<AggregatePlan> {
+      const { filterJson, specJson } = serializeAggregate(spec);
+      let plan: string;
+      try {
+        plan = await native.explainAggregate(collName, filterJson, specJson);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+      return JSON.parse(plan) as AggregatePlan;
+    },
+
     async delete(filter: Filter<TDoc> = {}): Promise<number> {
       try {
         return await native.deleteMany(collName, JSON.stringify(filter));
@@ -623,6 +696,20 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
 
     liveCount(filter: Filter<TDoc> = {}): LiveQuery<TDoc, number> {
       return new LiveQuery<TDoc, number>(native, collName, filter, undefined, 'count');
+    },
+
+    liveAggregate<const S extends AggregateSpec<TDoc>>(
+      spec: ExactAggregateSpec<S>,
+    ): LiveQuery<TDoc, AggregateRow<TDoc, S>[]> {
+      const { specJson } = serializeAggregate(spec);
+      const filter = ((spec as { filter?: unknown }).filter ?? {}) as Record<string, unknown>;
+      return new LiveQuery<TDoc, AggregateRow<TDoc, S>[]>(
+        native,
+        collName,
+        filter,
+        specJson,
+        'aggregate',
+      );
     },
   };
   return impl as unknown as Collection<TDoc, TRel>;

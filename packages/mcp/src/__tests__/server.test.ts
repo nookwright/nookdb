@@ -103,6 +103,7 @@ describe('typed, read-only (default)', () => {
   it('lists only the read tools, each with a description and input schema', async () => {
     await connect({ schema });
     expect(await toolNames()).toEqual([
+      'aggregate',
       'count',
       'describe_schema',
       'explain',
@@ -203,6 +204,40 @@ describe('typed, read-only (default)', () => {
     expect(res.plan.returned).toBe(2);
   });
 
+  it('aggregate groups and summarizes in the engine', async () => {
+    await connect({ schema });
+    expect(
+      await ok('aggregate', {
+        collection: 'users',
+        filter: { age: { $gte: 18 } },
+        groupBy: 'role',
+        count: true,
+        avg: 'age',
+        max: ['age', 'name'],
+        sort: [{ key: 'avg.age', direction: 'desc' }],
+      }),
+    ).toEqual({
+      collection: 'users',
+      rows: [
+        { role: 'user', count: 2, avg: { age: 38.5 }, max: { age: 52, name: 'dee' } },
+        { role: 'admin', count: 2, avg: { age: 32.5 }, max: { age: 36, name: 'eve' } },
+      ],
+      returned: 2,
+      truncated: false,
+    });
+    const capped = await ok<{ rows: unknown[]; truncated: boolean; note?: string }>('aggregate', {
+      collection: 'users',
+      groupBy: 'name',
+      limit: 2,
+    });
+    expect(capped.rows).toEqual([{ name: 'ada' }, { name: 'bob' }]);
+    expect(capped.truncated).toBe(true);
+    expect(capped.note).toMatch(/More than 2 groups/);
+    expect(await fails('aggregate', { collection: 'users', sum: 'name' })).toMatch(
+      /^\[schema\].*number field/,
+    );
+  });
+
   it('describe_schema returns fields, constraints and indexes', async () => {
     await connect({ schema });
     const res = await ok<{
@@ -255,6 +290,7 @@ describe('write access', () => {
   it('adds insert, update and delete', async () => {
     await connect({ schema, write: true });
     expect(await toolNames()).toEqual([
+      'aggregate',
       'count',
       'delete',
       'describe_schema',
