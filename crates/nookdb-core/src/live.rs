@@ -768,7 +768,7 @@ mod tests {
 
     #[test]
     fn a_one_subscription_tracks_the_first_match_and_becomes_null_on_delete() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         insert(&db, &ir, &serde_json::json!({"id":"a","role":"admin"}));
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let sink = Arc::new(VecSink::default());
@@ -790,7 +790,7 @@ mod tests {
 
     #[test]
     fn a_one_subscription_honors_sort_and_ignores_changes_behind_the_first_match() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         insert(&db, &ir, &serde_json::json!({"id":"b","role":"user","n":2}));
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let sink = Arc::new(VecSink::default());
@@ -816,7 +816,7 @@ mod tests {
 
     #[test]
     fn a_one_subscription_with_no_match_starts_as_null() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let sink = Arc::new(VecSink::default());
         let (_s, initial) = engine.register_kind(
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn a_count_subscription_emits_a_number_only_when_the_count_changes() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         crate::index::sync_indexes(&db, &ir).unwrap();
         insert(&db, &ir, &serde_json::json!({"id":"a1","role":"admin"}));
         let engine = LiveEngine::new(db.clone(), ir.clone());
@@ -865,7 +865,7 @@ mod tests {
 
     #[test]
     fn a_count_subscription_does_not_decode_documents() {
-        let (_d, db, ir) = setup();
+        let (db, ir) = setup();
         let engine = LiveEngine::new(db.clone(), ir.clone());
         let count = Arc::new(VecSink::default());
         let (_c, initial) = engine.register_kind(
