@@ -49,7 +49,7 @@ All multi-byte integers are big-endian.
 
 - Default: target DB must be empty. Non-empty DB without `allowOverwrite: true` triggers `NookConflictError`.
 - With `allowOverwrite: true`: existing entries are cleared in the same write transaction that loads the backup. All-or-nothing.
-- Secondary indexes are NOT in the backup. After a restore the indexes will be rebuilt lazily by writes; if you need eager indexing, perform a follow-up scan (out of scope for v1).
+- Secondary indexes are NOT in the backup. A restore through a database opened with a schema rebuilds every declared index from the restored documents before it returns.
 
 ## Practical usage
 

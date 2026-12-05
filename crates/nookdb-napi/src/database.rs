@@ -407,6 +407,31 @@ impl JsDatabase {
         Ok(clamp_count(n))
     }
 
+    /// Runs `find(collection, filterJson, optionsJson)` and returns how it
+    /// was executed, as a JSON string:
+    /// `{ index, kind, sortedByIndex, residual, examined, returned }`.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi]
+    pub async fn explain(
+        &self,
+        collection: String,
+        filter_json: String,
+        options_json: Option<String>,
+    ) -> napi::Result<String> {
+        let (db, schema) = self.get_db_and_schema()?;
+        let filter = parse_filter(&filter_json)?;
+        let opts = parse_options(options_json)?;
+        let explain = tokio::task::spawn_blocking(move || {
+            let c = Collection::new(&db, &schema, &collection)?;
+            c.explain_with(&filter, &opts)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        value_to_json(explain.to_json())
+    }
+
     /// Deletes every document in `collection` matching `filter_json`,
     /// returning the number removed.
     ///

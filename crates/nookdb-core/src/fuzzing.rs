@@ -195,7 +195,8 @@ const FILTER_SCHEMA: &str = r#"{
     {"name":"f","type":"number","optional":true,"nullable":true},
     {"name":"flag","type":"boolean","optional":true},
     {"name":"tags","type":"array","optional":true,"items":{"type":"string"}}],
-    "indexes":[{"field":"role"},{"field":"n"},{"field":"name"}]},
+    "indexes":[{"field":"role"},{"field":"n"},{"field":"name"},{"fields":["role","n"]},
+      {"fields":["name","role"],"unique":false}]},
   "b": {"idField":"id","fields":[
     {"name":"id","type":"id"},
     {"name":"name","type":"string","max":12},
@@ -212,7 +213,20 @@ const FILTER_KEYS: &[&str] = &[
     "id", "name", "role", "n", "f", "flag", "tags", "missing", "$or", "$and",
 ];
 const OPERATORS: &[&str] = &[
-    "$ne", "$in", "$nin", "$gt", "$gte", "$lt", "$lte", "$exists", "$regex", "$eq", "plain",
+    "$ne",
+    "$in",
+    "$nin",
+    "$gt",
+    "$gte",
+    "$lt",
+    "$lte",
+    "$exists",
+    "$startsWith",
+    "$contains",
+    "$all",
+    "$regex",
+    "$eq",
+    "plain",
 ];
 
 /// One filter case: documents to insert, then a filter and query options.
@@ -248,7 +262,7 @@ impl FilterCase {
         let filter = if u.ratio(1, 16)? {
             arb_value(u, 0, FILTER_KEYS)?
         } else {
-            arb_filter(u)?
+            arb_filter(u, 0)?
         };
         let mut options = QueryOptions::default();
         for _ in 0..u.int_in_range(0usize..=2)? {
@@ -316,8 +330,25 @@ fn arb_filter_doc(u: &mut Unstructured<'_>) -> ArbResult<Value> {
     Ok(Value::Object(map))
 }
 
-fn arb_filter(u: &mut Unstructured<'_>) -> ArbResult<Value> {
+/// Item of the array field `tags`, mostly; sometimes any value.
+fn arb_item(u: &mut Unstructured<'_>, field: &str) -> ArbResult<Value> {
+    if field == "tags" && u.ratio(3, 4)? {
+        Ok(Value::String((*u.choose(&["a", "b", "c", "d"])?).into()))
+    } else {
+        arb_typed(u, field)
+    }
+}
+
+fn arb_filter(u: &mut Unstructured<'_>, depth: u32) -> ArbResult<Value> {
     let mut map = Map::new();
+    if depth < 2 && u.ratio(1, 4)? {
+        let op = if u.arbitrary()? { "$or" } else { "$and" };
+        let mut subs = Vec::new();
+        for _ in 0..u.int_in_range(0usize..=3)? {
+            subs.push(arb_filter(u, depth + 1)?);
+        }
+        map.insert(op.to_string(), Value::Array(subs));
+    }
     for _ in 0..u.int_in_range(0usize..=3)? {
         let field = arb_key(u, FILTER_KEYS)?;
         let cond = if u.ratio(1, 2)? {
@@ -327,15 +358,22 @@ fn arb_filter(u: &mut Unstructured<'_>) -> ArbResult<Value> {
             for _ in 0..u.int_in_range(1usize..=2)? {
                 let op: &str = u.choose(OPERATORS)?;
                 let operand = match op {
-                    "$in" | "$nin" if u.ratio(3, 4)? => {
+                    "$in" | "$nin" | "$all" if u.ratio(3, 4)? => {
                         let n = u.int_in_range(0usize..=3)?;
                         let mut items = Vec::with_capacity(n);
                         for _ in 0..n {
-                            items.push(arb_typed(u, &field)?);
+                            items.push(arb_item(u, &field)?);
                         }
                         Value::Array(items)
                     }
                     "$exists" if u.ratio(3, 4)? => Value::Bool(u.arbitrary()?),
+                    "$startsWith" if u.ratio(3, 4)? => {
+                        let s = arb_str(u)?;
+                        let cut = u.int_in_range(0usize..=s.chars().count())?;
+                        Value::String(s.chars().take(cut).collect())
+                    }
+                    "$gt" | "$gte" | "$lt" | "$lte" if u.ratio(1, 4)? => Value::String(arb_str(u)?),
+                    "$contains" => arb_item(u, &field)?,
                     _ => arb_typed(u, &field)?,
                 };
                 ops.insert(op.to_string(), operand);
@@ -412,6 +450,12 @@ impl FilterHarness {
                 (Ok(da), Ok(db)) => {
                     assert!(da.len() <= inserted);
                     assert_eq!(ca.as_ref().ok(), Some(&da.len()), "count != find length");
+                    let cb = b.count_in_tx(tx, &case.filter, &case.options);
+                    assert_eq!(cb.as_ref().ok(), Some(&db.len()), "count != find length");
+                    let plan = a
+                        .explain_in_tx(tx, &case.filter, &case.options)
+                        .expect("explain succeeds where find does");
+                    assert_eq!(plan.returned, da.len(), "explain disagrees with find");
                     let comparable = case.options.has_sort()
                         || (case.options.limit.is_none() && case.options.offset == 0);
                     if comparable {
@@ -679,7 +723,15 @@ fn arb_descriptor(u: &mut Unstructured<'_>) -> ArbResult<Value> {
             let mut idx = Vec::new();
             for _ in 0..u.int_in_range(0usize..=2)? {
                 let mut i = Map::new();
-                i.insert("field".into(), Value::String(arb_key(u, FIELD_NAMES)?));
+                if u.ratio(2, 3)? {
+                    i.insert("field".into(), Value::String(arb_key(u, FIELD_NAMES)?));
+                } else {
+                    let mut list = Vec::new();
+                    for _ in 0..u.int_in_range(0usize..=3)? {
+                        list.push(Value::String(arb_key(u, FIELD_NAMES)?));
+                    }
+                    i.insert("fields".into(), Value::Array(list));
+                }
                 if u.arbitrary()? {
                     i.insert("unique".into(), Value::Bool(u.arbitrary()?));
                 }
@@ -712,8 +764,13 @@ fn check_compile(text: &str) {
                 assert_ne!(name, "_meta");
                 assert!(c.field(&c.id_field).is_some());
                 for idx in &c.indexes {
-                    let f = c.field(&idx.field).expect("index field exists");
-                    assert!(!f.optional && !f.nullable);
+                    assert_ne!(idx.fields.len(), 0, "index lists no fields");
+                    for (i, name) in idx.fields.iter().enumerate() {
+                        assert!(!idx.fields[..i].contains(name), "repeated index field");
+                        let f = c.field(name).expect("index field exists");
+                        assert!(!f.optional && !f.nullable);
+                        assert!(!matches!(f.ty, crate::schema::ir::FieldType::Array(_)));
+                    }
                 }
                 for f in &c.fields {
                     assert_eq!(f.regex.is_some(), f.compiled_regex.is_some());

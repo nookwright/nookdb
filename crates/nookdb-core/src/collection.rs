@@ -4,21 +4,18 @@ use serde_json::Value;
 use crate::codec::doc::{decode_document, encode_document, IdentityCodec, ValueCodec};
 use crate::database::Database;
 use crate::error::NookError;
+use crate::filter::{matches, validate_filter};
 use crate::index::engine::{
-    delete_index_entry, eq_range, index_value_exists_writing, put_index_entry,
+    component_len, delete_doc_entry, put_doc_entry, tuple_exists_writing, TAG_NULL,
 };
-use crate::query::QueryOptions;
+use crate::planner::{self, Access, PlanKind};
+use crate::query::{QueryOptions, SortDir};
 use crate::schema::ir::{CollectionIr, SchemaIr};
 use crate::schema::validate::validate_document;
 use crate::storage::{Entry, ReadTx, WriteTx};
 
 mod replace;
 pub use replace::UpsertOutcome;
-
-/// Field operators accepted inside a filter condition object.
-const SUPPORTED_OPERATORS: [&str; 8] = [
-    "$ne", "$in", "$nin", "$gt", "$gte", "$lt", "$lte", "$exists",
-];
 
 /// The storage view a query reads from: a committed snapshot
 /// ([`ReadTx`]) or the uncommitted state of a write transaction
@@ -27,6 +24,8 @@ trait DocSource {
     fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError>;
     fn list_docs(&self, collection: &str) -> Result<Vec<Entry>, NookError>;
     fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError>;
+    fn index_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError>;
+    fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError>;
 }
 
 impl DocSource for ReadTx {
@@ -37,7 +36,16 @@ impl DocSource for ReadTx {
         self.list_collection(collection)
     }
     fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError> {
+        if lo >= hi {
+            return Ok(Vec::new());
+        }
         self.index_range_values(lo, hi)
+    }
+    fn index_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        self.index_range_entries(lo, hi)
+    }
+    fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
+        self.index_range_count(lo, hi)
     }
 }
 
@@ -49,77 +57,60 @@ impl DocSource for WriteTx<'_> {
         self.list_collection(collection)
     }
     fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError> {
+        if lo >= hi {
+            return Ok(Vec::new());
+        }
         self.index_range_values(lo, hi)
+    }
+    fn index_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        self.index_range_entries(lo, hi)
+    }
+    fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
+        self.index_range_count(lo, hi)
     }
 }
 
-/// Rejects filters that would otherwise silently match nothing: unknown
-/// `$` operators (top-level or per field), operator objects that mix in
-/// plain keys, and operands of the wrong shape.
-///
-/// # Errors
-///
-/// `NookError::InvalidArg` naming the offending operator or key.
-fn validate_filter(filter: &Value) -> Result<(), NookError> {
-    let Some(fobj) = filter.as_object() else {
-        return Ok(());
-    };
-    let supported = SUPPORTED_OPERATORS.join(" ");
-    for (field, cond) in fobj {
-        if field.starts_with('$') {
-            return Err(NookError::InvalidArg {
-                msg: format!(
-                    "unsupported top-level filter operator {field:?}; \
-                     operators apply to a field, e.g. {{ field: {{ \"$ne\": value }} }} \
-                     (supported: {supported})"
-                ),
-            });
-        }
-        let Value::Object(ops) = cond else {
-            continue;
+/// How a query was executed, as reported by [`Collection::explain_with`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Explain {
+    /// Fields of the index read (one for a single-field index), or `None`
+    /// when no index was read.
+    pub index: Option<Vec<String>>,
+    /// How candidates were read.
+    pub kind: PlanKind,
+    /// `true` when documents were read in the requested sort order, so no
+    /// sort ran and the read stopped once `offset + limit` matched.
+    pub sorted_by_index: bool,
+    /// `true` when candidates were re-checked against parts of the filter
+    /// the plan could not implement.
+    pub residual: bool,
+    /// Documents read and checked against the filter.
+    pub examined: usize,
+    /// Documents returned.
+    pub returned: usize,
+}
+
+impl Explain {
+    /// The JSON form returned to JavaScript:
+    /// `{ index, kind, sortedByIndex, residual, examined, returned }`, with
+    /// `index` a string for a single-field index, an array of field names
+    /// for a composite one, or `null`.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let index = match self.index.as_deref() {
+            None => Value::Null,
+            Some([one]) => Value::String(one.clone()),
+            Some(many) => Value::Array(many.iter().cloned().map(Value::String).collect()),
         };
-        if !ops.keys().any(|k| k.starts_with('$')) {
-            // A plain object value is bare equality.
-            continue;
-        }
-        for (op, want) in ops {
-            let shape_ok = match op.as_str() {
-                "$ne" => true,
-                "$in" | "$nin" => want.is_array(),
-                "$exists" => want.is_boolean(),
-                "$gt" | "$gte" | "$lt" | "$lte" => want.is_number(),
-                _ if op.starts_with('$') => {
-                    return Err(NookError::InvalidArg {
-                        msg: format!(
-                            "unsupported filter operator {op:?} on field {field:?} \
-                             (supported: {supported})"
-                        ),
-                    });
-                }
-                _ => {
-                    return Err(NookError::InvalidArg {
-                        msg: format!(
-                            "filter condition on field {field:?} mixes operators with \
-                             the plain key {op:?}; use only operators (supported: {supported})"
-                        ),
-                    });
-                }
-            };
-            if !shape_ok {
-                let expected = match op.as_str() {
-                    "$in" | "$nin" => "an array",
-                    "$exists" => "a boolean",
-                    _ => "a number",
-                };
-                return Err(NookError::InvalidArg {
-                    msg: format!(
-                        "filter operator {op:?} on field {field:?} expects {expected}, got {want}"
-                    ),
-                });
-            }
-        }
+        serde_json::json!({
+            "index": index,
+            "kind": self.kind.as_str(),
+            "sortedByIndex": self.sorted_by_index,
+            "residual": self.residual,
+            "examined": self.examined,
+            "returned": self.returned,
+        })
     }
-    Ok(())
 }
 
 /// A typed handle to one collection.
@@ -172,99 +163,146 @@ impl<'a> Collection<'a> {
             })
     }
 
-    /// Returns `true` when `doc` satisfies every field constraint in `filter`.
-    ///
-    /// Supported operators: bare equality, `$ne`, `$in`, `$nin`,
-    /// `$gt`, `$gte`, `$lt`, `$lte`, `$exists`. An empty filter matches all
-    /// docs. Callers run [`validate_filter`] first, so unknown operators
-    /// never reach this point.
-    fn matches(doc: &Value, filter: &Value) -> bool {
-        let Some(fobj) = filter.as_object() else {
-            return true;
-        };
-        fobj.iter().all(|(field, cond)| {
-            let actual = doc.get(field);
-            match cond {
-                Value::Object(ops) if ops.keys().any(|k| k.starts_with('$')) => {
-                    ops.iter().all(|(op, want)| match op.as_str() {
-                        "$ne" => actual != Some(want),
-                        "$exists" => want.as_bool().unwrap_or(true) == actual.is_some(),
-                        "$in" => want
-                            .as_array()
-                            .is_some_and(|a| actual.is_some_and(|v| a.contains(v))),
-                        "$nin" => want
-                            .as_array()
-                            .is_some_and(|a| actual.map_or(true, |v| !a.contains(v))),
-                        "$gt" | "$gte" | "$lt" | "$lte" => Self::cmp(actual, op, want),
-                        _ => false,
-                    })
-                }
-                _ => actual == Some(cond),
-            }
-        })
-    }
-
-    /// Numeric comparison for `$gt`, `$gte`, `$lt`, `$lte`.
-    ///
-    /// Returns `false` if either side is not an `f64`-representable number.
-    fn cmp(actual: Option<&Value>, op: &str, want: &Value) -> bool {
-        let (Some(a), Some(b)) = (actual.and_then(Value::as_f64), want.as_f64()) else {
-            return false;
-        };
-        match op {
-            "$gt" => a > b,
-            "$gte" => a >= b,
-            "$lt" => a < b,
-            _ => a <= b,
-        }
-    }
-
     /// Decodes one stored document.
     fn decode(&self, bytes: &[u8]) -> Result<Value, NookError> {
         decode_document(self.ir, bytes, self.codec.as_ref())
     }
 
-    /// Returns a candidate set for `filter` read from `src`, using the
-    /// id-field fast-path or an indexed-field equality fast-path when
-    /// available, otherwise a full scan.
-    ///
-    /// Callers ALWAYS re-filter the candidate set through `matches`, so
-    /// fast paths can only narrow (never produce wrong answers).
+    /// Reads and decodes the candidates of an unordered plan. Callers
+    /// re-check every candidate with `matches`.
     fn candidates<S: DocSource + ?Sized>(
         &self,
         src: &S,
-        filter: &Value,
+        access: &Access<'_>,
     ) -> Result<Vec<Value>, NookError> {
-        if let Some(obj) = filter.as_object() {
-            // Primary-id equality → single point read.
-            if let Some(Value::String(idv)) = obj.get(&self.ir.id_field) {
-                return src
-                    .get_doc(&self.name, idv.as_bytes())?
-                    .map(|b| self.decode(&b))
-                    .transpose()
-                    .map(|d| d.into_iter().collect());
-            }
-            // Indexed-field equality (non-operator value) → index lookup
-            // then fetch.
-            for idx in &self.ir.indexes {
-                if let Some(v) = obj.get(&idx.field) {
-                    if !v.is_object() {
-                        let (lo, hi) = eq_range(&self.name, &idx.field, v);
-                        return src
-                            .index_values(&lo, &hi)?
-                            .iter()
-                            .filter_map(|id| src.get_doc(&self.name, id).transpose())
-                            .map(|r| r.and_then(|b| self.decode(&b)))
-                            .collect();
+        match access {
+            Access::Id(id) => src
+                .get_doc(&self.name, id.as_bytes())?
+                .map(|b| self.decode(&b))
+                .transpose()
+                .map(|d| d.into_iter().collect()),
+            Access::Index { ranges, .. } => {
+                let mut out = Vec::new();
+                for (lo, hi) in ranges {
+                    for id in src.index_values(lo, hi)? {
+                        if let Some(bytes) = src.get_doc(&self.name, &id)? {
+                            out.push(self.decode(&bytes)?);
+                        }
                     }
                 }
+                Ok(out)
+            }
+            Access::Scan => src
+                .list_docs(&self.name)?
+                .iter()
+                .map(|(_, v)| self.decode(v))
+                .collect(),
+        }
+    }
+
+    /// Doc ids of the index entries in `ranges`, in sort order: ascending
+    /// key order for `Asc`. For `Desc` the groups of equal sort values are
+    /// reversed, but ids stay ascending inside a group and null/missing
+    /// values stay last, matching [`QueryOptions::apply`].
+    fn ordered_ids<S: DocSource + ?Sized>(
+        src: &S,
+        ranges: &[(Vec<u8>, Vec<u8>)],
+        dir: SortDir,
+        offset: usize,
+    ) -> Result<Vec<Vec<u8>>, NookError> {
+        let mut entries = Vec::new();
+        for (lo, hi) in ranges {
+            entries.extend(src.index_entries(lo, hi)?);
+        }
+        if dir == SortDir::Asc {
+            return Ok(entries.into_iter().map(|(_, id)| id).collect());
+        }
+        let corrupt = || NookError::Corruption {
+            msg: "malformed secondary index key".to_string(),
+        };
+        // (component bytes, ids) per run of equal sort values.
+        let mut groups: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
+        for (key, id) in entries {
+            let rest = key.get(offset..).ok_or_else(corrupt)?;
+            let comp = &rest[..component_len(rest).ok_or_else(corrupt)?];
+            match groups.last_mut() {
+                Some((c, ids)) if c.as_slice() == comp => ids.push(id),
+                _ => groups.push((comp.to_vec(), vec![id])),
             }
         }
-        // No fast path available — full scan.
-        src.list_docs(&self.name)?
-            .iter()
-            .map(|(_, v)| self.decode(v))
-            .collect()
+        let (nulls, values): (Vec<_>, Vec<_>) = groups
+            .into_iter()
+            .partition(|(c, _)| c.first() == Some(&TAG_NULL));
+        Ok(values
+            .into_iter()
+            .rev()
+            .chain(nulls)
+            .flat_map(|(_, ids)| ids)
+            .collect())
+    }
+
+    /// Plans and runs a read: the documents `find_with` returns and how the
+    /// read went.
+    fn execute<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<(Vec<Value>, Explain), NookError> {
+        validate_filter(filter)?;
+        let field_ty = |f: &str| self.ir.field(f).map(|fi| &fi.ty);
+        opts.validate_sort_fields(field_ty)?;
+        let plan = planner::plan(&self.name, self.ir, filter, opts);
+        let mut examined = 0;
+        let docs = match &plan.access {
+            Access::Index {
+                ranges,
+                order: Some((dir, offset)),
+                ..
+            } => {
+                let mut out = Vec::new();
+                if opts.limit != Some(0) {
+                    let mut skipped = 0;
+                    for id in Self::ordered_ids(src, ranges, *dir, *offset)? {
+                        let Some(bytes) = src.get_doc(&self.name, &id)? else {
+                            continue;
+                        };
+                        let doc = self.decode(&bytes)?;
+                        examined += 1;
+                        if !matches(&doc, filter) {
+                            continue;
+                        }
+                        if skipped < opts.offset {
+                            skipped += 1;
+                            continue;
+                        }
+                        out.push(doc);
+                        if opts.limit.is_some_and(|l| out.len() >= l) {
+                            break;
+                        }
+                    }
+                }
+                out
+            }
+            access => {
+                let candidates = self.candidates(src, access)?;
+                examined = candidates.len();
+                let matched = candidates
+                    .into_iter()
+                    .filter(|d| matches(d, filter))
+                    .collect();
+                opts.apply(matched, &self.ir.id_field, field_ty)?
+            }
+        };
+        let explain = Explain {
+            index: plan.index().map(|i| i.fields.clone()),
+            kind: plan.kind,
+            sorted_by_index: plan.sorted_by_index(),
+            residual: plan.residual,
+            examined,
+            returned: docs.len(),
+        };
+        Ok((docs, explain))
     }
 
     /// Shared body of every `find*` variant over any [`DocSource`].
@@ -274,15 +312,7 @@ impl<'a> Collection<'a> {
         filter: &Value,
         opts: &QueryOptions,
     ) -> Result<Vec<Value>, NookError> {
-        validate_filter(filter)?;
-        let matched: Vec<Value> = self
-            .candidates(src, filter)?
-            .into_iter()
-            .filter(|d| Self::matches(d, filter))
-            .collect();
-        opts.apply(matched, &self.ir.id_field, |f| {
-            self.ir.field(f).map(|fi| &fi.ty)
-        })
+        Ok(self.execute(src, filter, opts)?.0)
     }
 
     /// Shared body of every `find_one*` variant over any [`DocSource`].
@@ -297,7 +327,9 @@ impl<'a> Collection<'a> {
         Ok(self.find_from(src, filter, &one)?.into_iter().next())
     }
 
-    /// Shared body of every `count*` variant over any [`DocSource`].
+    /// Shared body of every `count*` variant over any [`DocSource`]. When
+    /// the plan implements the whole filter, counts index entries (or the
+    /// stored rows) without decoding any document.
     fn count_from<S: DocSource + ?Sized>(
         &self,
         src: &S,
@@ -306,22 +338,35 @@ impl<'a> Collection<'a> {
     ) -> Result<usize, NookError> {
         validate_filter(filter)?;
         opts.validate_sort_fields(|f| self.ir.field(f).map(|fi| &fi.ty))?;
-        let total = self
-            .candidates(src, filter)?
-            .into_iter()
-            .filter(|d| Self::matches(d, filter))
-            .count();
+        let plan = planner::plan(&self.name, self.ir, filter, &QueryOptions::default());
+        let total = if plan.residual {
+            self.candidates(src, &plan.access)?
+                .into_iter()
+                .filter(|d| matches(d, filter))
+                .count()
+        } else {
+            match &plan.access {
+                Access::Id(id) => usize::from(src.get_doc(&self.name, id.as_bytes())?.is_some()),
+                Access::Index { ranges, .. } => {
+                    let mut n = 0;
+                    for (lo, hi) in ranges {
+                        n += src.index_count(lo, hi)?;
+                    }
+                    n
+                }
+                Access::Scan => src.list_docs(&self.name)?.len(),
+            }
+        };
         let after_offset = total.saturating_sub(opts.offset);
         Ok(opts.limit.map_or(after_offset, |l| after_offset.min(l)))
     }
 
-    /// Returns every document in the collection that matches `filter`,
-    /// in storage order. Equivalent to `find_with(filter,
-    /// &QueryOptions::default())`.
+    /// Returns every document in the collection that matches `filter`.
+    /// Equivalent to `find_with(filter, &QueryOptions::default())`; without
+    /// a sort the order is the order the plan read them in.
     ///
-    /// Operator support: bare equality, `$ne`, `$in`, `$nin`,
-    /// `$gt`, `$gte`, `$lt`, `$lte`, `$exists`. An empty filter (`{}`)
-    /// returns all documents.
+    /// Filter grammar and operators: see [`crate::filter`]. An empty
+    /// filter (`{}`) returns all documents.
     ///
     /// # Errors
     ///
@@ -436,6 +481,33 @@ impl<'a> Collection<'a> {
         self.count_from(tx, filter, opts)
     }
 
+    /// Runs `find_with(filter, opts)` and reports how it was executed:
+    /// which index was read and how, whether the sort was served by the
+    /// index, whether a residual filter ran, and how many documents were
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_with`](Self::find_with).
+    pub fn explain_with(&self, filter: &Value, opts: &QueryOptions) -> Result<Explain, NookError> {
+        self.db.read(|tx| Ok(self.execute(tx, filter, opts)?.1))
+    }
+
+    /// [`explain_with`](Self::explain_with) evaluated against the
+    /// uncommitted state of the write transaction `tx`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_with`](Self::find_with).
+    pub fn explain_in_tx(
+        &self,
+        tx: &WriteTx<'_>,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Explain, NookError> {
+        Ok(self.execute(tx, filter, opts)?.1)
+    }
+
     /// Deletes every document matching `filter`, removing each document and
     /// all of its index entries atomically. Matches are resolved inside the
     /// same write transaction that removes them.
@@ -467,8 +539,7 @@ impl<'a> Collection<'a> {
         for d in victims {
             let id = self.doc_id(d)?.as_bytes().to_vec();
             for idx in &self.ir.indexes {
-                let v = d.get(&idx.field).cloned().unwrap_or(Value::Null);
-                delete_index_entry(tx, &self.name, &idx.field, &v, &id)?;
+                delete_doc_entry(tx, &self.name, idx, d, &id)?;
             }
             if tx.delete(&self.name, &id)? {
                 removed += 1;
@@ -566,19 +637,15 @@ impl<'a> Collection<'a> {
         // Reading the in-flight write txn here also guarantees that two
         // unique-colliding inserts within ONE `db.write` conflict.
         for idx in &self.ir.indexes {
-            if idx.unique {
-                let v = doc.get(&idx.field).cloned().unwrap_or(Value::Null);
-                if index_value_exists_writing(tx, &self.name, &idx.field, &v)? {
-                    return Err(NookError::Conflict {
-                        msg: format!("{}.{} duplicate", self.name, idx.field),
-                    });
-                }
+            if idx.unique && tuple_exists_writing(tx, &self.name, idx, doc)? {
+                return Err(NookError::Conflict {
+                    msg: format!("{}.{} duplicate", self.name, idx.display_name()),
+                });
             }
         }
         tx.put(&self.name, id, bytes)?;
         for idx in &self.ir.indexes {
-            let v = doc.get(&idx.field).cloned().unwrap_or(Value::Null);
-            put_index_entry(tx, &self.name, &idx.field, &v, id)?;
+            put_doc_entry(tx, &self.name, idx, doc, id)?;
         }
         Ok(())
     }
@@ -1068,13 +1135,14 @@ mod tests {
     }
 
     #[test]
-    fn top_level_operator_key_is_invalid_arg() {
+    fn unknown_top_level_operator_key_is_invalid_arg() {
         let (_d, db, ir) = setup();
         let c = Collection::new(&db, &ir, "u").unwrap();
         assert_invalid_arg(
-            c.find(&json!({"$or":[{"role":"admin"},{"role":"user"}]})),
-            "$or",
+            c.find(&json!({"$nor":[{"role":"admin"},{"role":"user"}]})),
+            "$nor",
         );
+        assert_invalid_arg(c.find(&json!({"$or":[]})), "$or");
     }
 
     #[test]
@@ -1091,8 +1159,10 @@ mod tests {
         assert_invalid_arg(c.find(&json!({"role":{"$in":"admin"}})), "$in");
         assert_invalid_arg(c.find(&json!({"role":{"$nin":"admin"}})), "$nin");
         assert_invalid_arg(c.find(&json!({"role":{"$exists":1}})), "$exists");
-        assert_invalid_arg(c.find(&json!({"role":{"$gt":"a"}})), "$gt");
+        assert_invalid_arg(c.find(&json!({"role":{"$gt":true}})), "$gt");
         assert_invalid_arg(c.count(&json!({"role":{"$lte":null}})), "$lte");
+        assert_invalid_arg(c.find(&json!({"role":{"$startsWith":1}})), "$startsWith");
+        assert_invalid_arg(c.find(&json!({"role":{"$all":[]}})), "$all");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 ---
 title: Queries
-description: find, findOne, count, insert, update, upsert, delete, filter and update operators, sort, limit and offset.
+description: find, findOne, count, insert, update, upsert, delete, filter and update operators, $or / $and, indexes, explain, sort, limit and offset.
 ---
 
 After [opening a database with a schema](/quick-start/), every collection exposes a typed query API.
@@ -36,21 +36,60 @@ A field can take operators instead of a value:
 await db.products.find({ price: { $gte: 10, $lt: 100 } });
 await db.users.find({ role: { $in: ['admin', 'owner'] } });
 await db.users.find({ nickname: { $exists: false } });
+await db.users.find({ email: { $startsWith: 'ali@' } });
+await db.posts.find({ tags: { $contains: 'release' } });
+await db.posts.find({ tags: { $all: ['release', 'desktop'] } });
 ```
 
 | Operator | Matches when the field |
 | --- | --- |
-| `$ne` | is not equal to the value |
-| `$in` | is one of the values in the array |
-| `$nin` | is none of the values in the array (a missing field matches) |
-| `$gt`, `$gte`, `$lt`, `$lte` | is a number greater or smaller than the value |
+| `$ne` | is not equal to the value (a missing field matches) |
+| `$in` | is equal to one of the values in the array |
+| `$nin` | is equal to none of the values in the array (a missing field matches) |
+| `$gt`, `$gte`, `$lt`, `$lte` | is greater or smaller than the value: a number compared with a number, or a string with a string |
+| `$startsWith` | is a string that starts with the value |
+| `$contains` | is an array that holds an item equal to the value |
+| `$all` | is an array that holds an item equal to each value in the (non-empty) array |
 | `$exists` | is present (`true`) or absent (`false`) |
 
-Three things to know:
+### `$or` and `$and`
 
-- **The range operators compare numbers only.** On a string or a date field they match nothing. Dates are stored as ISO-8601 strings; see the [Schema DSL guide](/guides/schema-dsl/#dates).
-- **An operator nookdb does not know is rejected.** Only the operators in the table above are supported (`$ne`, `$in`, `$nin`, `$gt`, `$gte`, `$lt`, `$lte`, `$exists`); `$or`, `$and`, `$not` and `$regex` are not supported yet. A filter that uses any other operator, or gives an operator the wrong kind of value (`$in` without an array, `$exists` without a boolean, a range operator without a number), rejects with a `NookInvalidArgError`.
-- **Indexes serve equality.** A plain-value filter on the id field or on a field declared with `.index(...)` / `.uniqueIndex(...)` uses the index. Every other filter, including an operator on an indexed field, reads the whole collection. That is fine for small collections and slow for large ones.
+`$or` matches when at least one of its filters matches, `$and` when all of them do. Both take a non-empty array of filters, can sit next to plain field keys, and nest:
+
+```ts
+await db.tasks.find({
+  done: false,
+  $or: [{ priority: { $gte: 3 } }, { due: { $lt: '2026-07-01' } }],
+});
+
+await db.users.find({
+  $and: [
+    { role: { $in: ['admin', 'owner'] } },
+    { $or: [{ email: { $startsWith: 'ops@' } }, { tags: { $contains: 'oncall' } }] },
+  ],
+});
+```
+
+### How values compare
+
+- **Equality** (a plain value, `$ne`, `$in`, `$nin`, `$contains`, `$all`) is exact, except that numbers compare by value: `1` and `1.0` are equal.
+- **Ranges compare values of the same type.** Numbers compare as numbers, strings as strings. A number never matches a string bound or the other way round, and a missing field never matches a range.
+- **Strings compare by Unicode code point**, which is the byte order of their UTF-8 form: `'B'` sorts before `'a'`, and `'a'` before `'ab'`. This is not locale-aware collation, and it can differ from JavaScript's `<` on strings that mix characters above `U+FFFF` (emoji) with characters between `U+E000` and `U+FFFF`.
+- **Dates** are ISO-8601 strings, so they compare as strings. For strings written by `toISOString()`, which is what a `Date` value, a `Date` default and a `Date` in a filter become, string order is time order. You can pass a `Date` directly:
+
+  ```ts
+  await db.events.find({ at: { $gte: new Date('2026-01-01'), $lt: new Date('2026-02-01') } });
+  ```
+
+  Dates stored in another form (a date without a time, or a `+02:00` offset) do not compare correctly against `toISOString()` values; store every date with `toISOString()`.
+
+### Typed filters
+
+The filter argument is typed from the schema (`Filter<Doc>`, exported from `nookdb`): a plain value must have the field's type, `$startsWith` and string ranges are offered only on string and date fields, number ranges only on number fields, and `$contains` / `$all` only on array fields, with items of the array's element type. Unknown fields are a type error.
+
+### Invalid filters
+
+An operator nookdb does not know is rejected, and so is an operator given the wrong kind of value: `$in`, `$nin` without an array, `$exists` without a boolean, a range operator without a number or a string, `$startsWith` without a string, `$contains` with an object, `$all` without a non-empty array, `$or` / `$and` without a non-empty array of filters. `find`, `findOne`, `count`, `delete` and `live` reject such a filter with a `NookInvalidArgError` whose message names the operator and lists the supported ones. `$not`, `$regex` and `$nor` are not supported.
 
 ## Sort, limit and offset
 
@@ -74,6 +113,41 @@ await db.posts.find({}, { sort: [['authorId', 'asc'], ['createdAt', 'desc']] });
 ```
 
 Use the array form when you sort by several fields and one of their names looks like an integer (`"2024"`). JavaScript reorders such keys in an object, so nookdb throws a `NookInvalidArgError` instead of guessing the priority.
+
+## Indexes
+
+Fields declared with `.index(...)` or `.uniqueIndex(...)` in the [schema](/guides/schema-dsl/#indexes) are read through the index instead of reading every document:
+
+| Filter on an indexed field | Read |
+| --- | --- |
+| a plain value | the entries equal to it |
+| `$in` | the entries equal to each value |
+| `$gt`, `$gte`, `$lt`, `$lte` | the entries in the range |
+| `$startsWith` | the entries with that prefix |
+
+Equality on the id field is a single lookup. A [composite index](/guides/schema-dsl/#composite-indexes) on `['a', 'b']` serves equality on `a`, and equality on `a` followed by any of the above on `b`.
+
+Other conditions in the same filter (`$ne`, `$nin`, `$exists`, `$contains`, `$all`, fields without an index) are checked on each document the index returns. Conditions inside an `$or` with more than one branch are always checked per document; the members of an `$and` count like top-level keys. When the index answers the whole filter, `count` counts index entries and does not read the documents at all.
+
+**Sorting through an index.** A sort on one field, `{ sort: { field: dir }, limit }`, reads that field's index in order and stops once `offset + limit` documents matched, instead of reading and sorting the whole collection. For a composite index on `['a', 'b']` this works for a sort on `b` with equality on `a`. The results are the same as an in-memory sort: missing and `null` values last, ties broken by id. Without a `limit`, an index that narrows the filter is preferred and the sort runs in memory.
+
+## Explain
+
+`explain(filter, options)` runs the query and tells you how it ran:
+
+```ts
+const plan = await db.posts.explain({ authorId, createdAt: { $gte: since } }, { sort: { createdAt: 'desc' }, limit: 20 });
+// {
+//   index: ['authorId', 'createdAt'],  // field name, list of fields (composite), or null
+//   kind: 'range',                     // 'id' | 'eq' | 'in' | 'range' | 'prefix' | 'ordered' | 'scan'
+//   sortedByIndex: true,               // read in sort order, stopped after offset + limit
+//   residual: false,                   // part of the filter was checked per document
+//   examined: 20,                      // documents read and checked
+//   returned: 20,
+// }
+```
+
+`kind` is `'id'` for a lookup by id, `'eq'`, `'in'`, `'range'` and `'prefix'` for the index reads in the table above, `'ordered'` when a whole index was walked to serve a sort, and `'scan'` when every document was read. The result type is `QueryPlan`. `explain` is available where the database was opened with `open()`; it is not on the [Electron renderer handle](/guides/electron-bridge/#what-a-renderer-cannot-do-yet).
 
 ## Update
 
@@ -153,7 +227,7 @@ See the [Reactive guide](/guides/reactive-live/) for the full subscription model
 
 These are **not callable today**. They are listed so you don't reach for them:
 
-- **Logical and pattern operators** (`$or`, `$and`, `$not`, `$regex`). For now, run the queries separately or narrow the result in JS.
+- **Negation and pattern operators** (`$not`, `$nor`, `$regex`). Narrow the result in JS, or use `$startsWith` for a prefix.
 - **A fluent builder** (`.where(...).orderBy(...).limit(...)`). Use the filter object and the options object above.
 - **Aggregations and joins** (`groupBy`, `sum`, `avg`). Aggregate in JS, or, if your data outgrows that, it is a sign you want SQLite, not NookDB.
 

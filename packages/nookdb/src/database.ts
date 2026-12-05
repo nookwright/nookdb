@@ -16,6 +16,7 @@ import {
   type UpdateOps,
   type UpsertResult,
 } from './collection.js';
+import type { Filter } from './filter.js';
 import { applyDefaults } from './schema/defaults.js';
 import type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
 
@@ -192,11 +193,11 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
  */
 export interface TxCollection<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
-  find(filter?: Record<string, unknown>, options?: QueryOptions): Promise<TDoc[]>;
-  findOne(filter?: Record<string, unknown>, options?: QueryOptions): Promise<TDoc | null>;
-  count(filter?: Record<string, unknown>, options?: QueryOptions): Promise<number>;
-  delete(filter?: Record<string, unknown>): Promise<number>;
-  update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number>;
+  find(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc[]>;
+  findOne(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc | null>;
+  count(filter?: Filter<TDoc>, options?: QueryOptions): Promise<number>;
+  delete(filter?: Filter<TDoc>): Promise<number>;
+  update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number>;
   upsert(doc: Partial<TDoc>): Promise<UpsertResult>;
 }
 
@@ -628,7 +629,7 @@ function makeTxCollection<TDoc>(
         throw mapNativeError(err);
       }
     },
-    async find(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<TDoc[]> {
+    async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
       const optionsJson = serializeOptions(options);
       let rows: string[];
       try {
@@ -642,10 +643,7 @@ function makeTxCollection<TDoc>(
       // `JSON.parse(r) as TDoc` is sound.
       return rows.map((r) => JSON.parse(r) as TDoc);
     },
-    async findOne(
-      filter: Record<string, unknown> = {},
-      options?: QueryOptions,
-    ): Promise<TDoc | null> {
+    async findOne(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc | null> {
       const optionsJson = serializeOptions(options);
       let row: string | null;
       try {
@@ -655,7 +653,7 @@ function makeTxCollection<TDoc>(
       }
       return row === null ? null : (JSON.parse(row) as TDoc);
     },
-    async count(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<number> {
+    async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {
       const optionsJson = serializeOptions(options);
       try {
         return await native.txCount(txHandle, collName, JSON.stringify(filter), optionsJson);
@@ -663,10 +661,7 @@ function makeTxCollection<TDoc>(
         throw mapNativeError(err);
       }
     },
-    async delete(
-      filter: Record<string, unknown> = {},
-      opts?: { count?: boolean },
-    ): Promise<number> {
+    async delete(filter: Filter<TDoc> = {}, opts?: { count?: boolean }): Promise<number> {
       try {
         return await native.txDeleteMany(
           txHandle,

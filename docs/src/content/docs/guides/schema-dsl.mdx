@@ -32,7 +32,7 @@ const schema = {
 - `s.date()` — a date. Chain `.nullable()`, `.optional()`, `.default(...)`. Read [Dates](#dates) before you use one.
 - `s.enum([...] as const)` — string literal union. The literal types flow through to `$type`, not just `string`. Chain `.default(...)`.
 - `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array).
-- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`. A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `migrateListPending`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
+- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`, or pass a list of fields for a [composite index](#composite-indexes). A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
 
 Every write is validated against the schema. A value that breaks a constraint, and any field the schema does not declare, is rejected with a `NookSchemaError`.
 
@@ -51,12 +51,13 @@ const user = await db.users.findOne({ id });
 const created = user ? new Date(user.createdAt) : null;
 ```
 
-Two consequences for queries:
+For queries, a date is a string:
 
 - An equality filter works with either a `Date` or the ISO string.
-- `$gt`, `$gte`, `$lt` and `$lte` compare numbers only, so they do not work on a date field. If you need date ranges, store the timestamp as `s.number()` (`Date.now()`) instead.
+- `$gt`, `$gte`, `$lt` and `$lte` compare strings, and `toISOString()` strings compare in time order, so date ranges work and can use an index. A `Date` in a filter is sent as its `toISOString()` form. See [how values compare](/guides/queries/#how-values-compare).
+- Sorting by a date field works for the same reason.
 
-Sorting by a date field works: ISO strings sort in time order.
+Keep every stored date in the `toISOString()` form (UTC, with milliseconds). A string such as `2026-01-01` or one with a `+02:00` offset is accepted but does not compare in time order against the others.
 
 ## Indexes
 
@@ -69,16 +70,34 @@ const schema = {
 };
 ```
 
-Indexes are declared on the schema — there is no runtime `createIndex`. Each index covers one field and serves equality filters on it; see [Queries](/guides/queries/#filters).
+Indexes are declared on the schema — there is no runtime `createIndex`. An index serves equality, `$in`, range (`$gt`, `$gte`, `$lt`, `$lte`) and `$startsWith` filters on its field, and a sort on its field; see [Queries](/guides/queries/#indexes). `explain()` shows whether a query used one.
 
-:::caution[Indexes are not backfilled]
-Declare an index before its collection holds data. If you add `.index()` or `.uniqueIndex()` to a collection that already has documents, those documents are not in the index:
+An indexed field must be required and not nullable, and cannot be an array (filter arrays with `$contains` / `$all`, which check each document).
 
-- an equality filter on that field does not return them, and `count` does not count them;
-- a unique index does not see their values, so a duplicate of one is accepted.
+### Composite indexes
 
-A document enters the index the next time it is written, so rewriting each one (an `update` that touches it is enough) repairs the index.
-:::
+An index can cover several fields. Entries are ordered by the first field, then the second, and so on:
+
+```ts
+const schema = {
+  posts: s
+    .collection({ id: s.id(), authorId: s.string(), createdAt: s.date(), slug: s.string() })
+    .index(['authorId', 'createdAt'])
+    .uniqueIndex(['authorId', 'slug']),   // the combination is unique, not each field
+};
+
+await db.posts.find({ authorId });                                    // equality on the first field
+await db.posts.find({ authorId, createdAt: { $gte: since } });        // equality, then a range
+await db.posts.find({ authorId }, { sort: { createdAt: 'desc' }, limit: 20 }); // read in order
+```
+
+A composite index serves equality on its leading fields, optionally followed by `$in`, a range or `$startsWith` on the next one, and a sort on its last field when every field before it has an equality filter. A filter on `createdAt` alone does not use the index above; declare `.index('createdAt')` for that. `.index(['a'])` is the same as `.index('a')`.
+
+### Existing data
+
+`open()` brings the indexes in line with the schema before it returns: a newly declared index is built from the documents already stored, an index the schema no longer declares is removed, and an index whose `unique` flag changed is rebuilt. Opening with a new unique index over documents that already share a value rejects with a `NookConflictError` naming the documents and leaves the file unchanged. When nothing changed this costs one small read.
+
+The first `open()` of a file written by nookdb 1.x rebuilds every index once, because the index key format changed in 2.0. Later opens do not.
 
 ## Changing a schema later
 
@@ -105,7 +124,6 @@ These are sometimes asked for but are **not callable today** — listed here so 
 
 - **`s.object({...})`** — nested struct fields. Currently `s.collection` is the only structured-record builder.
 - **`s.ref(() => schema.users)`** — typed foreign-key references. The same query-time joining can be done by storing the parent id as `s.string()` and querying both collections.
-- **Composite indexes** (`.index(['a', 'b'])`) — an index covers a single field.
-- **`{ sparse: true }` index option** — null-skipping indexes. Currently all indexes include null values.
+- **`{ sparse: true }` index option** — null-skipping indexes. Indexed fields are required and non-null, so there is nothing to skip yet.
 
 When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md). The shipped surface above follows semver from 1.0.

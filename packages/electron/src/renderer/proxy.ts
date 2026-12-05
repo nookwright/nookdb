@@ -8,6 +8,7 @@ import {
 import type {
   Collection,
   CollectionBuilderLike,
+  Filter,
   InsertDoc,
   QueryOptions,
   SchemaShape,
@@ -26,15 +27,22 @@ function serialize(options?: QueryOptions): string | undefined {
 }
 
 /**
+ * A collection as seen from a renderer: the main-process
+ * {@link Collection} without `explain()`, which runs in the main process
+ * only.
+ */
+export type RemoteCollection<TDoc> = Omit<Collection<TDoc>, 'explain'>;
+
+/**
  * The handle returned by `connectNook` in a renderer: one typed
- * {@link Collection} per schema collection, plus `close()` / `disconnect()`
+ * {@link RemoteCollection} per schema collection, plus `close()` / `disconnect()`
  * (both close the bridge transport; neither closes the main-process
  * database). Database-level operations such as `backup`, `restore`,
  * migrations and `transaction` run in the main process only and are not
  * part of this type.
  */
 export type RemoteDatabase<TSchema extends SchemaShape> = {
-  readonly [K in keyof TSchema]: Collection<TSchema[K]['$type']>;
+  readonly [K in keyof TSchema]: RemoteCollection<TSchema[K]['$type']>;
 } & {
   /** Closes the bridge transport. Same as {@link disconnect}. */
   close(): void;
@@ -76,24 +84,24 @@ export function makeRemoteCollection<TDoc>(
   collName: string,
   // Only its type is used: it fixes `TDoc` for the returned collection.
   _builder: CollectionBuilderLike<TDoc>,
-): Collection<TDoc> {
+): RemoteCollection<TDoc> {
   return {
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
       await rpc<void>(dispatcher, 'insert', collName, JSON.stringify(doc));
     },
-    async find(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<TDoc[]> {
+    async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
       return rpc<TDoc[]>(dispatcher, 'find', collName, JSON.stringify(filter), serialize(options));
     },
-    async findOne(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<TDoc | null> {
+    async findOne(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc | null> {
       return rpc<TDoc | null>(dispatcher, 'findOne', collName, JSON.stringify(filter), serialize(options));
     },
-    async count(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<number> {
+    async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {
       return rpc<number>(dispatcher, 'count', collName, JSON.stringify(filter), serialize(options));
     },
-    async delete(filter: Record<string, unknown> = {}): Promise<number> {
+    async delete(filter: Filter<TDoc> = {}): Promise<number> {
       return rpc<number>(dispatcher, 'delete', collName, JSON.stringify(filter));
     },
-    async update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number> {
+    async update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number> {
       // One request: the main process applies it in a single transaction.
       const argsJson = `{"filter":${JSON.stringify(filter)},"ops":${serializeUpdate(ops)}}`;
       return rpc<number>(dispatcher, 'update', collName, argsJson);
@@ -101,7 +109,7 @@ export function makeRemoteCollection<TDoc>(
     async upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult> {
       return rpc<UpsertResult>(dispatcher, 'upsert', collName, JSON.stringify(doc));
     },
-    live(filter: Record<string, unknown> = {}, options?: QueryOptions): LiveQuery<TDoc> {
+    live(filter: Filter<TDoc> = {}, options?: QueryOptions): LiveQuery<TDoc> {
       return new LiveQuery<TDoc>(live, collName, filter, serialize(options));
     },
   };

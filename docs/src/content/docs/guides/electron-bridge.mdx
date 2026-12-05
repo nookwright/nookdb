@@ -143,6 +143,7 @@ The renderer proxy covers the collection methods: `insert`, `find`, `findOne`, `
 
 - **`db.transaction()` is not on the renderer handle.**
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.** Pass `migrations` to `openHost` to run them in the main process.
+- **`explain()` is not on the renderer handle.** Call it in the main process.
 
 Two limits on the main-process side belong here too:
 

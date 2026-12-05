@@ -66,12 +66,28 @@ pub struct FieldIr {
 }
 
 /// Compiled representation of a secondary index.
-#[derive(Debug, Clone)]
+///
+/// One field for a single-field index, several for a composite index. A
+/// composite index orders entries by its fields in declaration order, and a
+/// unique composite index enforces uniqueness of the combination.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexIr {
-    /// The indexed field name.
-    pub field: String,
+    /// The indexed field names, in index order (never empty).
+    pub fields: Vec<String>,
     /// Whether the index enforces uniqueness.
     pub unique: bool,
+}
+
+impl IndexIr {
+    /// Human-readable name: the field for a single-field index, the fields
+    /// in brackets for a composite one (`[a, b]`).
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        match self.fields.as_slice() {
+            [one] => one.clone(),
+            many => format!("[{}]", many.join(", ")),
+        }
+    }
 }
 
 /// Compiled representation of one collection in the schema.
@@ -132,9 +148,14 @@ struct RawField {
     items: Option<Box<Self>>,
 }
 
+/// An index entry of the descriptor: `{ field }` for a single-field index
+/// or `{ fields: [...] }` for a composite one.
 #[derive(Deserialize)]
 struct RawIndex {
-    field: String,
+    #[serde(default)]
+    field: Option<String>,
+    #[serde(default)]
+    fields: Option<Vec<String>>,
     #[serde(default)]
     unique: bool,
 }
@@ -319,7 +340,20 @@ impl SchemaIr {
                 u64::try_from(c.indexes.len()).expect("schema component length fits in u64");
             h.update(indexes_len.to_le_bytes());
             for i in &c.indexes {
-                feed(&mut h, i.field.as_bytes());
+                if let [field] = i.fields.as_slice() {
+                    // Single-field indexes hash exactly as they always have.
+                    feed(&mut h, field.as_bytes());
+                } else {
+                    // A real length prefix is never `u64::MAX`, so this
+                    // marker cannot collide with a single-field entry.
+                    h.update(u64::MAX.to_le_bytes());
+                    let n =
+                        u64::try_from(i.fields.len()).expect("schema component length fits in u64");
+                    h.update(n.to_le_bytes());
+                    for f in &i.fields {
+                        feed(&mut h, f.as_bytes());
+                    }
+                }
                 h.update([u8::from(i.unique)]);
             }
         }
@@ -426,36 +460,61 @@ impl SchemaIr {
     ) -> Result<Vec<IndexIr>, NookError> {
         let mut indexes = Vec::with_capacity(raw_indexes.len());
         for idx in raw_indexes {
-            let Some(fld) = fields.iter().find(|f| f.name == idx.field) else {
-                return Err(NookError::Schema {
-                    msg: format!(
-                        "index on unknown field {:?} in collection {cname:?}",
-                        idx.field
-                    ),
-                });
+            let names: Vec<String> = match (&idx.field, &idx.fields) {
+                (Some(f), None) => vec![f.clone()],
+                (None, Some(list)) if !list.is_empty() => list.clone(),
+                (None, Some(_)) => {
+                    return Err(NookError::Schema {
+                        msg: format!("index in collection {cname:?} lists no fields"),
+                    })
+                }
+                _ => {
+                    return Err(NookError::Schema {
+                        msg: format!(
+                            "index in collection {cname:?} needs exactly one of \"field\" or \"fields\""
+                        ),
+                    })
+                }
             };
-            if fld.optional || fld.nullable {
-                return Err(NookError::Schema {
-                    msg: format!(
-                        "index requires a required, non-null field; {:?} is optional/nullable",
-                        idx.field
-                    ),
-                });
-            }
-            if matches!(fld.ty, FieldType::Array(_)) {
-                return Err(NookError::Schema {
-                    msg: format!(
-                        "cannot index array field {:?} in collection {cname:?} (the index key codec stores scalars only)",
-                        idx.field,
-                    ),
-                });
+            for (i, name) in names.iter().enumerate() {
+                if names[..i].contains(name) {
+                    return Err(NookError::Schema {
+                        msg: format!("index in collection {cname:?} lists field {name:?} twice"),
+                    });
+                }
+                Self::check_indexable(cname, name, fields)?;
             }
             indexes.push(IndexIr {
-                field: idx.field.clone(),
+                fields: names,
                 unique: idx.unique,
             });
         }
         Ok(indexes)
+    }
+
+    /// Rejects an index component that is unknown, optional, nullable or an
+    /// array.
+    fn check_indexable(cname: &str, name: &str, fields: &[FieldIr]) -> Result<(), NookError> {
+        let Some(fld) = fields.iter().find(|f| f.name == name) else {
+            return Err(NookError::Schema {
+                msg: format!("index on unknown field {name:?} in collection {cname:?}"),
+            });
+        };
+        if fld.optional || fld.nullable {
+            return Err(NookError::Schema {
+                msg: format!(
+                    "index requires a required, non-null field; {name:?} is optional/nullable"
+                ),
+            });
+        }
+        if matches!(fld.ty, FieldType::Array(_)) {
+            return Err(NookError::Schema {
+                msg: format!(
+                    "cannot index array field {name:?} in collection {cname:?} (use $contains / $all to filter on array items)",
+                ),
+            });
+        }
+        Ok(())
     }
 }
 

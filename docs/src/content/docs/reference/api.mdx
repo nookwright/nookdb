@@ -103,16 +103,31 @@ Every `db.<name>`. `Doc` is the document type inferred from the schema.
 ```ts
 interface Collection<Doc> {
   insert(doc: Partial<Doc>): Promise<void>;                       // id and defaults filled in
-  find(filter?: Filter, options?: QueryOptions): Promise<Doc[]>;
-  findOne(filter?: Filter, options?: QueryOptions): Promise<Doc | null>;
-  count(filter?: Filter, options?: QueryOptions): Promise<number>;
-  update(filter: Filter, ops: UpdateOps<Doc>): Promise<number>;   // every match, atomic; returns matches
-  upsert(doc: Partial<Doc>): Promise<'inserted' | 'replaced'>;    // insert, or replace the whole doc
-  delete(filter?: Filter): Promise<number>;                       // every match
-  live(filter?: Filter, options?: QueryOptions): LiveQuery<Doc>;
+  find(filter?: Filter<Doc>, options?: QueryOptions): Promise<Doc[]>;
+  findOne(filter?: Filter<Doc>, options?: QueryOptions): Promise<Doc | null>;
+  count(filter?: Filter<Doc>, options?: QueryOptions): Promise<number>;
+  explain(filter?: Filter<Doc>, options?: QueryOptions): Promise<QueryPlan>; // runs the query, reports the plan
+  update(filter: Filter<Doc>, ops: UpdateOps<Doc>): Promise<number>;  // every match, atomic; returns matches
+  upsert(doc: Partial<Doc>): Promise<'inserted' | 'replaced'>;        // insert, or replace the whole doc
+  delete(filter?: Filter<Doc>): Promise<number>;                      // every match
+  live(filter?: Filter<Doc>, options?: QueryOptions): LiveQuery<Doc>;
 }
 
-type Filter = Record<string, unknown>;   // { field: value } or { field: { $gt: 1 } }
+// { field: value }, { field: { $op: operand } }, { $or: [...] }, { $and: [...] },
+// with operators typed per field type
+type Filter<Doc> = { [K in keyof Doc]?: Doc[K] | FieldOperators<Doc[K]> } & {
+  $or?: readonly Filter<Doc>[];
+  $and?: readonly Filter<Doc>[];
+};
+
+interface QueryPlan {
+  index: string | readonly string[] | null;
+  kind: 'id' | 'eq' | 'in' | 'range' | 'prefix' | 'ordered' | 'scan';
+  sortedByIndex: boolean;
+  residual: boolean;
+  examined: number;
+  returned: number;
+}
 
 // A plain patch (shorthand for $set; undefined removes an optional field),
 // or operators: $set, $unset (optional fields), $inc (number fields),
@@ -127,7 +142,7 @@ interface QueryOptions {
 type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
 ```
 
-`Filter` is written out here for reading; it is not an exported name. The operators and the sort rules are in the [Queries guide](/guides/queries/).
+`Filter`, `FieldOperators` and `QueryPlan` are exported type names (`Filter` is simplified above). The operators, the sort rules, indexes and `explain` are in the [Queries guide](/guides/queries/).
 
 ## `LiveQuery<Doc>`
 

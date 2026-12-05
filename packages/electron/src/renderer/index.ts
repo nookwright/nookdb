@@ -12,7 +12,7 @@ import type { Envelope, Transport } from '../shared/wire.js';
 
 export { NookForbiddenError, NookTimeoutError } from '../shared/errors.js';
 export type { Transport } from '../shared/wire.js';
-export type { RemoteDatabase } from './proxy.js';
+export type { RemoteCollection, RemoteDatabase } from './proxy.js';
 export { DEFAULT_RPC_TIMEOUT_MS };
 
 export interface ConnectNookOptions<TSchema extends SchemaShape> {

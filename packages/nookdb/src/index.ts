@@ -143,6 +143,7 @@ export type {
   UpsertResult,
 } from './collection.js';
 export { idFieldOf, serializeUpdate } from './collection.js';
+export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter.js';
 export { LiveQuery } from './live.js';
 export type { LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';

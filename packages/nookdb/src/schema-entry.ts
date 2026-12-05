@@ -23,6 +23,7 @@ export type {
   TxProxy,
 } from './database.js';
 export { idFieldOf, serializeUpdate } from './collection.js';
+export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter.js';
 export type {
   Collection,
   CollectionBuilderLike,

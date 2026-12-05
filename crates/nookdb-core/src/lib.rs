@@ -9,6 +9,7 @@ pub(crate) mod codec;
 pub mod collection;
 pub mod database;
 pub mod error;
+pub mod filter;
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub mod fuzzing;
@@ -16,6 +17,7 @@ pub mod index;
 pub mod live;
 pub mod migrate;
 pub mod notify;
+pub mod planner;
 pub mod query;
 pub mod schema;
 pub mod storage;

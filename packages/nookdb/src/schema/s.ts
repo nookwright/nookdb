@@ -34,10 +34,8 @@ interface RawField {
   items?: RawField;
 }
 
-interface RawIndex {
-  field: string;
-  unique: boolean;
-}
+/** `{ field }` for a single-field index, `{ fields }` for a composite one. */
+type RawIndex = { field: string; unique: boolean } | { fields: string[]; unique: boolean };
 
 interface RawCollection {
   idField: string;
@@ -279,6 +277,22 @@ export type DocOf<TFields> = Simplify<
 
 // ── CollectionBuilder ─────────────────────────────────────────────────────────
 
+/** A field name, or a non-empty list of field names for a composite index. */
+type IndexFields<TFields> =
+  | (string & keyof TFields)
+  | readonly [string & keyof TFields, ...(string & keyof TFields)[]];
+
+/**
+ * The descriptor entry for an index. A one-element list is emitted as a
+ * single-field index so both spellings produce the same descriptor.
+ */
+function rawIndex(fields: string | readonly string[], unique: boolean): RawIndex {
+  if (typeof fields === 'string') return { field: fields, unique };
+  const [only, ...rest] = fields;
+  if (only !== undefined && rest.length === 0) return { field: only, unique };
+  return { fields: [...fields], unique };
+}
+
 /**
  * Returned by `s.collection(fields)`.
  * Accumulates index declarations; carries a `$type` phantom for downstream
@@ -307,21 +321,32 @@ class CollectionBuilder<TFields extends Fields> {
     this._indexes = indexes;
   }
 
-  // NOTE: `.index()` / `.uniqueIndex()` only constrain the argument to a
-  // declared field name here; field-vs-constraint legality (e.g. an index on
-  // an unknown/invalid field) is enforced server-side by the authoritative
-  // Rust `SchemaIr::compile`.
-  index(field: string & keyof TFields): CollectionBuilder<TFields> {
+  // NOTE: `.index()` / `.uniqueIndex()` only constrain the argument to
+  // declared field names here; field-vs-constraint legality (e.g. an index
+  // on an optional or array field) is enforced server-side by the
+  // authoritative Rust `SchemaIr::compile`.
+
+  /**
+   * Declares an index on one field, or a composite index on several
+   * (`.index(['authorId', 'createdAt'])`). A composite index serves
+   * equality on its leading fields, optionally followed by a range on the
+   * next one, and a sort on its last field after equality on the others.
+   */
+  index(fields: IndexFields<TFields>): CollectionBuilder<TFields> {
     return new CollectionBuilder<TFields>(this._fields, [
       ...this._indexes,
-      { field, unique: false },
+      rawIndex(fields, false),
     ]);
   }
 
-  uniqueIndex(field: string & keyof TFields): CollectionBuilder<TFields> {
+  /**
+   * Like {@link index}, and no two documents may share the indexed value
+   * (or, for a composite index, the same combination of values).
+   */
+  uniqueIndex(fields: IndexFields<TFields>): CollectionBuilder<TFields> {
     return new CollectionBuilder<TFields>(this._fields, [
       ...this._indexes,
-      { field, unique: true },
+      rawIndex(fields, true),
     ]);
   }
 }

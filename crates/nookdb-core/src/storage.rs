@@ -162,6 +162,23 @@ impl ReadTx {
         Ok(guard.map(|v| v.value().to_vec()))
     }
 
+    /// Number of secondary-index entries in `[lo, hi)`, without copying
+    /// them. An empty or inverted range counts zero.
+    pub(crate) fn index_range_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
+        let Some(ref t) = self.index_table else {
+            return Ok(0);
+        };
+        if lo >= hi {
+            return Ok(0);
+        }
+        let mut n = 0;
+        for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
+            r.map_err(map_redb_storage_error)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
     /// Like [`Self::index_range_values`], but returns `(key, value)` pairs.
     pub(crate) fn index_range_entries(
         &self,
@@ -171,6 +188,9 @@ impl ReadTx {
         let Some(ref t) = self.index_table else {
             return Ok(vec![]);
         };
+        if lo >= hi {
+            return Ok(vec![]);
+        }
         collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
     }
 }
@@ -424,12 +444,34 @@ impl<'tx> WriteTx<'tx> {
         Ok(guard.map(|v| v.value().to_vec()))
     }
 
+    /// Number of secondary-index entries in `[lo, hi)` in the uncommitted
+    /// state of this transaction, without copying them. An empty or
+    /// inverted range counts zero.
+    pub(crate) fn index_range_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
+        if lo >= hi {
+            return Ok(0);
+        }
+        let mut n = 0;
+        for r in self
+            .index_table
+            .range::<&[u8]>(lo..hi)
+            .map_err(map_redb_storage_error)?
+        {
+            r.map_err(map_redb_storage_error)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
     /// Like [`Self::index_range_values`], but returns `(key, value)` pairs.
     pub(crate) fn index_range_entries(
         &self,
         lo: &[u8],
         hi: &[u8],
     ) -> Result<Vec<Entry>, NookError> {
+        if lo >= hi {
+            return Ok(vec![]);
+        }
         collect_entries(
             self.index_table
                 .range::<&[u8]>(lo..hi)

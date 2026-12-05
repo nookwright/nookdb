@@ -163,7 +163,7 @@ fn cmp_values(a: Option<&serde_json::Value>, b: Option<&serde_json::Value>) -> s
 /// integer against a float goes through [`cmp_int_float`] without rounding
 /// the integer, and only two floats compare as `f64`. Values above `2^53`
 /// therefore never collapse to `Equal`, and the order stays transitive.
-fn cmp_numbers(x: &serde_json::Number, y: &serde_json::Number) -> std::cmp::Ordering {
+pub(crate) fn cmp_numbers(x: &serde_json::Number, y: &serde_json::Number) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let int = |n: &serde_json::Number| {
         n.as_i64()

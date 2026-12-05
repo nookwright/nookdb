@@ -1,0 +1,1 @@
+{"docs":[{"id":"1","name":"x","role":"admin","n":2},{"id":"2","name":"y","role":"admin","n":1},{"id":"3","name":"z","role":"user","n":2.0},{"id":"4","name":"w","role":"admin","n":2}],"filter":{"role":"admin","n":{"$in":[2,1.0]}},"options":{"sort":[["n","desc"]],"limit":2,"offset":1}}

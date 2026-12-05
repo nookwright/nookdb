@@ -14,6 +14,7 @@
  * - `.find(filter?)`       → `native.find(coll, filterJson)`
  * - `.findOne(filter?)`    → `native.findOne(coll, filterJson)`
  * - `.count(filter?)`      → `native.count(coll, filterJson)`
+ * - `.explain(filter?)`    → `native.explain(coll, filterJson)`
  * - `.delete(filter?)`     → `native.deleteMany(coll, filterJson)`
  *   (the typed bulk delete; the bare `native.delete` is the raw
  *   bytes-keyspace delete and is intentionally NOT used here).
@@ -26,6 +27,7 @@
  */
 
 import { mapNativeError, NookInvalidArgError } from './errors.js';
+import type { Filter, QueryPlan } from './filter.js';
 import { applyDefaults } from './schema/defaults.js';
 import { LiveQuery, type LiveNative } from './live.js';
 
@@ -186,6 +188,7 @@ export interface NativeSchemaDatabase extends LiveNative {
   find(collection: string, filterJson: string, optionsJson?: string): Promise<string[]>;
   findOne(collection: string, filterJson: string, optionsJson?: string): Promise<string | null>;
   count(collection: string, filterJson: string, optionsJson?: string): Promise<number>;
+  explain(collection: string, filterJson: string, optionsJson?: string): Promise<string>;
   deleteMany(collection: string, filterJson: string): Promise<number>;
   update(collection: string, filterJson: string, opsJson: string): Promise<number>;
   upsert(collection: string, docJson: string): Promise<string>;
@@ -284,13 +287,19 @@ export interface Collection<TDoc> {
    */
   insert(doc: InsertDoc<TDoc>): Promise<void>;
   /** Returns every document matching `filter` (default: all documents). */
-  find(filter?: Record<string, unknown>, options?: QueryOptions): Promise<TDoc[]>;
+  find(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc[]>;
   /** Returns the first document matching `filter`, or `null`. */
-  findOne(filter?: Record<string, unknown>, options?: QueryOptions): Promise<TDoc | null>;
+  findOne(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc | null>;
   /** Returns the number of documents matching `filter`. */
-  count(filter?: Record<string, unknown>, options?: QueryOptions): Promise<number>;
+  count(filter?: Filter<TDoc>, options?: QueryOptions): Promise<number>;
+  /**
+   * Runs `find(filter, options)` and reports how it was executed: which
+   * index was read and how, whether the sort was served by the index, and
+   * how many documents were read. See {@link QueryPlan}.
+   */
+  explain(filter?: Filter<TDoc>, options?: QueryOptions): Promise<QueryPlan>;
   /** Deletes every document matching `filter`, returning the count removed. */
-  delete(filter?: Record<string, unknown>): Promise<number>;
+  delete(filter?: Filter<TDoc>): Promise<number>;
   /**
    * Updates every document matching `filter` with `ops` — operators
    * (`$set`, `$unset`, `$inc`, `$push`, `$pull`) or a plain patch
@@ -301,7 +310,7 @@ export interface Collection<TDoc> {
    * step; if any document fails (validation, unique conflict), nothing
    * changes. The id field cannot be changed ({@link NookSchemaError}).
    */
-  update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number>;
+  update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number>;
   /**
    * Inserts `doc` if no document has its id, otherwise replaces the stored
    * document with it as a whole. Defaults are filled first (so a document
@@ -313,7 +322,7 @@ export interface Collection<TDoc> {
    * {@link LiveQuery} fires its subscribers/async-iterator on every
    * committed write that touches a document matching `filter`.
    */
-  live(filter?: Record<string, unknown>, options?: QueryOptions): LiveQuery<TDoc>;
+  live(filter?: Filter<TDoc>, options?: QueryOptions): LiveQuery<TDoc>;
 }
 
 /**
@@ -352,7 +361,7 @@ export function makeCollection<TDoc>(
       }
     },
 
-    async find(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<TDoc[]> {
+    async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
       // Serialize options outside the try: a bad client-side options shape
       // (e.g. the integer-key sort guard) must surface as its own typed
       // error, not be funneled through `mapNativeError` (native-error path).
@@ -372,7 +381,7 @@ export function makeCollection<TDoc>(
       return rows.map((r) => JSON.parse(r) as TDoc);
     },
 
-    async findOne(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<TDoc | null> {
+    async findOne(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc | null> {
       const optionsJson = serializeOptions(options);
       let row: string | null;
       try {
@@ -384,7 +393,7 @@ export function makeCollection<TDoc>(
       return row === null ? null : (JSON.parse(row) as TDoc);
     },
 
-    async count(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<number> {
+    async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {
       const optionsJson = serializeOptions(options);
       try {
         return await native.count(collName, JSON.stringify(filter), optionsJson);
@@ -393,7 +402,18 @@ export function makeCollection<TDoc>(
       }
     },
 
-    async delete(filter: Record<string, unknown> = {}): Promise<number> {
+    async explain(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<QueryPlan> {
+      const optionsJson = serializeOptions(options);
+      let plan: string;
+      try {
+        plan = await native.explain(collName, JSON.stringify(filter), optionsJson);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+      return JSON.parse(plan) as QueryPlan;
+    },
+
+    async delete(filter: Filter<TDoc> = {}): Promise<number> {
       try {
         return await native.deleteMany(collName, JSON.stringify(filter));
       } catch (err) {
@@ -401,7 +421,7 @@ export function makeCollection<TDoc>(
       }
     },
 
-    async update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number> {
+    async update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number> {
       try {
         return await native.update(collName, JSON.stringify(filter), serializeUpdate(ops));
       } catch (err) {
@@ -418,7 +438,7 @@ export function makeCollection<TDoc>(
       }
     },
 
-    live(filter: Record<string, unknown> = {}, options?: QueryOptions): LiveQuery<TDoc> {
+    live(filter: Filter<TDoc> = {}, options?: QueryOptions): LiveQuery<TDoc> {
       return new LiveQuery<TDoc>(native, collName, filter, serializeOptions(options));
     },
   };
