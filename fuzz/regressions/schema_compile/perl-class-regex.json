@@ -1,0 +1,1 @@
+{"c":{"idField":"id","fields":[{"name":"id","type":"id"},{"name":"code","type":"string","regex":"^\\d{3}-\\w+\\s?$"}]}}

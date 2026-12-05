@@ -1,6 +1,6 @@
 ---
 title: Electron bridge
-description: Main + preload + renderer setup, schema-hash handshake, Authorizer, timeouts, and what a renderer cannot do yet.
+description: Main + preload + renderer setup, schema handshake, Authorizer, timeouts, and what a renderer cannot do yet.
 ---
 
 The `@nookdb/electron` package lets Electron renderers use the same `db.users.find(...)` / `db.users.live(...)` API as the main process — no IPC code, no manual serialization.
@@ -83,9 +83,9 @@ The renderer-side `db` is a typed proxy. Method calls forward to the main-proces
 
 The two example apps, [`electron-todo`](https://github.com/nookwright/nookdb/tree/main/examples/electron-todo) and [`electron-notes`](https://github.com/nookwright/nookdb/tree/main/examples/electron-notes), are complete runnable versions of this setup.
 
-## Schema-hash handshake
+## Schema handshake
 
-When a renderer connects, it sends its schema hash. Main compares to its own; on mismatch, the connection is rejected with a `NookSchemaError`. This prevents silently divergent schemas from corrupting state. Import the same schema module in main and in every renderer.
+When a renderer connects, it sends its schema descriptor. Main compares it, in canonical form, to its own; on mismatch, the connection is rejected with a `NookSchemaError`. This prevents silently divergent schemas from corrupting state. Import the same schema module in main and in every renderer.
 
 ## Authorizer
 

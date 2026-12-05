@@ -1,0 +1,5 @@
+target/
+artifacts/
+coverage/
+# Inputs libFuzzer discovers while running; the committed seeds live in corpus/.
+work/

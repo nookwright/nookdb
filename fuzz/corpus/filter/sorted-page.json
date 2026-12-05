@@ -1,0 +1,1 @@
+{"docs":[{"id":"1","name":"al","role":"admin","n":9007199254740993},{"id":"2","name":"bo","role":"user","n":9007199254740992.0},{"id":"3","name":"cy","role":"guest","n":9007199254740992},{"id":"4","name":"dd","role":"user","n":-1}],"filter":{"role":{"$ne":"root"}},"options":{"sort":[["n","desc"]],"limit":3,"offset":1}}

@@ -1,0 +1,1 @@
+{"docs":[{"id":"1","name":"al","role":"admin","n":1},{"id":"2","name":"bo","role":"user","n":2,"f":0.5},{"id":"3","name":"cy","role":"guest","n":-3}],"filter":{"n":{"$gte":1,"$lt":3},"role":{"$in":["admin","user"]},"f":{"$exists":false}}}

@@ -1,0 +1,1 @@
+{"docs":[{"id":"1","name":"al","role":"admin","n":1}],"filter":{"n":{"$regex":"a"},"$or":[]}}

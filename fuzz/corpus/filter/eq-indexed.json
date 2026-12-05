@@ -1,0 +1,1 @@
+{"docs":[{"id":"1","name":"al","role":"admin","n":1},{"id":"2","name":"bo","role":"user","n":2,"f":null,"tags":["a"]},{"id":"3","name":"cy","role":"user","n":2.5,"flag":true}],"filter":{"role":"user"}}

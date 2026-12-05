@@ -190,12 +190,29 @@ pub(crate) fn read_entry<R: std::io::Read>(r: &mut R) -> Result<ReadEntry, NookE
     if key_len == 0 {
         return Ok(ReadEntry::Sentinel);
     }
-    let mut key = vec![0u8; key_len];
-    read_exact_or_truncated(r, &mut key)?;
+    let key = read_frame_body(r, key_len)?;
     let value_len = read_frame_len(r, "value")?;
-    let mut value = vec![0u8; value_len];
-    read_exact_or_truncated(r, &mut value)?;
+    let value = read_frame_body(r, value_len)?;
     Ok(ReadEntry::Entry { key, value })
+}
+
+/// Reads a frame body of `len` bytes. The buffer grows with the bytes that
+/// actually arrive, so a large declared length in a short or crafted file
+/// cannot force a large allocation up front.
+fn read_frame_body<R: std::io::Read>(r: &mut R, len: usize) -> Result<Vec<u8>, NookError> {
+    use std::io::Read as _;
+    const INITIAL_CAPACITY: usize = 64 * 1024;
+    let mut buf = Vec::with_capacity(len.min(INITIAL_CAPACITY));
+    let limit = u64::try_from(len).unwrap_or(u64::MAX);
+    r.take(limit)
+        .read_to_end(&mut buf)
+        .map_err(NookError::Storage)?;
+    if buf.len() < len {
+        return Err(NookError::Corruption {
+            msg: "truncated backup stream".into(),
+        });
+    }
+    Ok(buf)
 }
 
 /// Wrapper that mirrors bytes through to `inner` while updating a

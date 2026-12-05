@@ -9,6 +9,9 @@ pub(crate) mod codec;
 pub mod collection;
 pub mod database;
 pub mod error;
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod index;
 pub mod live;
 pub mod migrate;

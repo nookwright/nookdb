@@ -1,0 +1,1 @@
+{"m":{"idField":"id","fields":[{"name":"id","type":"id","regex":"^[a-z]+$"},{"name":"tags","type":"array","items":{"type":"enum","variants":["a","b"]}},{"name":"grid","type":"array","optional":true,"items":{"type":"array","nullable":true,"items":{"type":"number","min":-1,"max":1}}}]}}

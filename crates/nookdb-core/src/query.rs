@@ -159,21 +159,38 @@ fn cmp_values(a: Option<&serde_json::Value>, b: Option<&serde_json::Value>) -> s
     }
 }
 
-/// Orders two JSON numbers. Integers are compared EXACTLY (via `i64`/`u64`)
-/// so values above `2^53` don't collapse to `Equal` through an `f64` cast;
-/// only when a side isn't integer-representable (or signs differ across the
-/// i64/u64 split) do we fall back to `f64`.
+/// Orders two JSON numbers exactly. Two integers compare as `i128`, an
+/// integer against a float goes through [`cmp_int_float`] without rounding
+/// the integer, and only two floats compare as `f64`. Values above `2^53`
+/// therefore never collapse to `Equal`, and the order stays transitive.
 fn cmp_numbers(x: &serde_json::Number, y: &serde_json::Number) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    if let (Some(a), Some(b)) = (x.as_i64(), y.as_i64()) {
-        return a.cmp(&b);
+    let int = |n: &serde_json::Number| {
+        n.as_i64()
+            .map(i128::from)
+            .or_else(|| n.as_u64().map(i128::from))
+    };
+    let float = |n: &serde_json::Number| n.as_f64().unwrap_or(0.0);
+    match (int(x), int(y)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(a), None) => cmp_int_float(a, float(y)),
+        (None, Some(b)) => cmp_int_float(b, float(x)).reverse(),
+        (None, None) => float(x).partial_cmp(&float(y)).unwrap_or(Ordering::Equal),
     }
-    if let (Some(a), Some(b)) = (x.as_u64(), y.as_u64()) {
-        return a.cmp(&b);
-    }
-    match (x.as_f64(), y.as_f64()) {
-        (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
-        _ => Ordering::Equal,
+}
+
+/// Compares an integer with a finite float exactly, without rounding the
+/// integer to `f64`. Mixing an exact integer comparison with a rounded one
+/// is not transitive (2^53 < 2^53 + 1, yet both equal 2^53 as a float),
+/// and `sort_by` panics on such an order.
+#[allow(clippy::cast_possible_truncation)]
+fn cmp_int_float(i: i128, f: f64) -> std::cmp::Ordering {
+    let floor = f.floor();
+    // Saturates outside the i128 range, which still orders correctly
+    // against any i64 or u64.
+    match i.cmp(&(floor as i128)) {
+        std::cmp::Ordering::Equal if f > floor => std::cmp::Ordering::Less,
+        other => other,
     }
 }
 
@@ -345,5 +362,65 @@ mod tests {
         let arr = Box::leak(Box::new(FieldType::Array(Box::new(FieldType::String))));
         let err = o.apply(vec![], "id", |_| Some(arr)).unwrap_err();
         assert!(matches!(err, crate::error::NookError::Schema { .. }));
+    }
+    #[test]
+    fn sorts_mixed_integers_and_floats_near_2_pow_53_without_panicking() {
+        // Found by fuzzing: an exact integer comparison mixed with a rounded
+        // float one is not a total order, and `sort_by` panics on it.
+        let values = [
+            "9007199254740992",
+            "9007199254740993",
+            "9007199254740992.0",
+            "9007199254740994",
+            "9007199254740991",
+            "9007199254740993.0",
+        ];
+        // The value order the fuzzer used; a simple cycle does not trip the
+        // order check in `sort_by`.
+        let picks = "2135004024041003301043040155404430104123140424510445120450404135";
+        let docs: Vec<serde_json::Value> = picks
+            .bytes()
+            .enumerate()
+            .map(|(i, p)| {
+                let n: serde_json::Value =
+                    serde_json::from_str(values[usize::from(p - b'0')]).unwrap();
+                json!({"id": format!("{i:03}"), "n": n})
+            })
+            .collect();
+        let o = QueryOptions::parse(Some(r#"{"sort":[["n","asc"]]}"#)).unwrap();
+        let out = o.apply(docs, "id", num_ty).unwrap();
+        let ns: Vec<f64> = out.iter().map(|d| d["n"].as_f64().unwrap()).collect();
+        assert!(ns.windows(2).all(|w| w[0] <= w[1]));
+        let pos = |want: &str| {
+            let want: serde_json::Value = serde_json::from_str(want).unwrap();
+            out.iter().position(|d| d["n"] == want).unwrap()
+        };
+        assert!(pos("9007199254740992") < pos("9007199254740993"));
+        assert!(pos("9007199254740993") < pos("9007199254740994"));
+    }
+
+    #[test]
+    fn compares_integers_and_floats_exactly() {
+        use std::cmp::Ordering;
+        let n = |s: &str| serde_json::from_str::<serde_json::Number>(s).unwrap();
+        assert_eq!(
+            cmp_numbers(&n("9007199254740993"), &n("9007199254740992.0")),
+            Ordering::Greater
+        );
+        assert_eq!(
+            cmp_numbers(&n("9007199254740992.0"), &n("9007199254740992")),
+            Ordering::Equal
+        );
+        assert_eq!(cmp_numbers(&n("1"), &n("1.5")), Ordering::Less);
+        assert_eq!(cmp_numbers(&n("-2"), &n("-1.5")), Ordering::Less);
+        assert_eq!(
+            cmp_numbers(&n("18446744073709551615"), &n("1e300")),
+            Ordering::Less
+        );
+        assert_eq!(
+            cmp_numbers(&n("-9223372036854775808"), &n("-1e300")),
+            Ordering::Greater
+        );
+        assert_eq!(cmp_numbers(&n("0"), &n("-0.0")), Ordering::Equal);
     }
 }
