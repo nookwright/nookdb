@@ -11,7 +11,11 @@
  *     import { exposeNookBridge } from '@nookdb/electron/preload';
  *     exposeNookBridge();
  *
- * The main-side application code is expected to send the port via:
+ * The main-side application code sends the port with:
+ *
+ *     hostHandle.attach(win);
+ *
+ * or by hand:
  *
  *     const { port1, port2 } = new MessageChannelMain();
  *     hostHandle.connectPort(port1, { frameUrl, origin, webContentsId });

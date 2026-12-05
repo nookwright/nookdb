@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **`host.attach(win)` in `@nookdb/electron/main`.** Connecting a window used to take the same block every time: create a `MessageChannelMain`, pass one end to `connectPort`, and post the other to the page after it loads. `attach` does it in one call and also handles what that block missed: a reloaded or navigated page gets a fresh port (the old port is dropped, releasing its live subscriptions), a window that has already loaded is connected at once, and a destroyed window is disconnected. It returns a function that disconnects early, and `host.close()` detaches every attached window. `connectPort` is unchanged. The examples now use `attach`.
+
 ## [1.1.0] - 2026-05-30
 
 ### Added

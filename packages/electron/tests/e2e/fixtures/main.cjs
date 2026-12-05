@@ -4,7 +4,8 @@
  *
  * Usage: electron main.cjs
  * Environment:
- *   NOOK_E2E_MODE = 'happy' | 'mismatch' | 'deny'  (default: 'happy')
+ *   NOOK_E2E_MODE = 'happy' | 'mismatch' | 'deny' | 'attach'  (default: 'happy')
+ *   'attach' connects the window with host.attach(win) instead of by hand.
  */
 const { app, BrowserWindow, MessageChannelMain } = require('electron');
 const path = require('node:path');
@@ -52,17 +53,24 @@ async function main() {
   });
 
   const rendererUrl = pathToFileURL(path.resolve(__dirname, 'renderer.html')).href;
-  await win.loadURL(rendererUrl);
 
-  // Transfer a port to the renderer
-  const { port1, port2 } = new MessageChannelMain();
-  const sender = {
-    frameUrl: win.webContents.getURL(),
-    origin: null,
-    webContentsId: win.webContents.id,
-  };
-  host.connectPort(port1, sender);
-  win.webContents.postMessage('nook:port', null, [port2]);
+  if (mode === 'attach') {
+    // One call, before the page loads. Reloads get a fresh port on their own.
+    host.attach(win);
+    await win.loadURL(rendererUrl);
+  } else {
+    await win.loadURL(rendererUrl);
+
+    // Transfer a port to the renderer
+    const { port1, port2 } = new MessageChannelMain();
+    const sender = {
+      frameUrl: win.webContents.getURL(),
+      origin: null,
+      webContentsId: win.webContents.id,
+    };
+    host.connectPort(port1, sender);
+    win.webContents.postMessage('nook:port', null, [port2]);
+  }
 
   app.on('window-all-closed', async () => {
     await host.close();

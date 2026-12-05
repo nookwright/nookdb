@@ -1,4 +1,4 @@
-import { app, BrowserWindow, MessageChannelMain } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { openHost } from '@nookdb/electron/main';
@@ -19,15 +19,8 @@ async function createWindow() {
     },
   });
 
-  const { port1, port2 } = new MessageChannelMain();
-  host.connectPort(port1, {
-    frameUrl: null,
-    origin: null,
-    webContentsId: win.webContents.id,
-  });
-  win.webContents.once('did-finish-load', () => {
-    win.webContents.postMessage('nook:port', null, [port2]);
-  });
+  // Gives this window its line to the database, now and after every reload.
+  host.attach(win);
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     await win.loadURL(process.env['ELECTRON_RENDERER_URL']);

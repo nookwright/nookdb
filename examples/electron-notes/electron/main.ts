@@ -1,15 +1,12 @@
-import { app, BrowserWindow, MessageChannelMain } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { openHost } from '@nookdb/electron/main';
+import { openHost, type HostHandle } from '@nookdb/electron/main';
 import { schema } from '../src/schema.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-async function openWindow(
-  host: Awaited<ReturnType<typeof openHost>>,
-  x: number,
-): Promise<void> {
+async function openWindow(host: HostHandle, x: number): Promise<void> {
   const win = new BrowserWindow({
     width: 600,
     height: 700,
@@ -22,15 +19,8 @@ async function openWindow(
     },
   });
 
-  const { port1, port2 } = new MessageChannelMain();
-  host.connectPort(port1, {
-    frameUrl: null,
-    origin: null,
-    webContentsId: win.webContents.id,
-  });
-  win.webContents.once('did-finish-load', () => {
-    win.webContents.postMessage('nook:port', null, [port2]);
-  });
+  // Gives this window its line to the database, now and after every reload.
+  host.attach(win);
 
   if (process.env['ELECTRON_RENDERER_URL'] !== undefined) {
     await win.loadURL(process.env['ELECTRON_RENDERER_URL']);
