@@ -32,6 +32,9 @@ pub struct ReadTx {
     /// as `table`; like `table`, the `Arc`-backed `ReadOnlyTable` fully
     /// owns its data and does not borrow the `ReadTransaction`.
     index_table: Option<redb::ReadOnlyTable<&'static [u8], &'static [u8]>>,
+    /// `None` when the full-text search table has never been written to.
+    /// Same snapshot and ownership as `index_table`.
+    search_table: Option<redb::ReadOnlyTable<&'static [u8], &'static [u8]>>,
 }
 
 impl ReadTx {
@@ -46,7 +49,16 @@ impl ReadTx {
             Err(redb::TableError::TableDoesNotExist(_)) => None,
             Err(e) => return Err(map_redb_table_error(e)),
         };
-        Ok(Self { table, index_table })
+        let search_table = match txn.open_table(crate::search::SEARCH_ENTRIES) {
+            Ok(t) => Some(t),
+            Err(redb::TableError::TableDoesNotExist(_)) => None,
+            Err(e) => return Err(map_redb_table_error(e)),
+        };
+        Ok(Self {
+            table,
+            index_table,
+            search_table,
+        })
     }
 
     /// Returns the value stored under `(collection, key)`, or `None`.
@@ -188,6 +200,8 @@ pub(crate) enum TableSel {
     Entries,
     /// The secondary-index table.
     Index,
+    /// The full-text search table (see [`crate::search`]).
+    Search,
 }
 
 impl ReadTx {
@@ -198,7 +212,18 @@ impl ReadTx {
         match sel {
             TableSel::Entries => self.table.as_ref(),
             TableSel::Index => self.index_table.as_ref(),
+            TableSel::Search => self.search_table.as_ref(),
         }
+    }
+
+    /// The value under the raw search-table key `k`, or `None`.
+    pub(crate) fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        self.raw_get(TableSel::Search, k)
+    }
+
+    /// Every raw search-table `(key, value)` pair in `[lo, hi)`.
+    pub(crate) fn search_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        self.raw_range(TableSel::Search, lo, hi)
     }
 
     /// The value under the raw key `k` of table `sel`, or `None`.
@@ -259,6 +284,8 @@ pub(crate) struct OverlayData {
     entries: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     /// Buffered index-table writes, same encoding as `entries`.
     index: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Buffered search-table writes, same encoding as `entries`.
+    search: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     /// What each write of the current [`Overlay::apply`] call replaced in
     /// the buffer, in write order, so a failing call can be undone.
     undo: Vec<Undo>,
@@ -283,6 +310,7 @@ impl OverlayData {
         match sel {
             TableSel::Entries => &self.entries,
             TableSel::Index => &self.index,
+            TableSel::Search => &self.search,
         }
     }
 
@@ -290,6 +318,7 @@ impl OverlayData {
         match sel {
             TableSel::Entries => &mut self.entries,
             TableSel::Index => &mut self.index,
+            TableSel::Search => &mut self.search,
         }
     }
 
@@ -416,6 +445,7 @@ impl Overlay {
                 base,
                 entries: BTreeMap::new(),
                 index: BTreeMap::new(),
+                search: BTreeMap::new(),
                 undo: Vec::new(),
             },
             touched: Vec::new(),
@@ -474,6 +504,8 @@ enum Store<'tx> {
         /// as `table` so index maintenance and document writes commit (or
         /// roll back) atomically together.
         index_table: Table<'tx, &'static [u8], &'static [u8]>,
+        /// Full-text search table, from the same write transaction.
+        search_table: Table<'tx, &'static [u8], &'static [u8]>,
     },
     /// Writes buffered in memory over a snapshot (see [`Overlay`]).
     Overlay(&'tx mut OverlayData),
@@ -502,19 +534,49 @@ impl<'tx> WriteTx<'tx> {
         let index_table = txn
             .open_table(crate::index::engine::INDEX_ENTRIES)
             .map_err(map_redb_table_error)?;
+        let search_table = txn
+            .open_table(crate::search::SEARCH_ENTRIES)
+            .map_err(map_redb_table_error)?;
         Ok(Self {
-            store: Store::Redb { table, index_table },
+            store: Store::Redb {
+                table,
+                index_table,
+                search_table,
+            },
             touched: Vec::new(),
         })
     }
 
+    /// The redb table behind `sel`.
+    fn redb_table<'s>(
+        store: &'s mut Store<'tx>,
+        sel: TableSel,
+    ) -> Option<&'s mut Table<'tx, &'static [u8], &'static [u8]>> {
+        match store {
+            Store::Redb {
+                table,
+                index_table,
+                search_table,
+            } => Some(match sel {
+                TableSel::Entries => table,
+                TableSel::Index => index_table,
+                TableSel::Search => search_table,
+            }),
+            Store::Overlay(_) => None,
+        }
+    }
+
     fn raw_get(&self, sel: TableSel, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         match &self.store {
-            Store::Redb { table, index_table } => {
-                let t = if sel == TableSel::Entries {
-                    table
-                } else {
-                    index_table
+            Store::Redb {
+                table,
+                index_table,
+                search_table,
+            } => {
+                let t = match sel {
+                    TableSel::Entries => table,
+                    TableSel::Index => index_table,
+                    TableSel::Search => search_table,
                 };
                 let guard = t.get(k).map_err(map_redb_storage_error)?;
                 Ok(guard.map(|v| v.value().to_vec()))
@@ -524,32 +586,27 @@ impl<'tx> WriteTx<'tx> {
     }
 
     fn raw_insert(&mut self, sel: TableSel, k: &[u8], v: &[u8]) -> Result<(), NookError> {
-        match &mut self.store {
-            Store::Redb { table, index_table } => {
-                let t = if sel == TableSel::Entries {
-                    table
-                } else {
-                    index_table
-                };
+        match Self::redb_table(&mut self.store, sel) {
+            Some(t) => {
                 t.insert(k, v).map_err(map_redb_storage_error)?;
             }
-            Store::Overlay(o) => o.set(sel, k, Some(v.to_vec())),
+            None => {
+                if let Store::Overlay(o) = &mut self.store {
+                    o.set(sel, k, Some(v.to_vec()));
+                }
+            }
         }
         Ok(())
     }
 
     /// Removes the raw key `k`; `true` if it was present.
     fn raw_remove(&mut self, sel: TableSel, k: &[u8]) -> Result<bool, NookError> {
+        if let Some(t) = Self::redb_table(&mut self.store, sel) {
+            let removed = t.remove(k).map_err(map_redb_storage_error)?;
+            return Ok(removed.is_some());
+        }
         match &mut self.store {
-            Store::Redb { table, index_table } => {
-                let t = if sel == TableSel::Entries {
-                    table
-                } else {
-                    index_table
-                };
-                let removed = t.remove(k).map_err(map_redb_storage_error)?;
-                Ok(removed.is_some())
-            }
+            Store::Redb { .. } => Ok(false),
             Store::Overlay(o) => {
                 let existed = o.get(sel, k)?.is_some();
                 if existed {
@@ -562,14 +619,18 @@ impl<'tx> WriteTx<'tx> {
 
     fn raw_range(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
         match &self.store {
-            Store::Redb { table, index_table } => {
+            Store::Redb {
+                table,
+                index_table,
+                search_table,
+            } => {
                 if lo >= hi {
                     return Ok(vec![]);
                 }
-                let t = if sel == TableSel::Entries {
-                    table
-                } else {
-                    index_table
+                let t = match sel {
+                    TableSel::Entries => table,
+                    TableSel::Index => index_table,
+                    TableSel::Search => search_table,
                 };
                 collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
             }
@@ -579,14 +640,18 @@ impl<'tx> WriteTx<'tx> {
 
     fn raw_count(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
         match &self.store {
-            Store::Redb { table, index_table } => {
+            Store::Redb {
+                table,
+                index_table,
+                search_table,
+            } => {
                 if lo >= hi {
                     return Ok(0);
                 }
-                let t = if sel == TableSel::Entries {
-                    table
-                } else {
-                    index_table
+                let t = match sel {
+                    TableSel::Entries => table,
+                    TableSel::Index => index_table,
+                    TableSel::Search => search_table,
                 };
                 let mut n = 0;
                 for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
@@ -602,10 +667,19 @@ impl<'tx> WriteTx<'tx> {
     /// Writes the buffered changes of an overlay into this (redb-backed)
     /// transaction.
     pub(crate) fn apply_overlay(&mut self, data: OverlayData) -> Result<(), NookError> {
-        let Store::Redb { table, index_table } = &mut self.store else {
+        let Store::Redb {
+            table,
+            index_table,
+            search_table,
+        } = &mut self.store
+        else {
             return Err(not_in_overlay("committing an overlay"));
         };
-        for (t, writes) in [(table, data.entries), (index_table, data.index)] {
+        for (t, writes) in [
+            (table, data.entries),
+            (index_table, data.index),
+            (search_table, data.search),
+        ] {
             for (k, v) in writes {
                 match v {
                     Some(v) => {
@@ -775,7 +849,8 @@ impl<'tx> WriteTx<'tx> {
         Ok(iter.next().is_some())
     }
 
-    /// Removes every row from the `entries` table AND the index table.
+    /// Removes every row from the `entries` table, the index table and the
+    /// search table.
     ///
     /// Used by backup restore when `allow_overwrite=true`. Every collection
     /// that held a document is recorded as reset, so observers see the
@@ -803,7 +878,44 @@ impl<'tx> WriteTx<'tx> {
         for c in &cleared {
             self.record_reset(c);
         }
-        self.clear_index_table()
+        self.clear_index_table()?;
+        self.clear_search_table()
+    }
+
+    /// Removes every row from the full-text search table, postings and
+    /// bookkeeping alike. The next `crate::index::sync_indexes` rebuilds
+    /// every searchable field from the stored documents.
+    pub(crate) fn clear_search_table(&mut self) -> Result<(), NookError> {
+        let Store::Redb { search_table, .. } = &mut self.store else {
+            return Err(not_in_overlay("clearing the search table"));
+        };
+        search_table
+            .retain(|_, _| false)
+            .map_err(map_redb_storage_error)?;
+        Ok(())
+    }
+
+    /// The value under the raw search-table key `k` in the uncommitted
+    /// state of this transaction, or `None`.
+    pub(crate) fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        self.raw_get(TableSel::Search, k)
+    }
+
+    /// Inserts or overwrites a raw search-table pair.
+    pub(crate) fn search_put(&mut self, k: &[u8], v: &[u8]) -> Result<(), NookError> {
+        self.raw_insert(TableSel::Search, k, v)
+    }
+
+    /// Removes a raw search-table key; a missing key is not an error.
+    pub(crate) fn search_delete(&mut self, k: &[u8]) -> Result<(), NookError> {
+        self.raw_remove(TableSel::Search, k)?;
+        Ok(())
+    }
+
+    /// Every raw search-table `(key, value)` pair in `[lo, hi)`, in the
+    /// uncommitted state of this transaction.
+    pub(crate) fn search_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        self.raw_range(TableSel::Search, lo, hi)
     }
 
     /// Removes every row from the index table, entries and bookkeeping

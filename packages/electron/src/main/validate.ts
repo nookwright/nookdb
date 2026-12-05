@@ -9,7 +9,7 @@
  */
 
 import type { QueryOptions } from 'nookdb/schema';
-import type { LiveKind, QueryOp } from '../shared/wire.js';
+import type { BridgeSearch, LiveKind, QueryOp } from '../shared/wire.js';
 
 const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'insert',
@@ -21,6 +21,7 @@ const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'update',
   'upsert',
   'aggregate',
+  'search',
 ]);
 
 export type ParsedRequest =
@@ -42,6 +43,8 @@ export type ParsedRequest =
       options: QueryOptions | undefined;
       /** The aggregation (without its filter) of an `aggregate`; otherwise undefined. */
       aggregate: Record<string, unknown> | undefined;
+      /** The query of a `search`; otherwise undefined. */
+      search?: BridgeSearch | undefined;
     }
   | {
       kind: 'subscribe';
@@ -53,6 +56,8 @@ export type ParsedRequest =
       liveKind: LiveKind;
       /** The aggregation (without its filter) of an `'aggregate'` query; otherwise undefined. */
       aggregate: Record<string, unknown> | undefined;
+      /** The query of a `liveKind: 'search'` subscription; otherwise undefined. */
+      search?: BridgeSearch | undefined;
     }
   | { kind: 'cancel'; subscriptionId: string }
   /** A host-to-renderer envelope type; never sent by a well-behaved renderer. */
@@ -105,7 +110,13 @@ function optionsJson(env: Record<string, unknown>): QueryOptions | undefined {
   return objectJson(env, 'optionsJson', 'options') as QueryOptions;
 }
 
-const LIVE_KINDS: ReadonlySet<string> = new Set<LiveKind>(['list', 'one', 'count', 'aggregate']);
+const LIVE_KINDS: ReadonlySet<string> = new Set<LiveKind>([
+  'list',
+  'one',
+  'count',
+  'aggregate',
+  'search',
+]);
 
 /**
  * The aggregation carried in `optionsJson` by an `aggregate` op or an
@@ -119,6 +130,41 @@ function aggregationJson(env: Record<string, unknown>): Record<string, unknown> 
     throw new Invalid("the aggregation's filter belongs in the filter argument");
   }
   return spec;
+}
+
+/**
+ * Splits search options (`{ query?, fields?, limit?, offset? }`) into the
+ * full-text part and the pagination. `query` is read from `queryFrom`
+ * (the arguments of a `search`, the options of a live search).
+ */
+function searchParts(
+  queryFrom: Record<string, unknown>,
+  options: Record<string, unknown> | undefined,
+): { search: BridgeSearch; options: QueryOptions | undefined } {
+  const query = queryFrom.query;
+  if (typeof query !== 'string') throw new Invalid('the search query must be a string');
+  const search: BridgeSearch = { query };
+  const rest: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(options ?? {})) {
+    if (k === 'query' && options !== queryFrom) throw new Invalid("unexpected 'query' option");
+    if (k === 'query') continue;
+    if (k === 'fields') {
+      if (!Array.isArray(v) || !v.every((f) => typeof f === 'string')) {
+        throw new Invalid('the search fields must be an array of strings');
+      }
+      search.fields = v;
+    } else if (k === 'limit' || k === 'offset') {
+      rest[k] = v;
+    } else if (k === 'include') {
+      throw new Invalid("search does not take 'include'");
+    } else {
+      throw new Invalid(`unknown search option '${k}'`);
+    }
+  }
+  return {
+    search,
+    options: Object.keys(rest).length === 0 ? undefined : (rest as QueryOptions),
+  };
 }
 
 /** The `liveKind` of a `subscribe` (absent means `'list'`). */
@@ -180,6 +226,26 @@ export function parseRequest(raw: unknown): ParsedRequest {
             aggregate: aggregationJson(raw),
           };
         }
+        if (op === 'search') {
+          const args = objectJson(raw, 'argsJson', 'the search arguments');
+          const filter = args.filter ?? {};
+          if (!isRecord(filter)) throw new Invalid("the search's filter must be an object");
+          const rawOptions =
+            raw.optionsJson === undefined ? undefined : objectJson(raw, 'optionsJson', 'options');
+          const parts = searchParts(args, rawOptions);
+          return {
+            kind: 'query',
+            id: reqId,
+            collection,
+            op,
+            payload: filter,
+            docs: undefined,
+            update: undefined,
+            options: parts.options,
+            aggregate: undefined,
+            search: parts.search,
+          };
+        }
         if (op === 'insertMany') {
           return {
             kind: 'query',
@@ -212,6 +278,21 @@ export function parseRequest(raw: unknown): ParsedRequest {
       }
       case 'subscribe': {
         const liveKind = liveKindOf(raw);
+        if (liveKind === 'search') {
+          const searchOptions = objectJson(raw, 'optionsJson', 'the search options');
+          const parts = searchParts(searchOptions, searchOptions);
+          return {
+            kind: 'subscribe',
+            id: str(raw, 'id'),
+            subscriptionId: str(raw, 'subscriptionId'),
+            collection: str(raw, 'collection'),
+            filter: objectJson(raw, 'filterJson', 'the filter'),
+            options: parts.options,
+            liveKind,
+            aggregate: undefined,
+            search: parts.search,
+          };
+        }
         const aggregate = liveKind === 'aggregate' ? aggregationJson(raw) : undefined;
         const options = liveKind === 'aggregate' ? undefined : optionsJson(raw);
         if (liveKind === 'count' && options !== undefined) {

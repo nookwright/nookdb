@@ -20,8 +20,8 @@ export interface SenderInfo {
  *
  * The host calls `authorize(sender, op)` before every `insert`,
  * `insertMany`, `upsert`, `find`, `findOne`, `count`, `aggregate`, `delete`,
- * `update` and `subscribe` a renderer sends, after the request has been parsed and
- * validated. `op` carries parsed objects (see {@link BridgeOp}): `filter`,
+ * `update`, `search` and `subscribe` a renderer sends, after the request has
+ * been parsed and validated. `op` carries parsed objects (see {@link BridgeOp}): `filter`,
  * `doc`, `docs`, `update` and `options`, never JSON strings. An `update`
  * arrives as one operation with its `filter` and its `update` operators; an
  * `upsert` carries the whole replacement document in `doc`; an `insertMany`
@@ -30,14 +30,17 @@ export interface SenderInfo {
  * A read with `include` carries `include`: every included relation with the
  * collection its documents are read from (see {@link BridgeOp.include}).
  * A `subscribe` carries `liveKind`: `'list'` for `live()`, `'one'` for
- * `liveOne()`, `'count'` for `liveCount()` and `'aggregate'` for
- * `liveAggregate()`. An `aggregate` op and an `'aggregate'` subscription
+ * `liveOne()`, `'count'` for `liveCount()`, `'aggregate'` for
+ * `liveAggregate()` and `'search'` for `liveSearch()`. An `aggregate` op and an `'aggregate'` subscription
  * carry their `filter` and, in `aggregate`, the rest of the aggregation
  * (`groupBy`, `count`, `sum`, ...): they reveal only those summaries, so an
  * authorizer may allow them where it refuses the documents. A `liveOne(id)` arrives as a
  * filter on the id field (`{ id }`); a count never has options and only
  * reveals how many documents match, so an authorizer may allow a count
- * where it refuses the documents themselves.
+ * where it refuses the documents themselves. A `search` (and a `subscribe`
+ * with `liveKind: 'search'`, from `liveSearch()`) carries its query text
+ * and fields in `search`, its filter in `filter`, and `limit` / `offset` in
+ * `options`; it returns whole documents, like `find`.
  * Return (or resolve) `true` to allow; `false` makes the renderer's call
  * reject with `NookForbiddenError`. A thrown error is reported to the
  * renderer as a failed call. Cancelling a subscription is not authorized

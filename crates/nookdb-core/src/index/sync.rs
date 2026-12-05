@@ -62,23 +62,35 @@ pub struct IndexSyncReport {
     /// Stored values left out of the indexes because the typed API could
     /// not have written them (not a JSON object, or a key with a NUL byte).
     pub skipped_documents: usize,
+    /// `(collection, field)` of every full-text index built from stored
+    /// documents (see [`crate::search`]).
+    pub search_built: Vec<(String, String)>,
+    /// `(collection, field)` of every full-text index removed because the
+    /// field is no longer searchable.
+    pub search_dropped: Vec<(String, String)>,
 }
 
 impl IndexSyncReport {
     /// `true` when the indexes were already in line with the schema.
     #[must_use]
     pub fn is_noop(&self) -> bool {
-        self.built.is_empty() && self.dropped.is_empty()
+        self.built.is_empty()
+            && self.dropped.is_empty()
+            && self.search_built.is_empty()
+            && self.search_dropped.is_empty()
     }
 }
 
-/// Brings the index table in line with `schema`.
+/// Brings the index table and the full-text search table in line with
+/// `schema`.
 ///
 /// - An index the schema declares but the file has not built is built from
 ///   the documents already stored.
 /// - An index the file has built but the schema no longer declares is
 ///   removed, entries and all.
 /// - An index whose `unique` flag changed is rebuilt.
+/// - The same goes for full-text indexes: a field that became searchable is
+///   indexed, one that no longer is loses its index.
 ///
 /// Call it once after opening a database with a schema, and again after a
 /// restore, before the first typed read or write. When nothing changed it
@@ -99,12 +111,23 @@ pub fn sync_indexes(db: &Database, schema: &SchemaIr) -> Result<IndexSyncReport,
         if tx.index_get(FORMAT_KEY)?.as_deref() != Some(FORMAT_VERSION) {
             return Ok(false);
         }
-        Ok(parse_built(&tx.index_range_entries(BUILT_PREFIX, BUILT_UPPER)?)? == declared)
+        if parse_built(&tx.index_range_entries(BUILT_PREFIX, BUILT_UPPER)?)? != declared {
+            return Ok(false);
+        }
+        crate::search::sync::in_line(tx, schema)
     })?;
     if in_line {
         return Ok(IndexSyncReport::default());
     }
-    db.write(|tx| apply(tx, schema, &declared))
+    db.write(|tx| {
+        // Both steps are no-ops for a table that is already in line.
+        let mut report = apply(tx, schema, &declared)?;
+        let (search, skipped) = crate::search::sync::apply(tx, schema)?;
+        report.search_built = search.built;
+        report.search_dropped = search.dropped;
+        report.skipped_documents = report.skipped_documents.max(skipped);
+        Ok(report)
+    })
 }
 
 /// Every index `schema` declares. A field list declared twice is one index,

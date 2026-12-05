@@ -10,6 +10,7 @@ import {
 } from './errors.js';
 import {
   makeCollection,
+  parseSearchHits,
   prepareBatch,
   serializeOptions,
   serializeUpdate,
@@ -31,6 +32,12 @@ import {
   type ExactAggregateSpec,
 } from './aggregate.js';
 import { applyDefaults } from './schema/defaults.js';
+import {
+  assertSearchQuery,
+  serializeSearchOptions,
+  type SearchHit,
+  type SearchOptions,
+} from './search.js';
 import type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
 
 /**
@@ -200,7 +207,7 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
  * The collection proxy presented inside a `db.transaction(async (tx) => …)`
  * callback (and to a migration's `up`). Same surface as the top-level
  * {@link Collection} (insert / insertMany / find / findOne / count / delete /
- * update / upsert) but every op is bound to the enclosing write transaction;
+ * update / upsert / search) but every op is bound to the enclosing write transaction;
  * reads, and the results of `delete` / `update` / `upsert`, see the
  * transaction's own uncommitted writes. Each write is checked when it is
  * called: a failing write rejects at once and leaves the transaction as it
@@ -227,6 +234,8 @@ export interface TxCollection<TDoc, TRel = Record<never, never>> {
   delete(filter?: Filter<TDoc>): Promise<number>;
   update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number>;
   upsert(doc: Partial<TDoc>): Promise<UpsertResult>;
+  /** Full-text search that also sees the transaction's own writes. */
+  search(query: string, options?: SearchOptions<TDoc>): Promise<SearchHit<TDoc>[]>;
 }
 
 /**
@@ -740,6 +749,17 @@ function makeTxCollection<TDoc>(
       } catch (err) {
         throw mapNativeError(err);
       }
+    },
+    async search(query: string, options?: SearchOptions<TDoc>): Promise<SearchHit<TDoc>[]> {
+      assertSearchQuery(query);
+      const optionsJson = serializeSearchOptions(options as SearchOptions<never> | undefined);
+      let rows: string;
+      try {
+        rows = await native.txSearch(txHandle, collName, query, optionsJson);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+      return parseSearchHits<TDoc>(rows);
     },
   };
   // The typed signatures (generic over `include`) are on `TxCollection`.

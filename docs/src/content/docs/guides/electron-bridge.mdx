@@ -111,7 +111,7 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 ```
 
 - `sender` is `{ frameUrl, origin, webContentsId }` for the window. `attach` fills it in from the page URL; with `connectPort` it is the object you passed.
-- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, include?, liveKind?, aggregate? }`, already parsed: `filter`, `doc`, `docs`, `update`, `options` and `aggregate` are plain objects (`docs` an array of them), never JSON strings.
+- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, include?, search?, liveKind?, aggregate? }`, already parsed: `filter`, `doc`, `docs`, `update`, `options`, `search` and `aggregate` are plain objects (`docs` an array of them), never JSON strings.
 
 | `kind`       | `filter` | `doc` | `docs` | `update` | `options` (sort / limit / offset) |
 | ------------ | -------- | ----- | ------ | -------- | --------------------------------- |
@@ -124,11 +124,12 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 | `aggregate`  | yes      |       |        |          | (the aggregation is in `aggregate`) |
 | `delete`     | yes      |       |        |          |                                   |
 | `update`     | yes      |       |        | yes      |                                   |
+| `search`     | yes      |       |        |          | limit / offset, when passed       |
 | `subscribe`  | yes      |       |        |          | when the renderer passed any      |
 
 A renderer's `insertMany(docs)` arrives as one `{ kind: 'insertMany', docs }` op carrying every document of the batch, as the renderer sent them (before defaults are filled in). Allowing it allows the whole batch; refusing it refuses the whole batch. To check documents one by one, loop over `op.docs` in your authorizer.
 
-`subscribe` is a live query, and `op.liveKind` says which: `'list'` for `live()`, `'one'` for `liveOne()` and `'count'` for `liveCount()`. A `liveOne(id)` arrives as a filter on the id field (`{ id }`). A count never carries options and reveals only how many documents match, so an authorizer can allow it where it refuses the documents:
+`subscribe` is a live query, and `op.liveKind` says which: `'list'` for `live()`, `'one'` for `liveOne()`, `'count'` for `liveCount()` and `'search'` for `liveSearch()`. A `liveOne(id)` arrives as a filter on the id field (`{ id }`). A count never carries options and reveals only how many documents match, so an authorizer can allow it where it refuses the documents:
 
 ```ts
 const acl: Authorizer = {
@@ -141,6 +142,19 @@ const acl: Authorizer = {
 ```
 
 A renderer's `aggregate(spec)` arrives as one `aggregate` op, and `liveAggregate(spec)` as a `subscribe` with `liveKind: 'aggregate'`. Both carry the spec's filter in `filter` and the rest in `aggregate`, normalized: `{ groupBy: ['status'], count: true, sum: ['total'], sort: [['sum.total', 'desc']] }` (field lists as arrays, `sort` as `[key, direction]` pairs). Like a count, an aggregation reveals only the summaries it asks for, so an authorizer can allow it on a collection whose documents it refuses, or check `op.aggregate` to allow some summaries and not others.
+
+A renderer's `search(query, options)` arrives as a `search` op: `search` is `{ query, fields? }` (the query text as typed and the fields to search, all searchable fields when absent), `filter` is the search filter (`{}` when none) and `options` holds only `limit` / `offset`. It returns whole documents, like `find`, so apply the same rules. A `liveSearch()` is a `subscribe` with `liveKind: 'search'` and the same `search`, `filter` and `options`:
+
+```ts
+const acl: Authorizer = {
+  authorize(_sender, op) {
+    const searching = op.kind === 'search' || op.liveKind === 'search';
+    // Search only the titles of public notes.
+    if (searching) return op.filter?.public === true && op.search?.fields?.join() === 'title';
+    return op.collection === 'notes';
+  },
+};
+```
 
 A renderer's `update(filter, ops)` arrives as one `update` op: `filter` selects the documents and `update` holds what the renderer sent, operators (`{ $set: {...}, $inc: {...} }`) or a plain patch. An `upsert(doc)` carries the whole replacement document in `doc`. Both run atomically in the main process. Treat `op`'s objects as read-only: the host runs the same objects after you allow them.
 
@@ -172,11 +186,11 @@ Yes — open the same app in two windows and writes from one render live updates
 
 ## What a renderer cannot do yet
 
-The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete`, `live`, `liveOne`, `liveCount` and `liveAggregate`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
+The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete`, `search`, `live`, `liveOne`, `liveCount`, `liveAggregate` and `liveSearch`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
 
 - **`db.transaction()` is not on the renderer handle.**
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.** Pass `migrations` to `openHost` to run them in the main process.
-- **`explain()` and `explainAggregate()` are not on the renderer handle.** Call them in the main process.
+- **`explain()`, `explainAggregate()` and `explainSearch()` are not on the renderer handle.** Call them in the main process.
 
 Two limits on the main-process side belong here too:
 

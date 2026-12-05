@@ -15,6 +15,7 @@ use nookdb_core::live::{LiveEngine, LiveKind, SubId};
 use nookdb_core::migrate::{is_reserved_collection, Runner};
 use nookdb_core::relations::verify_references;
 use nookdb_core::schema::ir::SchemaIr;
+use nookdb_core::search::SearchOptions;
 use nookdb_core::{
     backup_to_path, restore_from_path, Database as CoreDatabase, NookError, Overlay,
     RestoreOptions, WriteTx,
@@ -546,6 +547,53 @@ impl JsDatabase {
         value_to_json(explain.to_json())
     }
 
+    /// Full-text search: the documents of `collection` matching `query`,
+    /// best first, as one JSON array of `{ "doc": {...}, "score": n }`.
+    /// `options_json` is `{ limit?, offset?, filter?, fields? }`.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi]
+    pub async fn search(
+        &self,
+        collection: String,
+        query: String,
+        options_json: Option<String>,
+    ) -> napi::Result<String> {
+        let (db, schema) = self.get_db_and_schema()?;
+        let opts = parse_search_options(options_json)?;
+        tokio::task::spawn_blocking(move || {
+            let c = Collection::new(&db, &schema, &collection)?;
+            c.search_json(&query, &opts)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)
+    }
+
+    /// Runs `search(collection, query, optionsJson)` and returns how it was
+    /// executed, as a JSON string:
+    /// `{ kind: "search", fields, clauses, filtered, candidates, examined, returned }`.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi(js_name = "explainSearch")]
+    pub async fn explain_search(
+        &self,
+        collection: String,
+        query: String,
+        options_json: Option<String>,
+    ) -> napi::Result<String> {
+        let (db, schema) = self.get_db_and_schema()?;
+        let opts = parse_search_options(options_json)?;
+        let plan = tokio::task::spawn_blocking(move || {
+            let c = Collection::new(&db, &schema, &collection)?;
+            c.explain_search(&query, &opts)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        value_to_json(plan.to_json())
+    }
+
     /// Deletes every document in `collection` matching `filter_json`,
     /// returning the number removed.
     ///
@@ -855,6 +903,27 @@ impl JsDatabase {
         Ok(clamp_count(n))
     }
 
+    /// `search` as seen by the transaction `txHandle`: its own uncommitted
+    /// writes are searched too.
+    ///
+    /// # Errors
+    ///
+    /// As `txFind`.
+    #[napi(js_name = "txSearch")]
+    pub async fn tx_search(
+        &self,
+        tx_handle: i64,
+        collection: String,
+        query: String,
+        options_json: Option<String>,
+    ) -> napi::Result<String> {
+        let opts = parse_search_options(options_json)?;
+        self.with_session(tx_handle, move |s| {
+            s.read(&collection, |c, tx| c.search_json_in_tx(tx, &query, &opts))
+        })
+        .await
+    }
+
     /// Writes the transaction `txHandle` atomically, in one write
     /// transaction, and ends it. On failure nothing is written.
     ///
@@ -1085,8 +1154,12 @@ impl JsDatabase {
     ///
     /// `kind` picks what the query computes: `"list"` (the default) for the
     /// matching documents, `"one"` for the first match or `null`, `"count"`
-    /// for the number of matches. It is the last parameter so callers that
-    /// predate it keep working.
+    /// for the number of matches, `"aggregate"` for the rows of an
+    /// aggregation (then `options_json` is the aggregation without its
+    /// filter), `"search"` for full-text search results
+    /// (then `options_json` is `{ query, limit?, offset?, fields? }` and
+    /// `filter_json` the search filter). It is the last parameter so callers
+    /// that predate it keep working.
     ///
     /// Returns `{ subscriptionId, initialJson }`: `initialJson` is the
     /// **synchronously** computed first snapshot envelope
@@ -1120,17 +1193,20 @@ impl JsDatabase {
                 msg: format!("invalid filter JSON: {e}"),
             })
         })?;
-        // A live aggregate carries its aggregation where other kinds carry
-        // their query options.
-        let aggregate = if kind == LiveKind::Aggregate {
-            Some(parse_aggregate_spec(&filter_json, options_json.as_deref())?)
-        } else {
-            None
-        };
-        let opts = if aggregate.is_some() {
-            nookdb_core::query::QueryOptions::default()
-        } else {
-            parse_options(options_json)?
+        // A live aggregate carries its aggregation, and a search its own
+        // options (the query among them), where other kinds carry their
+        // query options.
+        let spec = match kind {
+            LiveKind::Aggregate => {
+                LiveSpec::Aggregate(parse_aggregate_spec(&filter_json, options_json.as_deref())?)
+            }
+            LiveKind::Search => {
+                let (query, mut search) =
+                    SearchOptions::parse_live(options_json.as_deref()).map_err(map_nook_error)?;
+                search.filter = filter;
+                LiveSpec::Search(query, search)
+            }
+            _ => LiveSpec::Query(filter, parse_options(options_json)?),
         };
         let sink = Arc::new(TsfnSink::new(on_emit));
         let sink_dyn: Arc<dyn nookdb_core::live::EmitSink> = sink.clone();
@@ -1139,9 +1215,14 @@ impl JsDatabase {
         // blocking pool like every other typed op so the async runtime
         // isn't stalled.
         let (engine, sub, initial) = tokio::task::spawn_blocking(move || {
-            let (sub, initial) = match aggregate {
-                Some(spec) => engine.register_aggregate(&collection, spec, sink_dyn),
-                None => engine.register_kind(&collection, kind, filter, opts, sink_dyn),
+            let (sub, initial) = match spec {
+                LiveSpec::Query(filter, opts) => {
+                    engine.register_kind(&collection, kind, filter, opts, sink_dyn)
+                }
+                LiveSpec::Aggregate(agg) => engine.register_aggregate(&collection, agg, sink_dyn),
+                LiveSpec::Search(query, search) => {
+                    engine.register_search(&collection, query, search, sink_dyn)
+                }
             };
             (engine, sub, initial)
         })
@@ -1530,6 +1611,22 @@ fn parse_filter(filter_json: &str) -> napi::Result<serde_json::Value> {
 /// `None`/empty → default. Decode errors map to a typed `[invalid_arg]`.
 fn parse_options(options_json: Option<String>) -> napi::Result<nookdb_core::query::QueryOptions> {
     nookdb_core::query::QueryOptions::parse(options_json.as_deref()).map_err(map_nook_error)
+}
+
+/// What a `live()` call registers.
+enum LiveSpec {
+    /// A list / one / count query: its filter and options.
+    Query(serde_json::Value, nookdb_core::query::QueryOptions),
+    /// A live aggregation: its spec (the filter included).
+    Aggregate(AggregateSpec),
+    /// A full-text search: its query text and options.
+    Search(String, SearchOptions),
+}
+
+/// Decodes the optional search `optionsJson` (`{ limit?, offset?, filter?,
+/// fields? }`). Decode errors map to a typed `[invalid_arg]`.
+fn parse_search_options(options_json: Option<String>) -> napi::Result<SearchOptions> {
+    SearchOptions::parse(options_json.as_deref()).map_err(map_nook_error)
 }
 
 /// Serialises one document `Value` back to a JSON string. A serialisation

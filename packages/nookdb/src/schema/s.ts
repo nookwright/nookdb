@@ -38,6 +38,7 @@ interface RawField {
   regex?: string;
   variants?: string[];
   items?: RawField;
+  searchable?: true;
   ref?: RawRef;
 }
 
@@ -78,6 +79,7 @@ interface FieldState {
   email?: true;
   regex?: string;
   variants?: string[];
+  searchable?: true;
   defaultVal?: unknown;
   /**
    * Item builder of an `array` field. Kept in the state (not only on the
@@ -200,6 +202,15 @@ class StringBuilder extends FieldBuilder<string> {
   regex(re: RegExp): StringBuilder {
     return new StringBuilder({ ...this._state, regex: re.source });
   }
+
+  /**
+   * Indexes the field for full-text search (`collection.search`,
+   * `liveSearch`). The index is kept in step with every write, and built
+   * for existing documents the next time the database opens.
+   */
+  searchable(): StringBuilder {
+    return new StringBuilder({ ...this._state, searchable: true });
+  }
 }
 
 class NumberBuilder extends FieldBuilder<number> {
@@ -308,9 +319,18 @@ class ArrayBuilder<TItem extends FieldBuilder<unknown, boolean, boolean>>
   /** @internal — the item builder for descriptor recursion */
   readonly _itemBuilder: TItem;
 
-  constructor(itemBuilder: TItem) {
-    super({ type: 'array', itemBuilder });
+  constructor(itemBuilder: TItem, state?: FieldState) {
+    super(state ?? { type: 'array', itemBuilder });
     this._itemBuilder = itemBuilder;
+  }
+
+  /**
+   * Indexes an array of strings for full-text search: every item is
+   * searched, and a phrase never spans two items. Only available on
+   * `s.array(s.string())`.
+   */
+  searchable(this: ArrayBuilder<StringBuilder>): ArrayBuilder<StringBuilder> {
+    return new ArrayBuilder(this._itemBuilder, { ...this._state, searchable: true });
   }
 }
 
@@ -705,6 +725,7 @@ function emitFieldDescriptor(
   if (st.max !== undefined) raw.max = st.max;
   if (st.regex !== undefined) raw.regex = st.regex;
   if (st.variants !== undefined && st.variants.length > 0) raw.variants = st.variants;
+  if (st.searchable === true) raw.searchable = true;
   if (st.type === 'array' && st.itemBuilder !== undefined) {
     raw.items = emitFieldDescriptor('__item__', st.itemBuilder);
   }

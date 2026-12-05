@@ -1,11 +1,13 @@
 import {
   assertCollectionNamesAllowed,
+  liveSearchOptionsJson,
   LiveQuery,
   liveOneFilter,
   type LiveNative,
   NookError,
   RESERVED_COLLECTION_NAMES,
   serializeAggregate,
+  serializeSearchOptions,
   serializeUpdate,
   withDocumentIndex,
 } from 'nookdb/schema';
@@ -20,6 +22,8 @@ import type {
   InsertDoc,
   QueryOptions,
   SchemaShape,
+  SearchHit,
+  SearchOptions,
   UpdateOps,
   UpsertResult,
 } from 'nookdb/schema';
@@ -36,12 +40,12 @@ function serialize(options?: QueryOptions): string | undefined {
 
 /**
  * A collection as seen from a renderer: the main-process
- * {@link Collection} without `explain()` and `explainAggregate()`, which
- * run in the main process only.
+ * {@link Collection} without `explain()`, `explainAggregate()` and
+ * `explainSearch()`, which run in the main process only.
  */
 export type RemoteCollection<TDoc, TRel = Record<never, never>> = Omit<
   Collection<TDoc, TRel>,
-  'explain' | 'explainAggregate'
+  'explain' | 'explainAggregate' | 'explainSearch'
 >;
 
 /**
@@ -160,6 +164,28 @@ export function makeRemoteCollection<TDoc>(
         filter,
         specJson,
         'aggregate',
+      );
+    },
+    async search(query: string, options?: SearchOptions<TDoc>): Promise<SearchHit<TDoc>[]> {
+      // One request: `{ query, filter }` as arguments, pagination and
+      // fields as options.
+      const { filter, ...rest } = options ?? {};
+      const argsJson = JSON.stringify({ query, filter: filter ?? {} });
+      return rpc<SearchHit<TDoc>[]>(
+        dispatcher,
+        'search',
+        collName,
+        argsJson,
+        serializeSearchOptions(rest as SearchOptions<never>),
+      );
+    },
+    liveSearch(query: string, options?: SearchOptions<TDoc>): LiveQuery<TDoc, SearchHit<TDoc>[]> {
+      return new LiveQuery<TDoc, SearchHit<TDoc>[]>(
+        live,
+        collName,
+        options?.filter ?? {},
+        liveSearchOptionsJson(query, options as SearchOptions<never> | undefined),
+        'search',
       );
     },
   };

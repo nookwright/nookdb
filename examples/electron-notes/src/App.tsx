@@ -11,10 +11,18 @@ type Note = (typeof schema)['notes']['$type'];
 export function App({ db }: { db: DB }) {
   const notes = useLive(() => db.notes.live(), [db]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  // Full-text search over title, body and tags, best match first. An empty
+  // query matches nothing, so the sidebar falls back to every note.
+  const hits = useLive(() => db.notes.liveSearch(query, { limit: 50 }), [db, query]);
+  const searching = query.trim().length > 0;
 
   const sorted = useMemo(
-    () => notes.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [notes],
+    () =>
+      searching
+        ? hits.map((h) => h.doc)
+        : notes.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [searching, hits, notes],
   );
 
   const selected = sorted.find((n) => n.id === selectedId) ?? sorted[0] ?? null;
@@ -33,6 +41,13 @@ export function App({ db }: { db: DB }) {
       }}
     >
       <aside style={{ borderRight: '1px solid #ddd', overflow: 'auto' }}>
+        <input
+          type="search"
+          placeholder="Search notes (try nook* or &quot;exact phrase&quot;)"
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); }}
+          style={{ width: '100%', boxSizing: 'border-box', padding: '8px 12px', border: 0, borderBottom: '1px solid #ddd' }}
+        />
         <NoteList
           notes={sorted}
           selectedId={selected?.id ?? null}

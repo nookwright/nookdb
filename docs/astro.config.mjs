@@ -30,6 +30,7 @@ export default defineConfig({
             { label: 'Zod, Valibot, Standard Schema', link: '/guides/standard-schema/' },
             { label: 'Queries', link: '/guides/queries/' },
             { label: 'Relations', link: '/guides/relations/' },
+            { label: 'Full-text search', link: '/guides/full-text-search/' },
             { label: 'Reactive: live()', link: '/guides/reactive-live/' },
             { label: 'Vue: useLive', link: '/guides/vue/' },
             { label: 'Svelte: liveStore', link: '/guides/svelte/' },

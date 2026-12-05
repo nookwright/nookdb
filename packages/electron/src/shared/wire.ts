@@ -29,7 +29,8 @@ export type QueryOp =
   | 'delete'
   | 'update'
   | 'upsert'
-  | 'aggregate';
+  | 'aggregate'
+  | 'search';
 
 export type BridgeOpKind = QueryOp | 'subscribe';
 
@@ -56,17 +57,21 @@ export interface IncludedRelation {
  * | `count`      | yes    |     |      |        | when given |
  * | `delete`     | yes    |     |      |        |            |
  * | `update`     | yes    |     |      | yes    |            |
+ * | `search`     | yes    |     |      |        | when given |
  * | `subscribe`  | yes    |     |      |        | when given |
  *
  * A `find`, `findOne` or `subscribe` whose options name relations in
  * `include` also carries `include`: each relation with the collection its
  * documents are read from, so an authorizer can refuse a read that would
  * reveal documents of a collection it does not allow.
+ * A `search` also carries `search` (the query text and, when given, the
+ * fields to search); its `options` hold only `limit` / `offset`.
  * A `subscribe` also carries `liveKind`: `'list'` for `live()`, `'one'`
- * for `liveOne()` (an id is sent as a filter on the id field) and
+ * for `liveOne()` (an id is sent as a filter on the id field),
  * `'count'` for `liveCount()` (never with options), `'aggregate'` for
- * `liveAggregate()`. An `aggregate` op and an `'aggregate'` subscription
- * carry the aggregation (everything but its filter) in `aggregate`.
+ * `liveAggregate()` and `'search'` for `liveSearch()` (with `search`, like
+ * a `search`). An `aggregate` op and an `'aggregate'` subscription carry
+ * the aggregation (everything but its filter) in `aggregate`.
  * A renderer `update(filter, ops)`, `upsert(doc)` and `insertMany(docs)`
  * each reach the host as one operation and run atomically in the main
  * process: an authorizer sees a whole `insertMany` batch at once and
@@ -96,8 +101,15 @@ export interface BridgeOp {
    */
   include?: IncludedRelation[];
   /**
-   * What a `subscribe` computes: `'list'` (`live()`), `'one'` (`liveOne()`)
-   * or `'count'` (`liveCount()`). Present for `subscribe` only.
+   * The query of a `search`, or of a `subscribe` whose `liveKind` is
+   * `'search'`: its text and the fields to search (all searchable fields
+   * when absent).
+   */
+  search?: BridgeSearch;
+  /**
+   * What a `subscribe` computes: `'list'` (`live()`), `'one'` (`liveOne()`),
+   * `'count'` (`liveCount()`), `'aggregate'` (`liveAggregate()`) or
+   * `'search'` (`liveSearch()`). Present for `subscribe` only.
    */
   liveKind?: LiveKind;
   /**
@@ -107,6 +119,12 @@ export interface BridgeOp {
    * `[key, direction]` pairs. Present for those two only.
    */
   aggregate?: Record<string, unknown>;
+}
+
+/** The full-text part of a `search` operation. */
+export interface BridgeSearch {
+  query: string;
+  fields?: string[];
 }
 
 /** The `[kind] message` convention mirrors NAPI's error mapping. */
@@ -126,7 +144,9 @@ export type Envelope =
       /**
        * JSON: the document for `insert` / `upsert`, an array of
        * documents for `insertMany`, `{ "filter": {...}, "ops": {...} }`
-       * for `update`, the filter for every other op.
+       * for `update`, `{ "query": "...", "filter": {...} }` for `search`
+       * (whose `optionsJson` is `{ limit?, offset?, fields? }`), the filter
+       * for every other op.
        */
       argsJson: string;
       /** Query options, or for `aggregate` the aggregation without its filter. */
@@ -140,7 +160,11 @@ export type Envelope =
       filterJson: string;
       /** Query options, or for an `'aggregate'` query the aggregation without its filter. */
       optionsJson?: string | undefined;
-      /** `'one'`, `'count'` or `'aggregate'`; absent for a list query. */
+      /**
+       * `'one'`, `'count'`, `'aggregate'` or `'search'`; absent for a list
+       * query. A search sends `{ query, limit?, offset?, fields? }` as
+       * `optionsJson`.
+       */
       liveKind?: LiveKind | undefined;
     }
   | { type: 'subscribe-cancel'; subscriptionId: string }

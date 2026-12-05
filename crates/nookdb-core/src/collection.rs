@@ -20,8 +20,10 @@ use crate::timestamps::Clock;
 mod aggregate;
 mod refs;
 mod replace;
+mod search;
 pub use aggregate::{AggregateExplain, AggregateSpec};
 pub use replace::UpsertOutcome;
+pub use search::SearchResult;
 
 /// The storage view a query reads from: a committed snapshot
 /// ([`ReadTx`]) or the uncommitted state of a write transaction
@@ -766,6 +768,7 @@ impl<'a> Collection<'a> {
             for idx in &self.ir.indexes {
                 delete_doc_entry(tx, &self.name, idx, d, &id)?;
             }
+            crate::search::unindex_doc(tx, &self.name, self.ir, d, &id)?;
             if tx.delete(&self.name, &id)? {
                 removed += 1;
             }
@@ -903,6 +906,7 @@ impl<'a> Collection<'a> {
         for idx in &self.ir.indexes {
             put_doc_entry(tx, &self.name, idx, doc, id)?;
         }
+        crate::search::index_doc(tx, &self.name, self.ir, doc, id)?;
         Ok(())
     }
 

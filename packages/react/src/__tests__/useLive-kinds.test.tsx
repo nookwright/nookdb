@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, expectTypeOf, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { LiveQuery, type Collection, type LiveNative } from 'nookdb/schema';
+import { LiveQuery, type Collection, type LiveNative, type SearchHit } from 'nookdb/schema';
 import { useLive } from '../index.js';
 
 afterEach(cleanup);
@@ -35,6 +35,39 @@ function controlledNative(initialValue: unknown) {
 }
 
 describe('useLive with non-list queries', () => {
+  it('returns typed search hits: [] before the first snapshot, then the results', async () => {
+    const n = controlledNative([{ doc: { id: 'a' }, score: 1.5 }]);
+    function Results(): React.ReactElement {
+      const hits = useLive(
+        () =>
+          new LiveQuery<Item, SearchHit<Item>[]>(
+            n.native,
+            'items',
+            {},
+            JSON.stringify({ query: 'nook*' }),
+            'search',
+          ),
+      );
+      expectTypeOf(hits).toEqualTypeOf<SearchHit<Item>[]>();
+      return <div data-testid="hits">{hits.map((h) => h.doc.id).join(',')}</div>;
+    }
+    render(<Results />);
+    expect(screen.getByTestId('hits').textContent).toBe('');
+    expect(n.live.mock.calls[0]?.[2]).toBe('{"query":"nook*"}');
+    await act(async () => {
+      n.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('hits').textContent).toBe('a');
+    act(() =>
+      n.emit([
+        { doc: { id: 'b' }, score: 2 },
+        { doc: { id: 'a' }, score: 1 },
+      ]),
+    );
+    expect(screen.getByTestId('hits').textContent).toBe('b,a');
+  });
+
   it('returns a count: 0 before the first snapshot, then the live number', async () => {
     const n = controlledNative(3);
     function Count(): React.ReactElement {

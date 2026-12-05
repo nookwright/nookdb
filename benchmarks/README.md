@@ -21,6 +21,7 @@ The runner writes `results.json` and prints a Markdown-friendly summary.
 | `transaction` | Read-modify-write loop of 100 docs: one commit per op, and inside one `db.transaction` |
 | `live` | One insert, then wait for the live query's emission (nookdb only) |
 | `aggregate` | `GROUP BY` count on an indexed field, count + sum + avg per customer (every row), filtered sum per year |
+| `search` | Full-text search, top 20 by BM25: one term, a prefix, a phrase, two terms (vs an FTS5 table with `unicode61 remove_diacritics 2`) |
 
 Each case runs across seed sizes of 1k / 10k / 100k rows.
 

@@ -1,0 +1,142 @@
+---
+title: Full-text search
+description: searchable() fields, collection.search, liveSearch, the query syntax, ranking, Turkish and accent folding, and how the index is kept.
+---
+
+Mark the text fields you want to search with `.searchable()`, then call `search` on the collection. Results come back best match first.
+
+```ts
+import { open, s } from 'nookdb';
+
+const schema = {
+  notes: s.collection({
+    id: s.id(),
+    title: s.string().searchable(),
+    body: s.string().searchable().default(''),
+    tags: s.array(s.string()).searchable().default([]),
+    done: s.boolean().default(false),
+  }),
+};
+
+const db = await open('./app.db', { schema });
+
+const hits = await db.notes.search('local first');
+// [{ doc: { id, title, body, tags, done }, score: 2.71 }, …]
+```
+
+`search` resolves to `SearchHit<Doc>[]`: each hit is `{ doc, score }`, where `doc` is typed from the schema and `score` is a BM25 relevance score (higher is better). Scores order the results of one search. Don't compare them across searches.
+
+## Declaring searchable fields
+
+`.searchable()` is available on `s.string()` and on `s.array(s.string())`. It combines with the other chains (`.optional()`, `.nullable()`, `.default(...)`, `.min(...)`). Each item of a searchable array is indexed, and a phrase never matches across two items. A collection can have any number of searchable fields. `open()` rejects `searchable` on any other type with a `NookSchemaError`.
+
+The searchable fields are part of the schema: the [Electron bridge](/guides/electron-bridge/) compares them during its handshake, so main and renderers must agree on them.
+
+## Query syntax
+
+| Query           | Matches documents that contain…                                 |
+| --------------- | --------------------------------------------------------------- |
+| `local first`   | both `local` and `first`, anywhere in the searched fields (AND) |
+| `nook*`         | a word starting with `nook` (`nook`, `nookdb`, …)               |
+| `"local first"` | `local` immediately followed by `first`, in one field           |
+| `"local fir*"`  | a phrase whose last word is a prefix                            |
+| `-draft`        | not `draft`                                                     |
+| `-"old notes"`  | not the phrase `old notes`                                      |
+
+Clauses combine with AND. There is no `OR`. A word that splits into several terms, such as `e-mail`, `don't` or `東京`, is searched as a phrase. Any punctuation other than `"`, a leading `-` and a trailing `*` is ignored. An empty query, or one that only excludes, returns `[]`. Malformed syntax such as an unterminated quote never throws; the phrase simply runs to the end of the query.
+
+## Matching rules
+
+Text is split into words by the Unicode word-boundary rules (UAX #29), and each word is normalized:
+
+- **Case is ignored.** Turkish dotted and dotless I fold together, so `İstanbul`, `ISTANBUL`, `istanbul` and `ıstanbul` are the same word.
+- **Accents are ignored.** `café` matches `cafe`, `Ölçü` matches `olcu`, `Straße` matches `strasse`. `ø`, `ł`, `đ`, `æ`, `œ` and `þ` fold to their Latin letters.
+- **Numbers are words.** `2024`, `3.14` and `v2` can all be searched.
+- **Chinese and Japanese ideographs are one word each**, and Japanese kana and Korean words follow the Unicode rules, so CJK text is searchable. A multi-character query such as `東京` becomes a phrase and matches only the characters side by side.
+- **Apostrophes split words.** `İstanbul'da` is the two words `istanbul` and `da`, so searching `istanbul` finds it.
+- **There is no stemming.** `note` does not match `notes`. Use a prefix (`note*`) to match both.
+- Words longer than 64 bytes are cut to 64 bytes, in the stored text and in queries alike.
+
+## Options
+
+```ts
+await db.notes.search('nook*', {
+  filter: { done: false }, // a regular filter; documents must match it too
+  fields: ['title'], // search only these searchable fields (default: all)
+  limit: 20,
+  offset: 40,
+});
+```
+
+- `filter` takes everything [`find`](/guides/queries/#filters) does. It is checked on the documents the search returns, in score order, and the search stops reading once it has `offset + limit` results.
+- `fields` limits the search to some of the searchable fields. Naming a field that is not searchable rejects with `NookInvalidArgError`.
+- Without `limit`, every match is returned.
+- `include` is not an option of `search`: a hit holds the document alone. To show [related documents](/guides/relations/), read them with `find` on the ids of the hits. Passing `include` rejects with `NookInvalidArgError`.
+
+A collection with no searchable field rejects `search` with a `NookSchemaError`.
+
+## Ranking
+
+Results are ordered by BM25 (k1 = 1.2, b = 0.75), computed per field and summed across the searched fields. A word that is rare in the collection counts for more than a common one, a document that repeats a word ranks higher, and a match in a short field counts for more than the same match in a long one. A prefix or a phrase is scored as one term, counting every occurrence of any of its expansions or of the whole phrase. Ties are broken by id, so the order is stable.
+
+## Live search
+
+`liveSearch` returns a [`LiveQuery`](/guides/reactive-live/) whose value is the current results:
+
+```ts
+const results = db.notes.liveSearch('meeting', { filter: { done: false }, limit: 10 });
+results.subscribe((hits) => render(hits)); // SearchHit<Note>[]
+```
+
+It is `[]` until the first snapshot. It emits when the set of matching documents, their content or their order changes. It does not emit when only the scores move: every write changes the statistics BM25 uses, and re-emitting on each one would be noise.
+
+The framework helpers infer the hit type:
+
+```tsx
+// React
+const hits = useLive(() => db.notes.liveSearch(query, { limit: 50 }), [query]);
+// hits: SearchHit<Note>[]
+```
+
+`@nookdb/vue`, `@nookdb/svelte` and `@nookdb/solid` work the same way. The [`electron-notes` example](https://github.com/nookwright/nookdb/tree/main/examples/electron-notes) has a search box built on `liveSearch`.
+
+## Explain
+
+`explainSearch(query, options)` runs the search and reports how it went:
+
+```ts
+await db.notes.explainSearch('nook* -draft', { fields: ['title'] });
+// {
+//   kind: 'search',
+//   fields: ['title'],
+//   clauses: [
+//     { clause: 'nook*', negated: false, fields: [{ field: 'title', terms: ['nook', 'nookdb'], docs: 12 }] },
+//     { clause: '-draft', negated: true, fields: [{ field: 'title', terms: ['draft'], docs: 3 }] },
+//   ],
+//   filtered: false,
+//   candidates: 10,   // matched the query
+//   examined: 10,     // documents read
+//   returned: 10,
+// }
+```
+
+`terms` lists the stored words a clause read, which for a prefix are its expansions. A search reads only the index entries of its terms: a word is one lookup and a prefix is one range scan. It never scans the collection.
+
+## Transactions
+
+Inside `db.transaction`, `tx.notes.search(query, options)` also sees the transaction's own uncommitted writes:
+
+```ts
+await db.transaction(async (tx) => {
+  await tx.notes.insert({ title: 'Quarterly review' });
+  const hits = await tx.notes.search('quarterly'); // includes the new note
+});
+```
+
+## How the index is kept
+
+The search index lives in its own table in the database file. Every write (`insert`, `insertMany`, `update`, `upsert`, `delete`, the deletes and updates a [relation's](/guides/relations/) `onDelete: 'cascade'` or `'setNull'` makes, migrations, imports and renderer writes) updates it in the same transaction as the document, so search results are never stale, and a crash leaves the index and the documents consistent.
+
+`open()` brings the index in line with the schema, the same way it does for [indexes](/guides/schema-dsl/#existing-data). Making a field searchable indexes the documents already stored, and removing `.searchable()` deletes that field's entries. When nothing changed, this costs one small read.
+
+[Backups](/guides/backup-restore/) don't include the search index. `restore` rebuilds it from the restored documents, so `.nbkp` files written before and after full-text search existed restore the same way.

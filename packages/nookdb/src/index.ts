@@ -176,6 +176,13 @@ export type {
   NumberField,
   OrderableField,
 } from './aggregate.js';
+export type {
+  SearchClausePlan,
+  SearchFieldTerms,
+  SearchHit,
+  SearchOptions,
+  SearchPlan,
+} from './search.js';
 export { LiveQuery, livePlaceholder } from './live.js';
 export type { LiveIdleValue, LiveKind, LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';

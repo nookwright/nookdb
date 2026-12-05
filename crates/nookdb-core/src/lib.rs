@@ -22,6 +22,7 @@ pub mod planner;
 pub mod query;
 pub mod relations;
 pub mod schema;
+pub mod search;
 pub mod storage;
 pub mod timestamps;
 pub mod update;

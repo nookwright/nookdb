@@ -43,8 +43,11 @@ import { mapNativeError, NookError } from './errors.js';
  * - `'aggregate'`: the rows of an aggregation
  *   (`collection.liveAggregate()`); its `optionsJson` carries the
  *   aggregation (`{ groupBy, count, sum, … }`) instead of query options.
+ * - `'search'`: full-text search results, best first
+ *   (`collection.liveSearch()`). Emits when the matching documents or their
+ *   order change, not when only the scores move.
  */
-export type LiveKind = 'list' | 'one' | 'count' | 'aggregate';
+export type LiveKind = 'list' | 'one' | 'count' | 'aggregate' | 'search';
 
 /** Native subscription surface (declared here so the proxy is unit-testable with a stub). */
 export interface LiveNative {
@@ -80,6 +83,7 @@ function placeholderFor(kind: LiveKind): unknown {
   switch (kind) {
     case 'list':
     case 'aggregate':
+    case 'search':
       return [];
     case 'one':
       return null;
@@ -131,7 +135,8 @@ export function livePlaceholder<V>(factory: () => LiveQuery<unknown, V>): V {
  *
  * @typeParam T - the collection's document type.
  * @typeParam V - the value the query produces: `T[]` (the default) for
- *   `live()`, `T | null` for `liveOne()`, `number` for `liveCount()`.
+ *   `live()`, `T | null` for `liveOne()`, `number` for `liveCount()`,
+ *   `SearchHit<T>[]` for `liveSearch()`.
  */
 export class LiveQuery<T, V = T[]> {
   readonly #kind: LiveKind;
@@ -205,7 +210,7 @@ export class LiveQuery<T, V = T[]> {
     return this.#value;
   }
 
-  /** What this query computes: `'list'`, `'one'` or `'count'`. */
+  /** What this query computes: `'list'`, `'one'`, `'count'` or `'search'`. */
   get kind(): LiveKind {
     return this.#kind;
   }

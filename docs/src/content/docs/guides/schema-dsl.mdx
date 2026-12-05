@@ -26,13 +26,13 @@ const schema = {
 ### Available builders
 
 - `s.id()` — UUID v7 string. Auto-generated on insert if you don't supply one.
-- `s.string()` — UTF-8 string. Chain `.min(n)`, `.max(n)`, `.email()`, `.regex(/…/)`, `.nullable()`, `.optional()`, `.default(value | () => value)`.
+- `s.string()` — UTF-8 string. Chain `.min(n)`, `.max(n)`, `.email()`, `.regex(/…/)`, `.searchable()`, `.nullable()`, `.optional()`, `.default(value | () => value)`.
 - `s.number()` — JS number. Chain `.int()`, `.min(n)`, `.max(n)`, `.nullable()`, `.optional()`, `.default(...)`.
 - `s.boolean()` — Chain `.nullable()`, `.optional()`, `.default(true | false)`.
 - `s.date()` — a date. Chain `.nullable()`, `.optional()`, `.default(...)`. Read [Dates](#dates) before you use one.
 - `s.enum([...] as const)` — string literal union. The literal types flow through to `$type`, not just `string`. Chain `.default(...)`.
 - `s.ref('users', { onDelete?, as? })` — the id of a document in another collection (typed `string`). Writes are checked, deletes follow `onDelete` (`'restrict'`, `'cascade'` or `'setNull'`), and reads can bring the referenced document with `include`. Chain `.optional()`, `.nullable()`, `.default(...)`. See [Relations](/guides/relations/).
-- `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array).
+- `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array). `s.array(s.string())` also takes `.searchable()`.
 - `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`, or pass a list of fields for a [composite index](#composite-indexes), and `.timestamps()` for [creation and modification times](#timestamps). A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
 
 Every write is validated against the schema. A value that breaks a constraint, and any field the schema does not declare, is rejected with a `NookSchemaError`.
@@ -167,6 +167,22 @@ A composite index serves equality on its leading fields, optionally followed by 
 `open()` brings the indexes in line with the schema before it returns: a newly declared index is built from the documents already stored, an index the schema no longer declares is removed, and an index whose `unique` flag changed is rebuilt. Opening with a new unique index over documents that already share a value rejects with a `NookConflictError` naming the documents and leaves the file unchanged. When nothing changed this costs one small read.
 
 The first `open()` of a file written by nookdb 1.x rebuilds every index once, because the index key format changed in 2.0. Later opens do not.
+
+## Full-text search
+
+```ts
+const schema = {
+  notes: s.collection({
+    id: s.id(),
+    title: s.string().searchable(),
+    tags: s.array(s.string()).searchable().default([]),
+  }),
+};
+
+await db.notes.search('local first');   // [{ doc, score }, …], best match first
+```
+
+`.searchable()` indexes a string field, or every item of an array of strings, for `collection.search` and `liveSearch`. `open()` builds the index for documents already stored and drops it when you remove `.searchable()`, as it does for indexes. On any other field type, `open()` rejects the schema with a `NookSchemaError`. The query syntax, the matching rules (case, accents, Turkish İ/ı) and ranking are covered in the [Full-text search guide](/guides/full-text-search/).
 
 ## Changing a schema later
 

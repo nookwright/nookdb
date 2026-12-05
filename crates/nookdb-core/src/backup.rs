@@ -438,6 +438,7 @@ pub fn read_backup<R: std::io::Read>(
             // as built. Those records would claim the restored documents
             // are indexed; drop them so the next `sync_indexes` rebuilds.
             tx.clear_index_table()?;
+            tx.clear_search_table()?;
         }
         let mut restored: BTreeSet<&str> = BTreeSet::new();
         for (k, v) in &entries {

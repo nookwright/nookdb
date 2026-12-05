@@ -65,10 +65,15 @@ pub enum LiveKind {
     /// [`AggregateSpec`](crate::collection::AggregateSpec)): a JSON array.
     /// Registered with [`LiveEngine::register_aggregate`].
     Aggregate,
+    /// Full-text search results (`[{doc, score}, …]`, best first). Emits
+    /// only when the documents or their order change, not when only the
+    /// scores move. Registered with [`LiveEngine::register_search`].
+    Search,
 }
 
 impl LiveKind {
-    /// Parses the wire name (`"list"`, `"one"`, `"count"`).
+    /// Parses the wire name (`"list"`, `"one"`, `"count"`, `"aggregate"`,
+    /// `"search"`).
     ///
     /// # Errors
     ///
@@ -79,9 +84,10 @@ impl LiveKind {
             "one" => Ok(Self::One),
             "count" => Ok(Self::Count),
             "aggregate" => Ok(Self::Aggregate),
+            "search" => Ok(Self::Search),
             other => Err(crate::error::NookError::InvalidArg {
                 msg: format!(
-                    "unknown live query kind '{other}' (expected list, one, count or aggregate)"
+                    "unknown live query kind '{other}' (expected list, one, count, aggregate or search)"
                 ),
             }),
         }
@@ -95,6 +101,7 @@ impl LiveKind {
             Self::One => "one",
             Self::Count => "count",
             Self::Aggregate => "aggregate",
+            Self::Search => "search",
         }
     }
 }
@@ -112,6 +119,9 @@ struct LiveSpec {
     watched: Vec<String>,
     /// The aggregation of a [`LiveKind::Aggregate`] subscription.
     aggregate: Option<Arc<crate::collection::AggregateSpec>>,
+    /// Query text and options of a [`LiveKind::Search`] (its `filter`
+    /// field is the search filter).
+    search: Option<Arc<(String, crate::search::SearchOptions)>>,
 }
 
 /// The collections a query on `collection` reads: `collection` itself and,
@@ -146,8 +156,9 @@ struct LiveSub {
     /// The worker leaves such a sub alone (its dirty flag is kept), so no
     /// recompute is emitted ahead of the initial snapshot.
     ready: bool,
-    /// The last envelope delivered for this sub (the initial snapshot,
-    /// then each emission). A recompute equal to it is not emitted.
+    /// What the last delivered envelope is compared by (the envelope
+    /// itself, except for a search: see [`recompute_envelope`]). A
+    /// recompute with an equal key is not emitted.
     last: Arc<str>,
 }
 
@@ -270,6 +281,12 @@ impl LiveEngine {
     /// notification preceded the insert is already in the snapshot. The
     /// sub stays "not ready" until the snapshot exists; if it was marked
     /// dirty meanwhile, the worker is woken to emit a fresh recompute.
+    ///
+    /// A [`LiveKind::Aggregate`] needs its aggregation and a
+    /// [`LiveKind::Search`] its query: register them with
+    /// [`register_aggregate`](Self::register_aggregate) and
+    /// [`register_search`](Self::register_search) (here they get an error
+    /// envelope).
     #[must_use]
     pub fn register_kind(
         &self,
@@ -280,13 +297,14 @@ impl LiveEngine {
         sink: Arc<dyn EmitSink>,
     ) -> (SubId, String) {
         self.register_spec(
-            &LiveSpec {
+            LiveSpec {
                 collection: collection.to_string(),
                 kind,
                 filter,
                 options,
                 watched: Vec::new(),
                 aggregate: None,
+                search: None,
             },
             sink,
         )
@@ -304,28 +322,54 @@ impl LiveEngine {
         sink: Arc<dyn EmitSink>,
     ) -> (SubId, String) {
         self.register_spec(
-            &LiveSpec {
+            LiveSpec {
                 collection: collection.to_string(),
                 kind: LiveKind::Aggregate,
                 filter: Value::Null,
                 options: crate::query::QueryOptions::default(),
                 watched: Vec::new(),
                 aggregate: Some(Arc::new(spec)),
+                search: None,
             },
             sink,
         )
     }
 
-    fn register_spec(&self, spec: &LiveSpec, sink: Arc<dyn EmitSink>) -> (SubId, String) {
+    /// Registers a live full-text search ([`LiveKind::Search`]) for `query`
+    /// with `options` (its `filter` included). Same contract as
+    /// [`register_kind`](Self::register_kind).
+    #[must_use]
+    pub fn register_search(
+        &self,
+        collection: &str,
+        query: String,
+        options: crate::search::SearchOptions,
+        sink: Arc<dyn EmitSink>,
+    ) -> (SubId, String) {
+        self.register_spec(
+            LiveSpec {
+                collection: collection.to_string(),
+                kind: LiveKind::Search,
+                filter: options.filter.clone(),
+                options: crate::query::QueryOptions::default(),
+                watched: Vec::new(),
+                aggregate: None,
+                search: Some(Arc::new((query, options))),
+            },
+            sink,
+        )
+    }
+
+    fn register_spec(&self, spec: LiveSpec, sink: Arc<dyn EmitSink>) -> (SubId, String) {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let spec = &LiveSpec {
+        let spec = LiveSpec {
             watched: watched_collections(
                 &self.shared.schema,
                 &spec.collection,
                 spec.kind,
                 &spec.options.include,
             ),
-            ..spec.clone()
+            ..spec
         };
         if let Ok(mut subs) = self.shared.subs.lock() {
             subs.insert(
@@ -339,14 +383,14 @@ impl LiveEngine {
                 },
             );
         }
-        let initial = recompute_envelope(&self.shared, spec);
+        let (initial, key) = recompute_envelope(&self.shared, &spec);
         #[cfg(test)]
         self.run_after_initial_snapshot_hook();
         let mut wake = false;
         if let Ok(mut subs) = self.shared.subs.lock() {
             if let Some(sub) = subs.get_mut(&id) {
                 sub.ready = true;
-                sub.last = Arc::from(initial.as_str());
+                sub.last = key;
                 wake = sub.dirty;
             }
         }
@@ -384,31 +428,53 @@ impl Drop for LiveEngine {
 
 /// Runs the query through the authoritative `Collection` path against a
 /// fresh MVCC read and serialises the envelope: `value` is a JSON array
-/// (`List`), a document or `null` (`One`), or a number (`Count`). Any error
+/// (`List`, `Aggregate`, `Search`), a document or `null` (`One`), or a
+/// number (`Count`). Any error
 /// becomes an `{"ok":false,"error":"[kind] message"}` envelope (the
 /// `[kind]` convention shared with the NAPI error mapping).
-fn recompute_envelope(shared: &LiveShared, spec: &LiveSpec) -> String {
-    let run = || -> Result<String, crate::error::NookError> {
+///
+/// Also returns the key the result is compared by to decide whether it
+/// changed: the envelope itself, except for a search, whose key leaves the
+/// scores out (see [`Collection::search_live`]).
+fn recompute_envelope(shared: &LiveShared, spec: &LiveSpec) -> (String, Arc<str>) {
+    let run = || -> Result<(String, Option<String>), crate::error::NookError> {
         let coll = Collection::new(&shared.db, &shared.schema, &spec.collection)?;
-        match spec.kind {
-            LiveKind::List => coll.find_json_with(&spec.filter, &spec.options),
-            LiveKind::One => Ok(coll
+        let value = match spec.kind {
+            LiveKind::List => coll.find_json_with(&spec.filter, &spec.options)?,
+            LiveKind::One => coll
                 .find_one_json_with(&spec.filter, &spec.options)?
-                .unwrap_or_else(|| "null".to_string())),
-            LiveKind::Count => Ok(coll.count_with(&spec.filter, &spec.options)?.to_string()),
-            LiveKind::Aggregate => spec.aggregate.as_ref().map_or_else(
-                || {
-                    Err(crate::error::NookError::InvalidArg {
+                .unwrap_or_else(|| "null".to_string()),
+            LiveKind::Count => coll.count_with(&spec.filter, &spec.options)?.to_string(),
+            LiveKind::Aggregate => {
+                let Some(agg) = spec.aggregate.as_ref() else {
+                    return Err(crate::error::NookError::InvalidArg {
                         msg: "a live aggregate needs its aggregation; use register_aggregate"
                             .to_string(),
-                    })
-                },
-                |agg| coll.aggregate_json(agg),
-            ),
-        }
+                    });
+                };
+                coll.aggregate_json(agg)?
+            }
+            LiveKind::Search => {
+                let Some(search) = spec.search.as_deref() else {
+                    return Err(crate::error::NookError::InvalidArg {
+                        msg: "a live search needs a query".to_string(),
+                    });
+                };
+                let (value, key) = coll.search_live(&search.0, &search.1)?;
+                return Ok((value, Some(key)));
+            }
+        };
+        Ok((value, None))
     };
-    match catch_unwind(AssertUnwindSafe(run)) {
-        Ok(Ok(value)) => format!(r#"{{"ok":true,"value":{value}}}"#),
+    let envelope = match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(Ok((value, key))) => {
+            let envelope = format!(r#"{{"ok":true,"value":{value}}}"#);
+            let key = key.map_or_else(
+                || Arc::from(envelope.as_str()),
+                |k| Arc::from(format!("search:{k}")),
+            );
+            return (envelope, key);
+        }
         Ok(Err(e)) => serde_json::json!({
             "ok": false,
             "error": format!("[{}] {}", e.kind().as_str(), e)
@@ -419,7 +485,9 @@ fn recompute_envelope(shared: &LiveShared, spec: &LiveSpec) -> String {
             "error": "[storage] live recompute panicked"
         })
         .to_string(),
-    }
+    };
+    let key = Arc::from(envelope.as_str());
+    (envelope, key)
 }
 
 /// One dirty subscription snapshotted for lock-free recompute.
@@ -468,15 +536,15 @@ fn worker_loop(shared: &LiveShared) {
             if shared.subs.lock().map_or(true, |s| !s.contains_key(&id)) {
                 continue;
             }
-            let env = recompute_envelope(shared, &spec);
+            let (env, key) = recompute_envelope(shared, &spec);
             // Deliver only a changed result. This worker is the only writer
             // of `last` once a sub is ready, so the comparison is not racy.
             let changed = shared.subs.lock().is_ok_and(|mut subs| {
                 subs.get_mut(&id).is_some_and(|s| {
-                    if *s.last == *env {
+                    if s.last == key {
                         false
                     } else {
-                        s.last = Arc::from(env.as_str());
+                        s.last = key;
                         true
                     }
                 })

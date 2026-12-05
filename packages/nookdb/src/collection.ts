@@ -21,6 +21,8 @@
  *   bytes-keyspace delete and is intentionally NOT used here).
  * - `.update(filter, ops)` → `native.update(coll, filterJson, opsJson)`
  * - `.upsert(doc)`         → `native.upsert(coll, docJson)`
+ * - `.search(q, opts?)`    → `native.search(coll, q, optionsJson)`
+ * - `.explainSearch(q, …)` → `native.explainSearch(coll, q, optionsJson)`
  *
  * Every native call is wrapped in the `try/catch → mapNativeError`
  * pattern used throughout `database.ts`, so a `[kind] message` Rust error
@@ -45,6 +47,14 @@ import {
 import { applyDefaults } from './schema/defaults.js';
 import { LiveQuery, type LiveNative } from './live.js';
 import type { IncludeKey, WithIncluded } from './relations.js';
+import {
+  assertSearchQuery,
+  liveSearchOptionsJson,
+  serializeSearchOptions,
+  type SearchHit,
+  type SearchOptions,
+  type SearchPlan,
+} from './search.js';
 
 /** One `[field, direction]` sort key, used by the order-safe array form. */
 export type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
@@ -251,6 +261,9 @@ export interface NativeSchemaDatabase extends LiveNative {
   deleteMany(collection: string, filterJson: string): Promise<number>;
   update(collection: string, filterJson: string, opsJson: string): Promise<number>;
   upsert(collection: string, docJson: string): Promise<string>;
+  /** Resolves to `[{ doc, score }, …]` as one JSON array. */
+  search(collection: string, query: string, optionsJson?: string): Promise<string>;
+  explainSearch(collection: string, query: string, optionsJson?: string): Promise<string>;
   // Transaction primitives. Each `tx*` write runs when it is called,
   // against the transaction's state so far (its result and errors are those
   // of the transaction at that point); reads (`txFind` / `txFindOne` /
@@ -294,6 +307,12 @@ export interface NativeSchemaDatabase extends LiveNative {
     opsJson: string,
   ): Promise<number>;
   txUpsert(txHandle: number, collection: string, docJson: string): Promise<string>;
+  txSearch(
+    txHandle: number,
+    collection: string,
+    query: string,
+    optionsJson?: string,
+  ): Promise<string>;
   txRecordMigration(txHandle: number, version: number): Promise<void>;
   /**
    * Verifies references added since the last verification against the
@@ -476,6 +495,33 @@ export interface Collection<TDoc, TRel = Record<never, never>> {
   liveAggregate<const S extends AggregateSpec<TDoc>>(
     spec: ExactAggregateSpec<S>,
   ): LiveQuery<TDoc, AggregateRow<TDoc, S>[]>;
+  /**
+   * Full-text search over the collection's `.searchable()` fields: the
+   * documents matching `query` (and `options.filter`), best match first
+   * (BM25; ties by id), after `offset` / `limit`.
+   *
+   * Query syntax: `local first` (both terms), `nook*` (prefix),
+   * `"local first"` (phrase), `-draft` (exclude). Case and accents are
+   * ignored. An empty query matches nothing.
+   *
+   * @throws {NookSchemaError} when the collection has no searchable field.
+   * @throws {NookInvalidArgError} for an invalid filter or a non-searchable
+   *   field in `options.fields`.
+   */
+  search(query: string, options?: SearchOptions<TDoc>): Promise<SearchHit<TDoc>[]>;
+  /**
+   * Runs `search(query, options)` and reports how: the stored terms each
+   * clause read, how many documents matched, were read and returned. See
+   * {@link SearchPlan}.
+   */
+  explainSearch(query: string, options?: SearchOptions<TDoc>): Promise<SearchPlan>;
+  /**
+   * A live {@link search}: its value is the current results, and it emits
+   * when the matching documents, their content or their order change (not
+   * when only scores move because other documents changed). `[]` before
+   * the first snapshot.
+   */
+  liveSearch(query: string, options?: SearchOptions<TDoc>): LiveQuery<TDoc, SearchHit<TDoc>[]>;
 }
 
 /**
@@ -711,8 +757,58 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
         'aggregate',
       );
     },
+
+    async search(query: string, options?: SearchOptions<TDoc>): Promise<SearchHit<TDoc>[]> {
+      assertSearchQuery(query);
+      const optionsJson = serializeSearchOptions(options as SearchOptions<never> | undefined);
+      let rows: string;
+      try {
+        rows = await native.search(collName, query, optionsJson);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+      // Safety: same Rust-authority rationale as `find`: every stored
+      // document was validated against the schema.
+      return parseSearchHits<TDoc>(rows);
+    },
+
+    async explainSearch(query: string, options?: SearchOptions<TDoc>): Promise<SearchPlan> {
+      assertSearchQuery(query);
+      const optionsJson = serializeSearchOptions(options as SearchOptions<never> | undefined);
+      let plan: string;
+      try {
+        plan = await native.explainSearch(collName, query, optionsJson);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+      return JSON.parse(plan) as SearchPlan;
+    },
+
+    liveSearch(query: string, options?: SearchOptions<TDoc>): LiveQuery<TDoc, SearchHit<TDoc>[]> {
+      assertSearchQuery(query);
+      return new LiveQuery<TDoc, SearchHit<TDoc>[]>(
+        native,
+        collName,
+        options?.filter ?? {},
+        liveSearchOptionsJson(query, options as SearchOptions<never> | undefined),
+        'search',
+      );
+    },
   };
   return impl as unknown as Collection<TDoc, TRel>;
+}
+
+/**
+ * Parses the native search result (`[{ doc, score }, …]`).
+ *
+ * @internal Shared with the transaction proxy.
+ */
+export function parseSearchHits<TDoc>(json: string): SearchHit<TDoc>[] {
+  try {
+    return JSON.parse(json) as SearchHit<TDoc>[];
+  } catch {
+    throw mapNativeError(new Error('[corruption] malformed search result'));
+  }
 }
 
 // ── Compile-time DX guard: `$type` consumption (zero runtime) ─────────
@@ -810,4 +906,13 @@ type _LiveOneValue = AssertTrue<
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type _LiveCountValue = AssertTrue<
   Equals<ReturnType<(typeof _dxProbe)['users']['liveCount']>['value'], number>
+>;
+// `search()` MUST resolve to typed hits and `liveSearch()` MUST hold them.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _SearchReturnsHits = AssertTrue<
+  Equals<Awaited<ReturnType<(typeof _dxProbe)['users']['search']>>, SearchHit<_UsersDoc>[]>
+>;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _LiveSearchValue = AssertTrue<
+  Equals<ReturnType<(typeof _dxProbe)['users']['liveSearch']>['value'], SearchHit<_UsersDoc>[]>
 >;

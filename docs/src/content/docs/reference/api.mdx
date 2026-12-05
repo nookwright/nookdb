@@ -52,6 +52,7 @@ import type {
   IncludeOptions, PlainOptions, // options with and without include
   RelationsOf, WithIncluded,  // relation types of a collection, and a document with relations included
   OnDelete, RefOptions,       // s.ref(collection, { onDelete, as })
+  SearchOptions, SearchHit, SearchPlan, // collection.search / liveSearch / explainSearch
   TxProxy, TxCollection,      // what db.transaction(cb) passes to cb
   UpdateOps, UpdateOperators, UpdatePatch, UpsertResult, // update / upsert arguments and result
   TimestampsOptions,          // .timestamps({ createdAt?, updatedAt? })
@@ -155,10 +156,13 @@ interface Collection<Doc, Rel> {
   update(filter: Filter<Doc>, ops: UpdateOps<Doc>): Promise<number>;  // every match, atomic; returns matches
   upsert(doc: Partial<Doc>): Promise<'inserted' | 'replaced'>;        // insert, or replace the whole doc
   delete(filter?: Filter<Doc>): Promise<number>;                      // every match
+  search(query: string, options?: SearchOptions<Doc>): Promise<SearchHit<Doc>[]>; // BM25, best first
+  explainSearch(query: string, options?: SearchOptions<Doc>): Promise<SearchPlan>;
   live(filter?: Filter<Doc>, options?: QueryOptions): LiveQuery<Doc>;            // Doc[]
   liveOne(idOrFilter: string | Filter<Doc>, options?: QueryOptions): LiveQuery<Doc, Doc | null>;
   liveCount(filter?: Filter<Doc>): LiveQuery<Doc, number>;
   liveAggregate<S extends AggregateSpec<Doc>>(spec: S): LiveQuery<Doc, AggregateRow<Doc, S>[]>;
+  liveSearch(query: string, options?: SearchOptions<Doc>): LiveQuery<Doc, SearchHit<Doc>[]>;
 }
 
 interface AggregateSpec<Doc> {
@@ -214,7 +218,27 @@ interface QueryOptions {
   include?: readonly string[];  // relation names (find, findOne, live, liveOne)
 }
 type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
+
+interface SearchOptions<Doc> {
+  filter?: Filter<Doc>;               // documents must match it too
+  fields?: (keyof Doc & string)[];    // searchable fields to search (default: all)
+  limit?: number;
+  offset?: number;
+}
+interface SearchHit<Doc> { doc: Doc; score: number }   // score: BM25, higher is better
+
+interface SearchPlan {
+  kind: 'search';
+  fields: string[];
+  clauses: { clause: string; negated: boolean; fields: { field: string; terms: string[]; docs: number }[] }[];
+  filtered: boolean;
+  candidates: number;   // matched the query
+  examined: number;     // documents read
+  returned: number;
+}
 ```
+
+`search`, `explainSearch` and `liveSearch` need at least one [`.searchable()`](/guides/schema-dsl/#full-text-search) field, or they reject with a `NookSchemaError`. Query syntax: `a b` (AND), `nook*` (prefix), `"a b"` (phrase), `-a` (exclude). Case and accents are ignored. See [Full-text search](/guides/full-text-search/).
 
 In a collection declared with `.timestamps()`, `insert`, `insertMany`, `update` and `upsert` fill in `createdAt` and `updatedAt`; an update cannot change `createdAt` or set `updatedAt`. See [Timestamps](/guides/schema-dsl/#timestamps).
 
@@ -231,12 +255,12 @@ s.collection(fields).timestamps(options?: {
 
 ## `LiveQuery<Doc, Value>`
 
-Returned by `collection.live(...)` (`Value` is `Doc[]`, the default), `collection.liveOne(...)` (`Doc | null`), `collection.liveCount(...)` (`number`) and `collection.liveAggregate(...)` (the rows).
+Returned by `collection.live(...)` (`Value` is `Doc[]`, the default), `collection.liveOne(...)` (`Doc | null`), `collection.liveCount(...)` (`number`), `collection.liveAggregate(...)` (the rows) and `collection.liveSearch(...)` (`SearchHit<Doc>[]`).
 
 ```ts
 class LiveQuery<Doc, Value = Doc[]> {
   readonly value: Value;                                          // [] / null / 0 until the first snapshot
-  readonly kind: 'list' | 'one' | 'count' | 'aggregate';
+  readonly kind: 'list' | 'one' | 'count' | 'aggregate' | 'search';
   ready(): Promise<void>;                                         // resolves once the first snapshot is in
   subscribe(next: (value: Value) => void, onError?: (e: NookError) => void): () => void;
   [Symbol.asyncIterator](): AsyncIterator<Value>;
@@ -244,7 +268,7 @@ class LiveQuery<Doc, Value = Doc[]> {
 }
 ```
 
-`liveOne(id)` follows the document with that id, `liveOne(filter, options)` the first match after sort and offset; anything other than a string or a filter object throws `NookInvalidArgError`. `liveCount` is counted in the core and emits only when the number changes. See [Reactive: live()](/guides/reactive-live/#kinds-and-placeholders).
+`liveOne(id)` follows the document with that id, `liveOne(filter, options)` the first match after sort and offset; anything other than a string or a filter object throws `NookInvalidArgError`. `liveCount` is counted in the core and emits only when the number changes. `liveSearch` emits when the matching documents or their order change, not when only scores move. See [Reactive: live()](/guides/reactive-live/#kinds-and-placeholders).
 
 ## Other packages
 

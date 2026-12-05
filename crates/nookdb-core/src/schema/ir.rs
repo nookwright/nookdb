@@ -63,6 +63,9 @@ pub struct FieldIr {
     /// own constraints, recursively for nested arrays. The item's `name` is
     /// not meaningful and its `optional` flag is ignored.
     pub items: Option<Box<Self>>,
+    /// `true` when the field is full-text indexed (see [`crate::search`]).
+    /// Only `String` fields and arrays of strings may be searchable.
+    pub searchable: bool,
     /// Set when the field is a reference (`s.ref(...)`) to a document of
     /// another (or the same) collection. A reference field has type
     /// [`FieldType::String`]: it stores the target document's id.
@@ -242,6 +245,14 @@ impl CollectionIr {
     pub fn relation(&self, relation: &str) -> Option<(&FieldIr, &RefIr)> {
         self.references().find(|(_, r)| r.relation == relation)
     }
+
+    /// Names of the full-text searchable fields, in declaration order.
+    pub fn searchable_fields(&self) -> impl Iterator<Item = &str> + '_ {
+        self.fields
+            .iter()
+            .filter(|f| f.searchable)
+            .map(|f| f.name.as_str())
+    }
 }
 
 /// The compiled schema IR — a typed, validated representation of the
@@ -284,6 +295,8 @@ struct RawField {
     variants: Vec<String>,
     /// Recursive descriptor for the item type of an `array` field.
     items: Option<Box<Self>>,
+    #[serde(default)]
+    searchable: bool,
     /// Target of a `ref` field.
     #[serde(default, rename = "ref")]
     reference: Option<RawRef>,
@@ -332,6 +345,25 @@ struct RawCollection {
     timestamps: Option<RawTimestamps>,
 }
 
+/// The full-text block of [`SchemaIr::schema_hash`], same scheme as its
+/// timestamps block: only collections with a searchable field feed it,
+/// behind a marker no length prefix can take (`u64::MAX - 2`), so every
+/// other digest is unchanged.
+fn feed_searchable(h: &mut sha2::Sha256, c: &CollectionIr) {
+    use sha2::Digest;
+    let searchable: Vec<&str> = c.searchable_fields().collect();
+    if searchable.is_empty() {
+        return;
+    }
+    let len = |n: usize| u64::try_from(n).expect("schema component length fits in u64");
+    h.update((u64::MAX - 2).to_le_bytes());
+    h.update(len(searchable.len()).to_le_bytes());
+    for name in searchable {
+        h.update(len(name.len()).to_le_bytes());
+        h.update(name.as_bytes());
+    }
+}
+
 // ── SchemaIr impl ─────────────────────────────────────────────────────────────
 
 impl SchemaIr {
@@ -373,6 +405,7 @@ impl SchemaIr {
                 });
             }
             let fields = Self::compile_fields(&cname, &rc.fields)?;
+            Self::check_searchable(&cname, &fields)?;
             Self::validate_id_field(&cname, &rc.id_field, &fields)?;
             let indexes = Self::compile_indexes(&cname, &rc.indexes, &fields)?;
             let timestamps = Self::compile_timestamps(&cname, rc.timestamps, &fields)?;
@@ -561,6 +594,8 @@ impl SchemaIr {
                     }
                 }
             }
+
+            feed_searchable(&mut h, c);
         }
 
         h.finalize().into()
@@ -616,6 +651,7 @@ impl SchemaIr {
             compiled_regex,
             variants: f.variants.clone(),
             items,
+            searchable: f.searchable,
             reference,
         })
     }
@@ -783,6 +819,35 @@ impl SchemaIr {
             }
         }
         Ok(ts)
+    }
+
+    /// Rejects `searchable` on anything but a string field or an array of
+    /// strings, and on array items (the flag belongs on the array field).
+    fn check_searchable(cname: &str, fields: &[FieldIr]) -> Result<(), NookError> {
+        for f in fields {
+            if f.items.as_deref().is_some_and(|i| i.searchable) {
+                return Err(NookError::Schema {
+                    msg: format!(
+                        "field {:?} in collection {cname:?}: mark the array field searchable, not its items",
+                        f.name
+                    ),
+                });
+            }
+            let ok = match &f.ty {
+                FieldType::String => true,
+                FieldType::Array(inner) => **inner == FieldType::String,
+                _ => false,
+            };
+            if f.searchable && !ok {
+                return Err(NookError::Schema {
+                    msg: format!(
+                        "field {:?} in collection {cname:?} cannot be searchable: only strings and arrays of strings are full-text indexed",
+                        f.name
+                    ),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Rejects an index component that is unknown, optional, nullable or an
@@ -1131,6 +1196,64 @@ mod tests {
             assert_eq!(e.kind(), crate::error::NookErrorKind::Schema);
             assert!(e.to_string().contains("regex"), "got: {e}");
         }
+    }
+
+    #[test]
+    fn searchable_fields_are_part_of_the_schema_hash() {
+        fn h(body: &str, tags: &str) -> [u8; 32] {
+            SchemaIr::compile(&format!(
+                r#"{{"c":{{"idField":"id","fields":[{{"name":"id","type":"id"}},
+                  {{"name":"body","type":"string"{body}}},
+                  {{"name":"tags","type":"array","items":{{"type":"string"}}{tags}}}]}}}}"#
+            ))
+            .unwrap()
+            .schema_hash()
+        }
+        let s = r#","searchable":true"#;
+        let all = [h("", ""), h(s, ""), h("", s), h(s, s)];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        let ir = SchemaIr::compile(&format!(
+            r#"{{"c":{{"idField":"id","fields":[{{"name":"id","type":"id"}},{{"name":"b","type":"string"{s}}}]}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            ir.collection("c")
+                .unwrap()
+                .searchable_fields()
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+    }
+
+    #[test]
+    fn references_and_searchable_fields_hash_independently() {
+        fn h(r: &str, s: &str) -> [u8; 32] {
+            let field = if r.is_empty() {
+                r#"{"name":"ownerId","type":"string"}"#.to_string()
+            } else {
+                format!(r#"{{"name":"ownerId","type":"ref","ref":{{"collection":"u"}}{r}}}"#)
+            };
+            SchemaIr::compile(&format!(
+                r#"{{"u":{{"idField":"id","fields":[{{"name":"id","type":"id"}}]}},
+                  "c":{{"idField":"id","fields":[{{"name":"id","type":"id"}},{field},
+                  {{"name":"body","type":"string"{s}}}]}}}}"#
+            ))
+            .unwrap()
+            .schema_hash()
+        }
+        let s = r#","searchable":true"#;
+        let all = [h("", ""), h(" ", ""), h("", s), h(" ", s)];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        // Deterministic across compiles.
+        assert_eq!(h(" ", s), h(" ", s));
     }
 
     #[test]

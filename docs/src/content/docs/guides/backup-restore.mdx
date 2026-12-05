@@ -61,6 +61,10 @@ nookdb restore ./snap.nbkp ./app.db --allow-overwrite
 
 See the [CLI guide](/guides/cli/) for full flag reference.
 
+## Full-text search
+
+A backup holds the documents, not the [full-text search](/guides/full-text-search/) index. `restore` rebuilds the index from the restored documents and the schema of the database it restores into, so searches work as soon as it returns, and backups from any version restore the same way.
+
 ## File format
 
 The `.nbkp` v1 format is documented in the [reference](/reference/nbkp-format/) — header, length-prefixed entries, sentinel, CRC32 footer. Inspectable by any reader that follows the spec.

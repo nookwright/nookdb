@@ -29,6 +29,7 @@ import { type Authorizer, type SenderInfo } from '../shared/authorizer.js';
 import { canonicalize } from '../shared/canonical.js';
 import type {
   BridgeOp,
+  BridgeSearch,
   Envelope,
   IncludedRelation,
   LiveKind,
@@ -119,6 +120,25 @@ interface CollectionHandle {
   liveCount(filter: Record<string, unknown>): LiveQueryHandle;
   aggregate(spec: Record<string, unknown>): Promise<unknown[]>;
   liveAggregate(spec: Record<string, unknown>): LiveQueryHandle;
+  search(query: string, options: SearchCall): Promise<unknown[]>;
+  liveSearch(query: string, options: SearchCall): LiveQueryHandle;
+}
+
+/** The options a search runs with on the main side. */
+interface SearchCall {
+  filter: Record<string, unknown>;
+  limit?: number;
+  offset?: number;
+  fields?: string[];
+}
+
+/** The main-side search options of an authorized `op`. */
+function searchCall(op: BridgeOp): SearchCall {
+  const call: SearchCall = { filter: op.filter ?? {} };
+  if (op.options?.limit !== undefined) call.limit = op.options.limit;
+  if (op.options?.offset !== undefined) call.offset = op.options.offset;
+  if (op.search?.fields !== undefined) call.fields = op.search.fields;
+  return call;
 }
 
 /** The subset of LiveQuery<T, V> that Host depends on. */
@@ -135,7 +155,13 @@ const INCLUDE_OPS: ReadonlySet<BridgeOp['kind']> = new Set(['find', 'findOne', '
 /** Ops whose payload is a document rather than a filter. */
 const DOC_OPS: ReadonlySet<BridgeOp['kind']> = new Set(['insert', 'upsert']);
 /** Ops that take sort / limit / offset. */
-const OPTION_OPS: ReadonlySet<BridgeOp['kind']> = new Set(['find', 'findOne', 'count', 'subscribe']);
+const OPTION_OPS: ReadonlySet<BridgeOp['kind']> = new Set([
+  'find',
+  'findOne',
+  'count',
+  'search',
+  'subscribe',
+]);
 
 function bridgeOp(
   collection: string,
@@ -147,6 +173,7 @@ function bridgeOp(
   liveKind?: LiveKind,
   include?: IncludedRelation[],
   aggregate?: Record<string, unknown>,
+  search?: BridgeSearch,
 ): BridgeOp {
   let op: BridgeOp;
   if (kind === 'insertMany') op = { collection, kind, docs: docs ?? [] };
@@ -159,6 +186,7 @@ function bridgeOp(
   if (aggregate !== undefined && (kind === 'aggregate' || liveKind === 'aggregate')) {
     op.aggregate = aggregate;
   }
+  if (search !== undefined && (kind === 'search' || op.liveKind === 'search')) op.search = search;
   return op;
 }
 
@@ -307,6 +335,7 @@ export class Host<TSchema extends SchemaShape> {
         undefined,
         this.#includes(req.collection, req.options),
         req.aggregate,
+        req.search,
       );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
@@ -343,6 +372,7 @@ export class Host<TSchema extends SchemaShape> {
         req.liveKind,
         this.#includes(req.collection, req.options),
         req.aggregate,
+        req.search,
       );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
@@ -355,6 +385,9 @@ export class Host<TSchema extends SchemaShape> {
       else if (req.liveKind === 'count') lq = coll.liveCount(req.filter);
       else if (req.liveKind === 'aggregate') {
         lq = coll.liveAggregate({ ...op.aggregate, filter: req.filter });
+      }
+      else if (req.liveKind === 'search') {
+        lq = coll.liveSearch(op.search?.query ?? '', searchCall(op));
       }
       else lq = coll.live(req.filter, req.options);
 
@@ -482,6 +515,8 @@ export class Host<TSchema extends SchemaShape> {
         return coll.upsert(op.doc);
       case 'aggregate':
         return coll.aggregate({ ...op.aggregate, filter });
+      case 'search':
+        return coll.search(op.search?.query ?? '', searchCall(op));
     }
   }
 
