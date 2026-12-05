@@ -1,0 +1,192 @@
+---
+title: Zod, Valibot and Standard Schema
+description: Pass nookdb schemas to any Standard Schema consumer, and derive nookdb collections from Zod or Valibot schemas with s.from.
+---
+
+nookdb works with [Standard Schema](https://standardschema.dev), the shared interface that Zod, Valibot, ArkType and others implement, in both directions:
+
+- **nookdb → your tools.** Every `s.collection(...)` and every field builder is a Standard Schema. Hand it to a form library, a router, a tRPC procedure or your own helper, and it validates with the same rules the database applies on write.
+- **Your schemas → nookdb.** `s.from(zodSchema)` or `s.from(valibotSchema)` derives a collection from an object schema you already have, so you don't write the shape twice.
+
+Both work from `nookdb` and from the browser-safe `nookdb/schema` entry. nookdb has no dependency on Zod or Valibot.
+
+## nookdb schemas as Standard Schemas
+
+```ts
+import { s } from 'nookdb/schema';
+
+export const todos = s.collection({
+  id: s.id(),
+  title: s.string().min(1).max(100),
+  done: s.boolean().default(false),
+  dueAt: s.date().optional(),
+});
+
+const result = await todos['~standard'].validate({ title: '' });
+// { issues: [{ message: 'Must be between 1 and 100 characters long', path: ['title'] }] }
+```
+
+`todos['~standard']` has `version: 1`, `vendor: 'nookdb'` and `validate(value)`. Any code written against the spec accepts it:
+
+```ts
+import type { StandardSchemaV1 } from 'nookdb/schema';
+
+async function check<T extends StandardSchemaV1>(schema: T, value: unknown) {
+  const result = await schema['~standard'].validate(value);
+  if (result.issues) throw new Error(result.issues.map((i) => i.message).join('; '));
+  return result.value as StandardSchemaV1.InferOutput<T>;
+}
+
+const todo = await check(todos, formValues); // typed as the todos document
+await db.todos.insert(todo);
+```
+
+Libraries that take a Standard Schema (for example the Standard Schema resolver of React Hook Form, TanStack Form, or tRPC inputs) accept a nookdb collection the same way.
+
+### What a collection validates
+
+A collection validates a whole document the way `insert` sees it:
+
+1. The id field, when absent, gets a fresh UUID v7. Absent fields with a `.default(...)` get their default (a function default is called), and absent [`.timestamps()`](/guides/schema-dsl/#timestamps) fields get the current time.
+2. `Date` values become ISO-8601 strings, at any depth. A key set to `undefined` counts as absent; its default is **not** applied, the same as with `insert`.
+3. Each field is checked with the core's rules: types, string length (in Unicode code points), `.email()` (the value must contain an `@`), `.regex()`, enum variants, `.int()`, number `.min()` / `.max()`, array items, `optional` and `nullable`, and unknown fields.
+
+On success the output is the document `insert` would store, so `db.todos.insert(result.value)` writes exactly the value you validated. Validating again generates a new id unless the input has one. Every issue is reported, each with a `path` such as `['tags', 2]`.
+
+The types follow the same split: the input type is what `insert` accepts (`Partial<Doc>`), the output type is the stored document `Doc`.
+
+### Field builders
+
+Each field builder validates a single value, which helps with per-field form validation:
+
+```ts
+await todos._fields.title['~standard'].validate('');
+// { issues: [{ message: 'Must be between 1 and 100 characters long', path: [] }] }
+
+await s.boolean().default(false)['~standard'].validate(undefined); // { value: false }
+```
+
+`undefined` is an absent field: the default fills it, an optional field accepts it, and any other field reports `Required`.
+
+### Same rules as the database
+
+The Rust core validates every write and stays the authority. The TypeScript validator applies the same rules, and the test suite runs one corpus of documents through both and requires the same accept / reject result. Two inputs are rejected by the validator on purpose, although `insert` accepts them: `NaN` / `Infinity` and `undefined` array items. JSON serialisation would turn them into `null`, which usually hides a bug.
+
+Patterns from `.regex()` are compiled as JavaScript regular expressions in TypeScript and as Rust regular expressions in the core. Plain patterns behave the same; the two dialects differ in a few places (`\d`, `\w` and `\b` are Unicode-aware in Rust and ASCII-only in JavaScript, and Rust has no lookaround or backreferences). Keep patterns to the common subset.
+
+## Collections from Zod and Valibot: `s.from`
+
+```ts
+import { z } from 'zod';
+import { s } from 'nookdb/schema';
+
+const Todo = z.object({
+  id: z.string(),
+  title: z.string().min(1).max(100),
+  done: z.boolean().default(false),
+  priority: z.enum(['low', 'normal', 'high']),
+  dueAt: z.date().optional(),
+  tags: z.array(z.string()).default([]),
+});
+
+export const schema = {
+  todos: s.from(Todo).index(['done', 'priority']),
+};
+```
+
+The same with Valibot:
+
+```ts
+import * as v from 'valibot';
+
+const Todo = v.object({
+  id: v.string(),
+  title: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
+  done: v.optional(v.boolean(), false),
+  priority: v.picklist(['low', 'normal', 'high']),
+  dueAt: v.optional(v.date()),
+  tags: v.optional(v.array(v.string()), () => []),
+});
+
+export const schema = { todos: s.from(Todo).index(['done', 'priority']) };
+```
+
+`s.from` returns an ordinary collection builder: chain `.index()` and `.uniqueIndex()`, pass it to `open`, use it as a Standard Schema.
+
+### The id field
+
+The schema must have an `id` key holding a string. It becomes the collection's `s.id()` field: generated when absent, required on reads. Name another key with `s.from(schema, { id: 'key' })`. String checks on the id (`z.uuid()`, `v.pipe(v.string(), v.uuid())`, ...) are allowed and not carried over, since nookdb generates and checks ids itself.
+
+### Types
+
+The document type is the schema's output type, with two adjustments:
+
+- `Date` becomes `string`, because dates are stored as ISO-8601 strings. Write a `Date` or a string; reads return the string.
+- Optional keys lose the explicit `| undefined` Zod adds (`title?: string`, not `title?: string | undefined`), because a stored document never holds `undefined`.
+
+```ts
+type Todo = typeof schema.todos.$type;
+// { id: string; title: string; done: boolean; priority: 'low' | 'normal' | 'high';
+//   tags: string[]; dueAt?: string }
+```
+
+### Supported versions
+
+Introspection reads each library's public schema definitions, without importing it:
+
+| Library | Versions | Imports |
+| --- | --- | --- |
+| Zod | 4.x | `zod`, `zod/v4`, `zod/mini` |
+| Zod | 3.24 and later | `zod@3`, `zod/v3` |
+| Valibot | 1.x | `valibot` |
+
+Any other value, or another Standard Schema library, throws a `NookSchemaError`.
+
+### Supported constructs
+
+| Construct | Zod | Valibot | nookdb |
+| --- | --- | --- | --- |
+| Object (top level) | `z.object`, `z.strictObject` | `v.object`, `v.strictObject` | `s.collection` |
+| String | `z.string()` | `v.string()` | `s.string()` |
+| Length | `.min`, `.max`, `.length`, `.nonempty` | `v.minLength`, `v.maxLength`, `v.length`, `v.nonEmpty` | `.min()`, `.max()` |
+| Email | `.email()`, `z.email()` | `v.email()` | `.email()` |
+| Pattern | `.regex(re)` | `v.regex(re)` | `.regex(re)` |
+| ISO date string | `.datetime()`, `.date()`, `z.iso.datetime()`, `z.iso.date()` | `v.isoTimestamp()`, `v.isoDateTime()`, `v.isoDate()` | `s.date()` |
+| Number | `z.number()` | `v.number()` | `s.number()` |
+| Integer | `.int()`, `z.int()`, `z.int32()`, `z.uint32()`, `.multipleOf(1)` | `v.integer()`, `v.safeInteger()` | `.int()`, plus the range of `int32` / `uint32` |
+| Bounds | `.min`, `.max`, `.gte`, `.lte`; `.gt`, `.lt`, `.positive` ... on integers | `v.minValue`, `v.maxValue`; `v.gtValue`, `v.ltValue` on integers | `.min()`, `.max()` |
+| Boolean | `z.boolean()` | `v.boolean()` | `s.boolean()` |
+| Date | `z.date()` | `v.date()` | `s.date()` (ISO-8601 string) |
+| String enum | `z.enum([...])`, `z.enum(TsEnum)`, `z.nativeEnum`, `z.literal('a')`, unions of string literals | `v.picklist`, `v.enum`, `v.literal('a')`, unions of string literals | `s.enum([...])` |
+| Array | `z.array(item)` | `v.array(item)` | `s.array(item)` |
+| Optional | `.optional()`, `.nullish()` | `v.optional`, `v.exactOptional`, `v.undefinedable`, `v.nullish` | `.optional()` |
+| Nullable | `.nullable()`, `.nullish()`, `T \| null` unions | `v.nullable`, `v.nullish`, `T \| null` unions | `.nullable()` |
+| Default | `.default(value \| fn)`, `.prefault` | `v.optional(schema, value \| fn)` | `.default(value \| fn)` |
+| Ignored | `.readonly()`, `.brand()`, `.describe()` / `.meta()` | `v.readonly()`, `v.brand()`, `v.title()`, `v.description()`, `v.metadata()` | nothing to store |
+
+A Zod `.default()` outside `.optional()` makes the key required in the output, as in Zod; Valibot's `v.optional(schema, default)` does the same.
+
+### Unsupported constructs
+
+These throw a `NookSchemaError` that names the field and the construct, for example `s.from: field "address": a nested object is not supported`:
+
+- nested objects (also inside arrays and unions), records, maps, sets, tuples, intersections, discriminated unions and unions of anything other than string literals (plus `null` / `undefined`);
+- transforms and anything with custom logic: `.transform`, `.refine`, `.superRefine`, `.check`, `.pipe`, `.preprocess`, `.catch`, `.trim()` / `.toLowerCase()`, `v.transform`, `v.check`, `v.custom`;
+- objects that accept unknown keys (`.passthrough()`, `.catchall()`, `z.looseObject`, `v.looseObject`, `v.objectWithRest`): nookdb rejects undeclared fields;
+- string formats other than email and ISO dates (`uuid`, `url`, `cuid`, ...) outside the id field;
+- exclusive bounds (`.gt`, `.lt`, `.positive`, `v.gtValue` ...) on non-integer numbers: nookdb bounds are inclusive;
+- array length checks, `.multipleOf(n)` with `n` other than 1, bounds on dates;
+- regex flags other than `g`, `u` and `d`, and more than one regex on a string;
+- number literals, numeric enums, optional array items, and a default on a Valibot `v.nullable` / `v.nullish` (it replaces `null`, while nookdb defaults only fill absent fields).
+
+### Where the derived collection differs
+
+The derived collection stores and checks the same data with nookdb's rules, and a few of them are looser or count differently than the source library:
+
+- **Unknown keys.** `z.object` strips unknown keys, nookdb rejects them. Parse with Zod first if your input may carry extra keys.
+- **Email.** nookdb checks for an `@`; Zod and Valibot use a stricter pattern.
+- **ISO dates.** `s.date()` stores any string; the source library also checks the ISO format. Write dates with `toISOString()` or pass a `Date`.
+- **String length.** nookdb counts Unicode code points, Zod and Valibot count UTF-16 code units: an emoji is 1 for nookdb and 2 for them.
+- **Integers.** `z.int()` also rejects values beyond `Number.MAX_SAFE_INTEGER`; nookdb's `.int()` does not.
+
+To keep the source library's exact rules, validate with it before writing: `db.todos.insert(Todo.parse(input))`.

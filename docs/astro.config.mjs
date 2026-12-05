@@ -27,6 +27,7 @@ export default defineConfig({
           label: 'Guides',
           items: [
             { label: 'Schema DSL', link: '/guides/schema-dsl/' },
+            { label: 'Zod, Valibot, Standard Schema', link: '/guides/standard-schema/' },
             { label: 'Queries', link: '/guides/queries/' },
             { label: 'Reactive: live()', link: '/guides/reactive-live/' },
             { label: 'Vue: useLive', link: '/guides/vue/' },

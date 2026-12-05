@@ -13,7 +13,7 @@ import { s } from 'nookdb';
 const schema = {
   users: s.collection({
     id: s.id(),                                    // UUID v7, monotonic
-    email: s.string().email(),                     // RFC 5322 validation
+    email: s.string().email(),                     // must contain an @
     name: s.string().min(1).max(100),
     age: s.number().int().min(0).optional(),       // optional → undefined permitted
     role: s.enum(['admin', 'user']).default('user'),
@@ -35,6 +35,8 @@ const schema = {
 - `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`, or pass a list of fields for a [composite index](#composite-indexes), and `.timestamps()` for [creation and modification times](#timestamps). A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
 
 Every write is validated against the schema. A value that breaks a constraint, and any field the schema does not declare, is rejected with a `NookSchemaError`.
+
+Collections and field builders are also [Standard Schemas](/guides/standard-schema/): pass them to a form library or call `schema.todos['~standard'].validate(value)` to check a value with the same rules before writing it. To reuse a Zod or Valibot object schema you already have, derive the collection with [`s.from(schema)`](/guides/standard-schema/#collections-from-zod-and-valibot-sfrom).
 
 ## Dates
 

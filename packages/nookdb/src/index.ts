@@ -148,6 +148,8 @@ export { LiveQuery } from './live.js';
 export type { LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';
 export type { AnyBuilder, DocOf, TimestampsOptions } from './schema/s.js';
+export type { FromOptions } from './schema/from.js';
+export type { StandardSchemaV1 } from './schema/standard-schema.js';
 export {
   NookError,
   NookStorageError,

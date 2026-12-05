@@ -13,7 +13,7 @@ import {
   open,                       // (path, options?) → Database | SchemaDatabase
 
   // Schema DSL
-  s,                          // schema-builder namespace
+  s,                          // schema-builder namespace; s.from(zodOrValibotSchema) derives a collection
   toDescriptor,               // schema → canonical JSON (used by the Electron bridge)
 
   // Backup / restore (freestanding orchestrator helpers)
@@ -49,8 +49,26 @@ import type {
   TimestampsOptions,          // .timestamps({ createdAt?, updatedAt? })
   Migration, MigrationStatus, // open(path, { schema, migrations })
   BackupStats, RestoreOptions, RestoreStats,
+  StandardSchemaV1,           // the Standard Schema interface collections and fields implement
+  FromOptions,                // s.from(schema, { id })
 } from 'nookdb';
 ```
+
+### Standard Schema
+
+Every collection builder and field builder has a `'~standard'` property ([Standard Schema](https://standardschema.dev) v1, vendor `'nookdb'`):
+
+```ts
+schema.todos['~standard'].validate(value);
+// → { value: Doc } with the id generated when absent, defaults filled, dates as ISO strings
+// → { issues: [{ message, path }] } with every issue found
+
+s.string().min(1)['~standard'].validate(value); // one field value; undefined = absent
+
+s.from(zodOrValibotObjectSchema, { id: 'id' }); // → collection builder; chain .index() as usual
+```
+
+Collection input type `Partial<Doc>`, output type `Doc`. Unsupported constructs in `s.from` throw `NookSchemaError`. See [Zod, Valibot and Standard Schema](/guides/standard-schema/).
 
 ## `Database` (bytes-only handle)
 

@@ -18,6 +18,11 @@
  * collection's literal field map.
  */
 
+import { fromSchema } from './from.js';
+import type { FromOptions, FromSchema, FromSchemaInput } from './from.js';
+import type { StandardSchemaV1 } from './standard-schema.js';
+import { collectionStandard, fieldStandard } from './validate.js';
+
 // ── Raw descriptor types (mirror of ir.rs serde structs) ─────────────────────
 
 interface RawField {
@@ -132,7 +137,23 @@ class FieldBuilder<TOut, Opt extends boolean = false, Null extends boolean = fal
   default(val: unknown): FieldBuilder<TOut, Opt, Null> {
     return new FieldBuilder<TOut, Opt, Null>({ ...this._state, defaultVal: val });
   }
+
+  /**
+   * Standard Schema v1 interface: validates one value of this field with the
+   * rules the core applies on write. `undefined` is an absent field: it is
+   * filled with the `.default(...)`, accepted when the field is optional,
+   * and reported as `Required` otherwise.
+   */
+  get '~standard'(): StandardSchemaV1.Props<FieldValueOf<TOut, Opt, Null>> {
+    return fieldStandard<FieldValueOf<TOut, Opt, Null>, FieldValueOf<TOut, Opt, Null>>(this);
+  }
 }
+
+/** The value a field slot holds: `| null` when nullable, `| undefined` when optional. */
+type FieldValueOf<TOut, Opt extends boolean, Null extends boolean> =
+  | TOut
+  | (Null extends true ? null : never)
+  | (Opt extends true ? undefined : never);
 
 // ── Typed builder subclasses ──────────────────────────────────────────────────
 //
@@ -417,6 +438,17 @@ class CollectionBuilder<TFields extends Fields> {
       },
     );
   }
+
+  /**
+   * Standard Schema v1 interface: validates a whole document the way
+   * `insert` does (same rules as the core) and returns the document
+   * `insert` would store, with the id generated when absent, defaults
+   * filled and `Date` values converted to ISO-8601 strings. The input type
+   * is what `insert` accepts; the output type is the stored document.
+   */
+  get '~standard'(): StandardSchemaV1.Props<Partial<DocOf<TFields>>, DocOf<TFields>> {
+    return collectionStandard<Partial<DocOf<TFields>>, DocOf<TFields>>(this);
+  }
 }
 
 // ── s namespace object ────────────────────────────────────────────────────────
@@ -475,7 +507,30 @@ export const s = {
   collection<TFields extends Fields>(fields: TFields): CollectionBuilder<TFields> {
     return new CollectionBuilder(fields);
   },
+
+  /**
+   * Derives a collection from a Zod (3.24+ or 4) or Valibot (1.x) object
+   * schema. Strings, numbers, booleans, enums and string literals, dates,
+   * arrays, optional, nullable and defaults are mapped to the matching
+   * `s.*` builders; anything nookdb cannot store or check the same way
+   * (nested objects, records, transforms, refinements, ...) throws a
+   * `NookSchemaError` naming the field and the construct. The `id` key (or
+   * `options.id`) must be a string and becomes the `s.id()` field.
+   *
+   * The result is an ordinary collection builder: chain `.index()` /
+   * `.uniqueIndex()` as usual. Its document type is the schema's output
+   * type with `Date` mapped to `string` (dates are stored as ISO-8601
+   * strings).
+   */
+  from<const TSchema extends FromSchemaInput>(
+    schema: TSchema,
+    options?: FromOptions,
+  ): CollectionBuilder<FromSchema<TSchema>> {
+    return new CollectionBuilder(fromSchema(s, schema, options) as FromSchema<TSchema>);
+  },
 } as const;
+
+export type { CollectionBuilder, FieldBuilder };
 
 // ── toDescriptor ─────────────────────────────────────────────────────────────
 
