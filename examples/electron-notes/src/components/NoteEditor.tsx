@@ -1,6 +1,6 @@
 import React from 'react';
 
-interface Note { id: string; title: string; body: string; updatedAt: Date }
+interface Note { id: string; title: string; body: string; updatedAt: string }
 
 export function NoteEditor(props: {
   note: Note;

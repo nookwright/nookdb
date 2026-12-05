@@ -1,6 +1,6 @@
 import React from 'react';
 
-interface Note { id: string; title: string; updatedAt: Date }
+interface Note { id: string; title: string; updatedAt: string }
 
 export function NoteList(props: {
   notes: Note[];

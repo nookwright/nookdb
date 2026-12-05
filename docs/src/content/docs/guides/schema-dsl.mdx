@@ -32,19 +32,23 @@ const schema = {
 - `s.date()` — a date. Chain `.nullable()`, `.optional()`, `.default(...)`. Read [Dates](#dates) before you use one.
 - `s.enum([...] as const)` — string literal union. The literal types flow through to `$type`, not just `string`. Chain `.default(...)`.
 - `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array).
-- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`.
+- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`. A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
 
 Every write is validated against the schema. A value that breaks a constraint, and any field the schema does not declare, is rejected with a `NookSchemaError`.
 
 ## Dates
 
-Pass a JS `Date` when you insert or update; nookdb stores it as an ISO-8601 string.
-
-**Reads give you that string back, not a `Date`**, even though the inferred type says `Date`. Convert it before you call a `Date` method:
+A `s.date()` field holds an ISO-8601 string, and its inferred type is `string`. Write one with `toISOString()`; a `Date` returned by a `.default(...)` function is converted for you.
 
 ```ts
-const post = await db.posts.findOne({ id });
-const created = new Date(post.createdAt as unknown as string);
+await db.users.update({ id }, { createdAt: new Date('2026-01-01').toISOString() });
+```
+
+Reads give you the string back. Convert it before you call a `Date` method:
+
+```ts
+const user = await db.users.findOne({ id });
+const created = user ? new Date(user.createdAt) : null;
 ```
 
 Two consequences for queries:

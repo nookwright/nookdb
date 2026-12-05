@@ -201,8 +201,9 @@ export interface Collection<TDoc> {
    * single `db.transaction` so the entire update is atomic on success and
    * fully rolled back on any per-doc validation failure.
    *
-   * **Constraint:** `patch` cannot change the document's id field; if a
-   * matched doc's id differs from `patch.id` (when present), throws
+   * **Constraint:** `patch` cannot change the document's id field (the
+   * `s.id()` field, whatever it is named); if a matched doc's id differs
+   * from the patch's value for that field (when present), throws
    * {@link NookSchemaError} and the transaction rolls back. No Mongo
    * `$set/$unset/$inc` operators — plain shallow `Object.assign` semantics.
    */
@@ -230,20 +231,39 @@ export interface TxProxyForUpdate<TDoc> {
 }
 
 /**
+ * Returns the name of the collection's `s.id()` field (e.g. `'id'`, or
+ * `'uid'` for `uid: s.id()`). Mirrors how `toDescriptor` picks the
+ * descriptor's `idField`, so the client and the Rust core agree on which
+ * field keys a document.
+ *
+ * @throws {NookSchemaError} when the collection declares no `s.id()` field.
+ */
+export function idFieldOf(builder: Pick<CollectionBuilderLike<unknown>, '_fields'>): string {
+  for (const [name, field] of Object.entries(builder._fields)) {
+    if (field._state.type === 'id') return name;
+  }
+  throw mapNativeError(new Error('[schema] collection has no s.id() field'));
+}
+
+/**
  * Shared `update(filter, patch)` body for both the top-level
  * {@link Collection.update} and the transaction-scoped
  * `TxCollection.update` (in `database.ts`). The two call sites have
  * identical semantics: find matches, guard against id rewrites, then
- * `delete({id}) + insert(merged)` per match.
+ * `delete({ [idField]: value }) + insert(merged)` per match.
+ *
+ * `idField` is the collection's `s.id()` field name (see
+ * {@link idFieldOf}); it is never assumed to be `id`.
  *
  * **Constraint:** `patch` cannot change a matched document's id field.
- * The guard uses `'id' in patch` (not `patch.id !== undefined`) so that
- * an explicit `{ id: undefined }` is still rejected — silently dropping
- * the id key on the merged doc would re-key the row to a freshly
- * applied default, producing the silent-renumber bug this helper exists
- * to prevent. Throws a typed `[schema]` {@link NookSchemaError} on
- * mismatch; the throw escapes the caller, triggering rollback of any
- * per-doc deletes already buffered.
+ * The guard uses `idField in patch` (not `patch[idField] !== undefined`)
+ * so that an explicit `{ [idField]: undefined }` is still rejected —
+ * silently dropping the id key on the merged doc would re-key the row to
+ * a freshly applied default. A matched document without an id value is
+ * also rejected rather than turned into an unkeyed delete filter (which
+ * would match every document in the collection). Both throw a typed
+ * `[schema]` {@link NookSchemaError}; the throw escapes the caller,
+ * triggering rollback of any per-doc deletes already buffered.
  *
  * @internal — shared implementation detail; not part of the public API.
  */
@@ -251,17 +271,28 @@ export async function applyUpdateLoop<TDoc>(
   tx: TxProxyForUpdate<TDoc>,
   filter: Record<string, unknown>,
   patch: Partial<TDoc>,
+  idField: string,
 ): Promise<number> {
   const matches = await tx.find(filter);
+  const patchRecord = patch as Record<string, unknown>;
   let count = 0;
-  for (const doc of matches as (TDoc & { id: string })[]) {
-    if ('id' in patch && (patch as { id?: string }).id !== doc.id) {
+  for (const doc of matches) {
+    const docRecord = doc as Record<string, unknown>;
+    const idValue = docRecord[idField];
+    if (idValue === undefined || idValue === null) {
       throw mapNativeError(
-        new Error(`[schema] cannot change id field in update (matched id=${doc.id})`),
+        new Error(`[schema] matched document has no value for id field '${idField}'`),
       );
     }
-    const merged = { ...doc, ...patch };
-    await tx.delete({ id: doc.id }, { count: false });
+    if (idField in patchRecord && patchRecord[idField] !== idValue) {
+      throw mapNativeError(
+        new Error(
+          `[schema] cannot change id field '${idField}' in update (matched ${idField}=${String(idValue)})`,
+        ),
+      );
+    }
+    const merged = { ...docRecord, ...patchRecord };
+    await tx.delete({ [idField]: idValue }, { count: false });
     await tx.insert(merged as Partial<TDoc>);
     count += 1;
   }
@@ -356,7 +387,7 @@ export function makeCollection<TDoc>(
       // delete-then-insert loop). The throw inside the helper escapes
       // `transactionFn`, triggering rollback of any per-doc deletes
       // already buffered for this transaction.
-      return transactionFn((tx) => applyUpdateLoop<TDoc>(tx, filter, patch));
+      return transactionFn((tx) => applyUpdateLoop<TDoc>(tx, filter, patch, idFieldOf(builder)));
     },
 
     live(filter: Record<string, unknown> = {}, options?: QueryOptions): LiveQuery<TDoc> {

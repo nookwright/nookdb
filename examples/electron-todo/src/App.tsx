@@ -1,12 +1,11 @@
-// db.todos.update() does not exist on Collection (M2 surface).
-// db.transaction() does not exist on SchemaDatabase.
+// The renderer handle has no db.transaction().
 // Toggle uses delete + insert directly (sequential, not wrapped in a tx).
 import React, { useState } from 'react';
 import { useLive } from '@nookdb/react';
-import type { SchemaDatabase } from 'nookdb';
+import type { RemoteDatabase } from '@nookdb/electron/renderer';
 import type { schema } from './schema.js';
 
-type DB = SchemaDatabase<typeof schema>;
+type DB = RemoteDatabase<typeof schema>;
 
 /** Inferred document type for a todo — derived from the live schema phantom. */
 type Todo = (typeof schema)['todos']['$type'];

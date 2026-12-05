@@ -126,9 +126,10 @@ class FieldBuilder<TOut, Opt extends boolean = false, Null extends boolean = fal
 // ── Typed builder subclasses ──────────────────────────────────────────────────
 //
 // Each subclass fixes its `TOut` (the base inferred value type). `TOut` for
-// `date` is `Date`: the TS-facing inferred type is `Date` even though the
-// at-rest/JSON form is an ISO-8601 string (the storage codec handles the
-// string⇄Date round-trip; the inference surface is `Date`).
+// `date` is `string`: a date is stored as an ISO-8601 string and reads
+// return that string unchanged (documents are plain JSON), so the inferred
+// type matches what a read actually yields. A `Date` produced by a
+// `.default(...)` function is serialised to ISO-8601 before the write.
 
 class IdBuilder extends FieldBuilder<string> {
   constructor(state: FieldState = { type: 'id' }) {
@@ -193,7 +194,8 @@ class EnumBuilder<TVariant extends string> extends FieldBuilder<TVariant> {
   }
 }
 
-class DateBuilder extends FieldBuilder<Date> {
+/** An ISO-8601 date/datetime string (e.g. `new Date().toISOString()`). */
+class DateBuilder extends FieldBuilder<string> {
   constructor(state: FieldState = { type: 'date' }) {
     super(state);
   }
@@ -346,6 +348,10 @@ export const s = {
     return new EnumBuilder<T[number]>({ type: 'enum', variants: [...variants] });
   },
 
+  /**
+   * A date, stored and read back as an ISO-8601 string. Write
+   * `new Date().toISOString()`; convert with `new Date(value)` after a read.
+   */
   date(): DateBuilder {
     return new DateBuilder();
   },
@@ -498,5 +504,24 @@ type _InferenceGuard = AssertTrue<
   Equals<
     _CanonicalDoc,
     { id: string; email: string; role: 'admin' | 'user'; age?: number }
+  >
+>;
+
+// `s.date()` infers `string` (ISO-8601), matching what reads return — not
+// `Date`, which reads never produce.
+const _liveDates = {
+  events: s.collection({
+    id: s.id(),
+    at: s.date(),
+    endsAt: s.date().nullable().optional(),
+    days: s.array(s.date()),
+  }),
+};
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _DateInferenceGuard = AssertTrue<
+  Equals<
+    (typeof _liveDates)['events']['$type'],
+    { id: string; at: string; days: string[]; endsAt?: string | null }
   >
 >;

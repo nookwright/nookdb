@@ -76,7 +76,7 @@ const admins = await db.users.find({ role: 'admin' });
 for await (const list of db.users.live({ role: 'admin' })) render(list);
 ```
 
-The renderer-side `db` is a typed proxy. Method calls forward to the main-process Host over the MessageChannel; live subscriptions push from main back to renderer. Its type is `SchemaDatabase<typeof schema>`, exported from `nookdb`.
+The renderer-side `db` is a typed proxy. Method calls forward to the main-process Host over the MessageChannel; live subscriptions push from main back to renderer. Its type is `RemoteDatabase<typeof schema>`, exported from `@nookdb/electron/renderer`: the schema's collections plus `close()` and `disconnect()`, which close the bridge.
 
 The two example apps, [`electron-todo`](https://github.com/nookwright/nookdb/tree/main/examples/electron-todo) and [`electron-notes`](https://github.com/nookwright/nookdb/tree/main/examples/electron-notes), are complete runnable versions of this setup.
 
@@ -115,7 +115,7 @@ Yes — open the same app in two windows and writes from one render live updates
 
 The renderer proxy covers the collection methods: `insert`, `find`, `findOne`, `count`, `update`, `delete` and `live`, with the same [filters and options](/guides/queries/) as in the main process. Beyond that:
 
-- **`db.transaction()` is not available.** It rejects with a `NookError`.
+- **`db.transaction()` is not on the renderer handle.**
 - **`update()` is not atomic from a renderer.** Each matching document is deleted and re-inserted on its own, so a failure part-way leaves earlier documents changed. In the main process the same call is one transaction.
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.**
 

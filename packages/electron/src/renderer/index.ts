@@ -1,12 +1,13 @@
-import { toDescriptor, type SchemaDatabase, type SchemaShape } from 'nookdb';
+import { toDescriptor, type SchemaShape } from 'nookdb';
 import { canonicalize } from '../shared/canonical.js';
-import { makeRemoteDatabase } from './proxy.js';
+import { assertRemoteCollectionNamesAllowed, makeRemoteDatabase, type RemoteDatabase } from './proxy.js';
 import { RpcDispatcher } from '../shared/rpc.js';
 import { mapBridgeError } from '../shared/errors.js';
 import type { Envelope, Transport } from '../shared/wire.js';
 
 export { NookForbiddenError } from '../shared/errors.js';
 export type { Transport } from '../shared/wire.js';
+export type { RemoteDatabase } from './proxy.js';
 
 /**
  * Default Electron `MessagePort` transport. Waits for the preload's
@@ -61,8 +62,14 @@ let nextClientId = 1;
 /**
  * Renderer-side entry point. Picks up the bridge port (default: Electron
  * `MessagePort`) or accepts an injected `Transport` (v2 Tauri / tests),
- * runs the handshake, and returns a typed `SchemaDatabase<TSchema>` handle
- * with an additional `disconnect()` method that closes the transport.
+ * runs the handshake, and returns a typed {@link RemoteDatabase} handle:
+ * the schema's collections plus `close()` / `disconnect()`, which close
+ * the transport. Database-level operations (`backup`, `restore`,
+ * migrations, `transaction`) are main-process only.
+ *
+ * A collection named like a handle member (`close`, `disconnect`, or any
+ * main-process database method) is rejected with `NookSchemaError` before
+ * the transport is touched.
  *
  * On schema-descriptor mismatch, the host responds with `kind:'schema'`
  * which `RpcDispatcher.expect` routes through `mapBridgeError` into a
@@ -70,7 +77,8 @@ let nextClientId = 1;
  */
 export async function connectNook<TSchema extends SchemaShape>(
   options: ConnectNookOptions<TSchema>,
-): Promise<SchemaDatabase<TSchema> & { disconnect(): void }> {
+): Promise<RemoteDatabase<TSchema>> {
+  assertRemoteCollectionNamesAllowed(options.schema);
   const transport = options.transport ?? (await defaultElectronTransport());
   const dispatcher = new RpcDispatcher(transport);
   const descriptor = canonicalize(JSON.parse(toDescriptor(options.schema as never)));

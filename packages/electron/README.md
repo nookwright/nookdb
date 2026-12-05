@@ -47,6 +47,8 @@ const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });
 ```
 
+`connectNook` returns a `RemoteDatabase`: the schema's collections (`insert`, `find`, `findOne`, `count`, `delete`, `update`, `live`) plus `close()` and `disconnect()`, which close the bridge. Database-level operations (`backup`, `restore`, migrations, `transaction`) are main-process only.
+
 Strict schema-hash handshake throws `NookSchemaError` on mismatch. A pluggable `Authorizer` lets you gate ops per (sender, op); default is permissive.
 
 See https://nookdb.pages.dev/reference/electron.

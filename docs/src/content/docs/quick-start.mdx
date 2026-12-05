@@ -63,12 +63,12 @@ const db = await open('./app.db', { schema });
 await db.users.insert({ email: 'ali@example.com', role: 'admin' });
 
 const admins = await db.users.find({ role: 'admin' });
-//    ^? { id: string; email: string; role: 'admin' | 'user'; createdAt: Date }[]
+//    ^? { id: string; email: string; role: 'admin' | 'user'; createdAt: string }[]
 
 db.close();
 ```
 
-That's it. `db.users` is fully typed from the schema; the Rust core is the authoritative validator. One thing the types don't tell you: a `s.date()` field comes back from a read as an ISO-8601 string. See [Dates](/guides/schema-dsl/#dates).
+That's it. `db.users` is fully typed from the schema; the Rust core is the authoritative validator. A `s.date()` field is an ISO-8601 string. See [Dates](/guides/schema-dsl/#dates).
 
 ## …or wire it into Electron in 5 lines
 

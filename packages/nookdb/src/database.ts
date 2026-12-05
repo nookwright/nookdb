@@ -1,6 +1,7 @@
-import { mapNativeError, NookError, NookTransactionError } from './errors.js';
+import { mapNativeError, NookError, NookSchemaError, NookTransactionError } from './errors.js';
 import {
   applyUpdateLoop,
+  idFieldOf,
   makeCollection,
   serializeOptions,
   type Collection,
@@ -231,6 +232,49 @@ export type SchemaDatabase<TSchema extends SchemaShape> = {
   transaction<T>(cb: (tx: TxProxy<TSchema>) => Promise<T>): Promise<T>;
 };
 
+/** The database-level members of {@link SchemaDatabase} (everything but the collections). */
+type SchemaDatabaseMember = keyof SchemaDatabase<Record<never, never>>;
+
+/**
+ * Collection names that cannot be used in a schema because the database
+ * handle already has a member with that name (`db.close`, `db.backup`, …).
+ * A compile-time guard at the bottom of this file keeps the list equal to
+ * the members of {@link SchemaDatabase}.
+ */
+export const RESERVED_COLLECTION_NAMES = [
+  'close',
+  'backup',
+  'restore',
+  'migrateStatus',
+  'migrateRun',
+  'migrateListApplied',
+  'listCollectionNames',
+  'transaction',
+] as const satisfies readonly SchemaDatabaseMember[];
+
+/**
+ * Throws {@link NookSchemaError} when a schema declares a collection whose
+ * name is in `reserved` (or is `__proto__`, which cannot be an own
+ * property of a plain object). Such a collection would shadow a handle
+ * member or vanish from the handle, so it is rejected before anything is
+ * opened.
+ *
+ * @param handleKind - how the error message refers to the handle.
+ */
+export function assertCollectionNamesAllowed(
+  schema: SchemaShape,
+  reserved: readonly string[],
+  handleKind = 'database handle',
+): void {
+  for (const name of Object.keys(schema)) {
+    if (name === '__proto__' || reserved.includes(name)) {
+      throw new NookSchemaError(
+        `collection name '${name}' is reserved: it clashes with the ${handleKind}'s own '${name}' member`,
+      );
+    }
+  }
+}
+
 /**
  * Per-`NativeSchemaDatabase` "is a write transaction currently in flight?"
  * flag, used to reject nested `db.transaction(...)` calls (S2a invariant
@@ -354,6 +398,9 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
     },
   };
 
+  // Checked against the handle's actual members so a newly added db-level
+  // method can never be silently overwritten by a collection.
+  assertCollectionNamesAllowed(schema, Object.keys(handle));
   for (const [collName, builder] of Object.entries(schema)) {
     handle[collName] = makeCollection(
       native,
@@ -488,7 +535,7 @@ function makeTxCollection<TDoc>(
       // `TxProxyForUpdate<TDoc>` (it carries insert / find / delete).
       // The single-implementation guarantee keeps the id-guard and
       // merge semantics in lock-step with `Collection.update`.
-      return applyUpdateLoop<TDoc>(this, filter, patch);
+      return applyUpdateLoop<TDoc>(this, filter, patch, idFieldOf(builder));
     },
   };
 }
@@ -580,4 +627,11 @@ type _SeedTxUsersFindReturnsDocArray = _AssertTrue<
     Awaited<ReturnType<_SeedTxProxy['users']['find']>>,
     { id: string; email: string; role: 'admin' | 'user' }[]
   >
+>;
+
+// Every database-level member of `SchemaDatabase` MUST be listed in
+// `RESERVED_COLLECTION_NAMES`, so a collection can never shadow one.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _ReservedNamesCoverMembers = _AssertTrue<
+  _Equals<(typeof RESERVED_COLLECTION_NAMES)[number], SchemaDatabaseMember>
 >;

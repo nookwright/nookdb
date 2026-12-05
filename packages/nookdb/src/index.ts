@@ -1,7 +1,9 @@
 import { loadBinding } from './loader.js';
 import {
+  assertCollectionNamesAllowed,
   Database,
   makeSchemaDatabase,
+  RESERVED_COLLECTION_NAMES,
   type NativeDatabase,
   type SchemaDatabase,
   type SchemaShape,
@@ -68,6 +70,9 @@ export async function open<TSchema extends SchemaShape>(
     }
   }
 
+  // Before the native open, so a rejected schema leaves no file or lock behind.
+  assertCollectionNamesAllowed(options.schema, RESERVED_COLLECTION_NAMES);
+
   try {
     const native = await getBinding().Database.openWithSchema(
       path,
@@ -79,7 +84,7 @@ export async function open<TSchema extends SchemaShape>(
   }
 }
 
-export { Database } from './database.js';
+export { assertCollectionNamesAllowed, Database, RESERVED_COLLECTION_NAMES } from './database.js';
 export type {
   DbEntry,
   NativeDatabase,
@@ -91,6 +96,7 @@ export type {
 export type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
 export { backupToPath, restoreFromPath } from './backup.js';
 export type { Collection, CollectionBuilderLike, InsertDoc, NativeSchemaDatabase, QueryOptions, SortKey } from './collection.js';
+export { idFieldOf } from './collection.js';
 export { LiveQuery } from './live.js';
 export type { LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';

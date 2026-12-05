@@ -1,14 +1,13 @@
-// db.notes.update() does not exist on Collection (M2 surface).
-// db.transaction() does not exist on SchemaDatabase.
+// The renderer handle has no db.transaction().
 // Update uses delete + insert directly (sequential, not wrapped in a tx).
 import React, { useMemo, useState } from 'react';
 import { useLive } from '@nookdb/react';
-import type { SchemaDatabase } from 'nookdb';
+import type { RemoteDatabase } from '@nookdb/electron/renderer';
 import type { schema } from './schema.js';
 import { NoteList } from './components/NoteList.js';
 import { NoteEditor } from './components/NoteEditor.js';
 
-type DB = SchemaDatabase<typeof schema>;
+type DB = RemoteDatabase<typeof schema>;
 type Note = (typeof schema)['notes']['$type'];
 
 export function App({ db }: { db: DB }) {
@@ -16,7 +15,7 @@ export function App({ db }: { db: DB }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const sorted = useMemo(
-    () => notes.slice().sort((a, b) => +b.updatedAt - +a.updatedAt),
+    () => notes.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [notes],
   );
 
@@ -26,7 +25,7 @@ export function App({ db }: { db: DB }) {
     // No db.transaction() or Collection.update() on the TS surface yet.
     // Delete the existing document and re-insert with the patch applied.
     await db.notes.delete({ id: n.id });
-    await db.notes.insert({ ...n, ...patch, updatedAt: new Date() });
+    await db.notes.insert({ ...n, ...patch, updatedAt: new Date().toISOString() });
   }
 
   return (
