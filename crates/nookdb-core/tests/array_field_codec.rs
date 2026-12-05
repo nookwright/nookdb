@@ -1,4 +1,4 @@
-//! T15 — S2d array round-trip + nested array via the M2 schema-driven JSON
+//! Array round-trip + nested array via the schema-driven JSON
 //! codec. The composite-key codec already stores documents as JSON values,
 //! so array fields serialize as JSON arrays directly — no new binary format.
 

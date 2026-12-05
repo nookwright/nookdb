@@ -42,9 +42,9 @@ describe('s.* DSL', () => {
     expect(new NookMigrationError('x')).toBeInstanceOf(NookError);
   });
 
-  // Type-level test (spec §7 mandate): the schema is the single source of
+  // Type-level test: the schema is the single source of
   // truth — `typeof schema.users.$type` MUST derive the exact document type
-  // with NO type duplication (PRD §4 Principle 1, §7.1). `toEqualTypeOf` is
+  // with NO type duplication. `toEqualTypeOf` is
   // an exact (mutually-assignable) check enforced at type-check time, so a
   // regression to `unknown` / wrong optionality / lost enum union / lost
   // nullability fails the build (mirrored by the compile-time

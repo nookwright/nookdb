@@ -11,11 +11,11 @@
  *
  * Schema is the single source of truth: the inferred TypeScript document type
  * derives from the builders via the `$type` phantom — there is **no type
- * duplication** (PRD §4 Design Principle 1, §7.1). `typeof
- * schema.users.$type` resolves to the real document shape (Fix A); the
+ * duplication**. `typeof
+ * schema.users.$type` resolves to the real document shape; the
  * inference-carrying surface (`s.collection` / `toDescriptor`) is
- * generic-preserving so Task 13's typed proxy can recover each collection's
- * literal field map (Fix B).
+ * generic-preserving so the typed collection proxy can recover each
+ * collection's literal field map.
  */
 
 // ── Raw descriptor types (mirror of ir.rs serde structs) ─────────────────────
@@ -279,7 +279,7 @@ export type DocOf<TFields> = Simplify<
  * TypeScript inference (zero runtime cost — never emitted into the descriptor).
  *
  * `TFields` is the *literal* field map (never widened to the generic `Fields`),
- * so `typeof someCollection.$type` and Task 13's typed proxy resolve to the
+ * so `typeof someCollection.$type` and the typed proxy resolve to the
  * exact document shape.
  */
 class CollectionBuilder<TFields extends Fields> {
@@ -291,8 +291,8 @@ class CollectionBuilder<TFields extends Fields> {
    * `DocOf<TFields>` (e.g. `{ id: string; email: string;
    * role: 'admin' | 'user'; age?: number }`). `declare` ⇒ zero JavaScript
    * emission; never serialized, never read at runtime. Consumed by
-   * `type User = typeof schema.users.$type` (PRD §7.1) and Task 13's
-   * typed collection proxy.
+   * `type User = typeof schema.users.$type` and the typed collection
+   * proxy.
    */
   declare readonly $type: DocOf<TFields>;
 
@@ -358,8 +358,8 @@ export const s = {
 
   /**
    * Homogeneous array of items typed by `itemBuilder`. Primitive item types
-   * only (string / number / boolean / date / enum / nested array); s.object
-   * nested-struct fields are PRD v2 work.
+   * only (string / number / boolean / date / enum / nested array); nested
+   * object fields are not supported.
    */
   array<TItem extends FieldBuilder<unknown, boolean, boolean>>(
     itemBuilder: TItem,
@@ -371,7 +371,7 @@ export const s = {
    * Preserves the *literal* `fields` object as `TFields` (generic is inferred
    * from the exact argument — never widened to `Fields`), so the resulting
    * `CollectionBuilder<{ id: …, email: … }>` keeps every field's concrete
-   * type for `$type` inference and Task 13's typed proxy.
+   * type for `$type` inference and the typed proxy.
    */
   collection<TFields extends Fields>(fields: TFields): CollectionBuilder<TFields> {
     return new CollectionBuilder(fields);
@@ -416,7 +416,7 @@ function emitFieldDescriptor(
  *
  * The generic `S` preserves each collection's literal `TFields` (it is NOT
  * widened to `Record<string, CollectionBuilder<Fields>>`), so a concrete
- * schema's `CollectionBuilder<{ id: …, email: … }>` survives for Task 13's
+ * schema's `CollectionBuilder<{ id: …, email: … }>` survives for the
  * typed proxy. Runtime body is unchanged — emits byte-identical JSON.
  *
  * Only flags that are `true` (or `min`/`max` when provided) are included so
@@ -465,7 +465,7 @@ export function toDescriptor<S extends Record<string, CollectionBuilder<Fields>>
 // `tsconfig.json` type-checks, so a regression that hollows `$type` back to
 // `unknown` (or breaks optionality / the enum literal union / nullability)
 // fails `tsc --noEmit`. The runtime-facing `expectTypeOf` mirror lives in
-// `__tests__/s.test.ts` (spec §7 mandate).
+// `__tests__/s.test.ts`.
 
 /** `true` iff `A` and `B` are mutually assignable (exact type equality). */
 type Equals<A, B> =
@@ -498,7 +498,7 @@ type _CanonicalDoc = (typeof _liveCanonical)['users']['$type'];
 // If `$type` regresses to `unknown` / wrong optionality / lost enum union /
 // lost nullability, this alias errors at `tsc --noEmit` time (the primary
 // verify gate). The runtime `expectTypeOf` mirror in `__tests__/s.test.ts`
-// asserts the same shape against the literal `s.*` chain (spec §7).
+// asserts the same shape against the literal `s.*` chain.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type _InferenceGuard = AssertTrue<
   Equals<

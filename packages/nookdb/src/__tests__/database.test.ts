@@ -9,7 +9,7 @@ import {
   NookInvalidArgError,
 } from '../index.js';
 
-describe('Database (M1 end-to-end)', () => {
+describe('Database (bytes API end-to-end)', () => {
   let dir: string;
   let dbPath: string;
 

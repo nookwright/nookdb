@@ -5,9 +5,7 @@
  *   - count all documents (no filter)
  *   - count under an equality filter
  *
- * Uses: Collection.count(filter?) — available on the nookdb M2+ public surface.
- *
- * Filled in T15.
+ * Uses: Collection.count(filter?).
  */
 
 import { Bench } from 'tinybench';

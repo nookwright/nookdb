@@ -2,8 +2,8 @@
 //!
 //! The `ValueCodec` seam sits at the storage write/read boundary
 //! (JSON bytes <-> stored bytes). The default is identity (plain JSON on
-//! disk). A future codec can inject here WITHOUT modifying
-//! this crate (extension seam §6a). No Pro code lives here.
+//! disk). An alternate codec (e.g. at-rest encryption) can be injected
+//! here without modifying this crate.
 use serde_json::Value;
 
 use crate::error::NookError;
@@ -45,7 +45,7 @@ pub trait ValueCodec: Send + Sync {
     fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, NookError>;
 }
 
-/// The free-tier default: bytes pass through unchanged → plain JSON on disk.
+/// The default codec: bytes pass through unchanged → plain JSON on disk.
 pub struct IdentityCodec;
 impl ValueCodec for IdentityCodec {
     fn encode(&self, value: &[u8]) -> Vec<u8> {
@@ -60,7 +60,7 @@ impl ValueCodec for IdentityCodec {
 ///
 /// Serializes `doc` to canonical JSON bytes, then passes them through
 /// `codec.encode`. `_c` is reserved for decode-time coercion of future
-/// non-JSON-native types (unused in M2, where all field types carry their
+/// non-JSON-native types (currently unused: all field types carry their
 /// canonical JSON representation).
 ///
 /// # Errors
@@ -144,7 +144,6 @@ mod seam_tests {
     }
 
     // Test-only stub proving the seam accepts an alternate codec.
-    // NOT Pro code — lives in the test module only.
     struct ReverseCodec;
     impl ValueCodec for ReverseCodec {
         fn encode(&self, v: &[u8]) -> Vec<u8> {

@@ -17,7 +17,7 @@ interface SuiteResult {
 }
 
 // Seed sizes. The default `[1_000]` is the dev-machine quick run (<2 min).
-// The CI Ubuntu runner (M5c) sets NOOK_BENCH_SEEDS=1000,10000,100000 for the
+// Larger runs set NOOK_BENCH_SEEDS (results.json uses 1000,10000) for the
 // canonical numbers. Local users wanting larger seeds can do the same:
 //   NOOK_BENCH_SEEDS=1000,10000 pnpm --filter @nookdb/benchmarks run
 function parseSeeds(): readonly number[] {

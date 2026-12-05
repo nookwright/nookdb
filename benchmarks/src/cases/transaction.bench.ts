@@ -2,17 +2,11 @@
  * transaction.bench — read-modify-write loop comparison.
  *
  * Measures a loop of 100 read-modify-write operations:
- *   - nookdb: sequential awaits (findOne → delete → insert).
- *             NOTE: the nookdb TS public surface has no db.transaction(cb) or
- *             WriteTx wrapper as of M4. All collection ops (insert/findOne/
- *             delete/find/count/live) are top-level async methods; there is no
- *             batch-transaction API. This case therefore uses sequential awaits
- *             as the closest apples-to-apples approximation of the nookdb RMW
- *             workload. A future db.transaction(fn) API would let this switch
- *             to a real transaction and close the comparison.
+ *   - nookdb: sequential awaits (findOne → delete → insert), each op its
+ *             own commit. The published results were measured this way; a
+ *             `db.transaction(cb)` variant (one commit for all 100 ops) would
+ *             be a separate case.
  *   - better-sqlite3: db.transaction(fn)() wrapping the same 100 ops
- *
- * Filled in T16.
  */
 
 import { Bench } from 'tinybench';
@@ -59,10 +53,8 @@ export async function runTransactionSuite(seed: number): Promise<SuiteResult> {
 
   const bench = new Bench({ time: 2000 });
   bench
-    // The nookdb TS surface lacks a `db.transaction(cb)` wrapper today;
-    // this case approximates with sequential awaits + delete+insert (no
-    // collection.update). Once the surface exposes db.transaction the
-    // case will switch to that and become a true apples-to-apples.
+    // Sequential awaits + delete+insert, each op committing on its own.
+    // Kept this way so the numbers stay comparable with results.json.
     .add('nookdb · 100-doc RMW (sequential awaits)', async () => {
       for (let i = 0; i < N; i++) {
         const cur = await nook.counters.findOne({ id: `c${i}` });

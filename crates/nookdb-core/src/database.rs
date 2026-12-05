@@ -42,7 +42,7 @@ impl Database {
         })
     }
 
-    /// Registers a commit observer (stable extension seam, M3).
+    /// Registers a commit observer.
     /// The returned handle unregisters on drop (RAII).
     #[must_use = "dropping the ObserverHandle immediately unregisters the observer"]
     pub fn add_observer(&self, obs: Arc<dyn CommitObserver>) -> ObserverHandle {
@@ -203,7 +203,7 @@ mod tests {
         (dir, db)
     }
 
-    // ---- open() tests from Task 2 ----
+    // ---- open() tests ----
 
     #[test]
     fn open_creates_file_at_path() {

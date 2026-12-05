@@ -4,10 +4,9 @@
  * `makeCollection` wraps the schema-aware native ops behind a small typed
  * facade keyed off a single `CollectionBuilder`. Its generic parameter is
  * the collection's *inferred* document type — `typeof
- * schema.users.$type` (Task-12 `DocOf`) — so `db.users.find(...)` resolves
- * to `Promise<User[]>`, `findOne` to `Promise<User | null>`, etc. (PRD
- * §7.1/§7.2: the schema is the single source of truth, no type
- * duplication).
+ * schema.users.$type` (`DocOf`) — so `db.users.find(...)` resolves
+ * to `Promise<User[]>`, `findOne` to `Promise<User | null>`, etc. (the
+ * schema is the single source of truth, no type duplication).
  *
  * Native method-name mapping (verified against
  * `crates/nookdb-napi/index.d.ts`):
@@ -16,7 +15,7 @@
  * - `.findOne(filter?)`    → `native.findOne(coll, filterJson)`
  * - `.count(filter?)`      → `native.count(coll, filterJson)`
  * - `.delete(filter?)`     → `native.deleteMany(coll, filterJson)`
- *   (the typed bulk delete; the bare `native.delete` is the M1
+ *   (the typed bulk delete; the bare `native.delete` is the raw
  *   bytes-keyspace delete and is intentionally NOT used here).
  *
  * Every native call is wrapped in the `try/catch → mapNativeError`
@@ -170,10 +169,10 @@ export interface CollectionBuilderLike<TDoc> {
  * `applyDefaults` *before* the document reaches the wire, and the Rust
  * core is the authoritative validator for everything else (required
  * fields, types, ranges, enum membership, unique indexes). `.default()` /
- * `s.id()` carry no type-level marker in the Task-12 builder phantoms, so
+ * `s.id()` carry no type-level marker in the builder phantoms, so
  * a precise `Omit<Doc, defaulted|id>` is not type-recoverable without
- * widening the DSL (out of scope for this task); `Partial<TDoc>` is the
- * ergonomic, never-wrongly-rejecting M2 input — it accepts exactly the
+ * widening the DSL; `Partial<TDoc>` is the
+ * ergonomic, never-wrongly-rejecting input — it accepts exactly the
  * valid shapes plus any field the runtime fills, deferring authoritative
  * rejection to Rust (the same client-trusts-Rust split `s.ts` documents
  * for index legality).
@@ -341,7 +340,7 @@ export function makeCollection<TDoc>(
         throw mapNativeError(err);
       }
       // Safety: `JSON.parse(r) as TDoc` is sound because the Rust core is the
-      // authoritative validator (PRD §3 Rust-is-authority): every document stored
+      // authoritative validator: every document stored
       // by `insert` has already been validated and round-tripped through the
       // schema-driven JSON codec, which controls the at-rest shape symmetrically
       // with `applyDefaults` in the insert direction. The returned bytes are
@@ -396,9 +395,9 @@ export function makeCollection<TDoc>(
   };
 }
 
-// ── Compile-time DX guard: Task-12 `$type` consumption (zero runtime) ─────────
+// ── Compile-time DX guard: `$type` consumption (zero runtime) ─────────
 //
-// Proves the headline §7.1/§7.2 DX is NOT silently hollow: a `db[coll]`
+// Proves the headline typed-collection DX is NOT silently hollow: a `db[coll]`
 // proxy built from a LIVE `s.*` chain must expose `find()` typed as
 // `Promise<Doc[]>` / `findOne()` as `Promise<Doc | null>` / `insert(doc)`
 // accepting the document — NOT `Promise<unknown[]>`. This is TYPE-ONLY
@@ -406,7 +405,7 @@ export function makeCollection<TDoc>(
 // `tsconfig.json` type-checks (`src/**/*`, `__tests__` excluded), so a
 // regression that drops the inferred document type back to `unknown`
 // fails `tsc --noEmit` (the CI typecheck gate) — mirroring the
-// `_InferenceGuard` pattern Task 12 established in `s.ts`. The
+// `_InferenceGuard` pattern in `s.ts`. The
 // runtime-facing `expectTypeOf` mirror lives in
 // `__tests__/collection.test.ts`.
 

@@ -8,10 +8,7 @@
  *     iteration — coarse but representative of the real wall-clock cost.
  *
  * better-sqlite3 has no reactive equivalent; this case is nookdb-only.
- * Uses: Collection.live(filter?) → LiveQuery — available on the nookdb M3+
- * public surface.
- *
- * Filled in T16.
+ * Uses: Collection.live(filter?) → LiveQuery.
  */
 
 import { Bench } from 'tinybench';

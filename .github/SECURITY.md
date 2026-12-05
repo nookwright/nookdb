@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x   | Yes       |
+| 2.x     | Yes (current) |
+| 1.x     | Security fixes, best effort |
 | < 1.0   | No (pre-release; please upgrade) |
 
 ## Reporting a Vulnerability

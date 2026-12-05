@@ -24,9 +24,6 @@ const SITE_URL = 'https://nookdb.pages.dev';
 const VERSION = `v${pkg.version}`;
 
 export const copy = {
-  site: {
-    url: SITE_URL,
-  },
   brand: {
     parent: 'nookwright',
     product: 'nookdb',
@@ -36,7 +33,6 @@ export const copy = {
     subhead:
       'A database in Electron means better-sqlite3 + hand-written IPC + hand-rolled reactivity. NookDB gives you all three in one API — schema-first, reactive, multi-process, built on a Rust core.',
     install: 'npm install nookdb @nookdb/electron',
-    primaryCta: 'Copy install',
     secondaryCta: 'Read the architecture →',
     quickStartCta: 'Quick start →',
     quickStartHref: '/quick-start/',
@@ -68,10 +64,6 @@ export const copy = {
       afterLabel: 'With NookDB',
     },
   },
-  whyExists: [
-    "Electron apps deserve a database that lives where the app does — on the user's machine, behind the app's own process model.",
-    'NookDB is that database: schema-first, reactive across renderers, durable on a Rust core.',
-  ],
   architecture: {
     heading: 'How it works.',
     caption:
@@ -195,7 +187,6 @@ await db.migrateListApplied()
     linkHref: '/compare/better-sqlite3/',
   },
   family: {
-    heading: 'A family of tools for people who build their own software.',
     entries: [
       {
         name: 'NookDB',
@@ -216,9 +207,6 @@ await db.migrateListApplied()
         href: null,
       },
     ] satisfies FamilyEntry[],
-    founderNote:
-      'Nookwright is a family of tools for people who build their own software. NookDB is the first; more to come.',
-    founderSignature: '— Ömer',
   },
   faq: {
     heading: 'Questions.',

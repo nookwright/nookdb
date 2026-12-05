@@ -6,7 +6,7 @@ import { NookError } from '../errors.js';
  * Stub: capture the emit callback so the test can drive emissions.
  *
  * `live` is written as a non-`async` function returning an
- * already-resolved promise (vs. the plan's `async` arrow) purely to
+ * already-resolved promise (rather than an `async` arrow) purely to
  * satisfy `@typescript-eslint/require-await` — behaviourally identical:
  * `onEmit` is still captured synchronously and the returned promise is
  * already resolved, so the sync-return / async-populate timing the test

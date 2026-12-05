@@ -1,9 +1,8 @@
-//! Stable migration-runner API SEAM (extension seam §6b).
+//! Migration-version ledger.
 //!
-//! This is the stable public surface + a `_meta` schema-version ledger
-//! ONLY. The migration DSL / up-down / backfill is the deferred full
-//! framework (spec §8). No Pro code. The advanced migration tooling
-//! attaches to THIS API without modifying the crate.
+//! A stable public surface over a `_meta` schema-version ledger. There is
+//! no migration DSL (up/down steps, backfills) in the core; migration
+//! tooling records the versions it has applied through this API.
 
 use crate::database::Database;
 use crate::error::NookError;
@@ -30,12 +29,11 @@ pub struct MigrationStatus {
     pub applied_count: usize,
 }
 
-/// Stable migration-runner API seam (extension seam §6b).
+/// Migration-version ledger runner.
 ///
 /// Maintains a JSON ledger of applied version numbers in the `_meta`
-/// collection. The full migration DSL (up/down/backfill) is deferred
-/// to spec §8; this runner provides the version-tracking surface that
-/// the future framework will attach to.
+/// collection. It tracks versions only; running the actual migration
+/// steps is up to the caller.
 ///
 /// # Examples
 ///
@@ -74,8 +72,8 @@ impl<'a> Runner<'a> {
         )
     }
 
-    /// Returns the list of applied migration version numbers in the order
-    /// they were applied.
+    /// Returns the list of applied migration version numbers in ascending
+    /// order.
     ///
     /// # Errors
     ///
@@ -111,14 +109,13 @@ impl<'a> Runner<'a> {
         Ok(all.iter().copied().filter(|v| !a.contains(v)).collect())
     }
 
-    /// Records the pending subset of `all` as applied (idempotent). M2 has
-    /// no real migration-step type yet — this is the no-op-capable runner
-    /// that maintains the version ledger.
+    /// Records the pending subset of `all` as applied (idempotent). There
+    /// is no migration-step type: this only maintains the version ledger.
     ///
     /// Already-applied versions in `all` are silently skipped; the call
     /// is safe to repeat with the same arguments.
     ///
-    /// Hardened in M5a: read-merge-write happens in a single write
+    /// The read-merge-write happens in a single write
     /// transaction so concurrent `run`s cannot lost-update the ledger.
     /// See `tests/migrate_concurrent.rs`.
     ///

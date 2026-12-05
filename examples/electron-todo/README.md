@@ -16,7 +16,7 @@ A window opens with an input box, an add button, and a list of todos. Adding/tog
 
 - Schema definition with `s.*` (in `src/schema.ts`).
 - `openHost()` in main, `connectNook()` in renderer.
-- Typed `db.todos.insert / find / delete`.
+- Typed `db.todos.insert / update / delete`.
 - React `useLive` for reactive list rendering.
 
 For a multi-window reactive demo, see [`examples/electron-notes`](../electron-notes/).

@@ -117,7 +117,7 @@ impl LiveEngine {
     /// Builds the engine, registers the reactive observer on `db`'s
     /// notifier, and spawns the worker.
     // `db`/`schema` are taken by owned `Arc` (not `&Arc`) on purpose:
-    // this is the stable surface the NAPI binding (a later task)
+    // this is the stable surface the NAPI binding
     // constructs from the opened DB + compiled IR and then *moves*
     // ownership of into the engine (the worker outlives the call).
     #[allow(clippy::needless_pass_by_value)]

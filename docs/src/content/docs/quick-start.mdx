@@ -128,7 +128,7 @@ const admins = await db.users.find({ role: 'admin' });   // same API, typed
 
 This needs an ESM project (`"type": "module"` in `package.json`) and a window created with `sandbox: false`. The [Electron bridge guide](/guides/electron-bridge/) has the complete `main.ts`, the reasons, authorizers, and the short list of things a renderer cannot do yet.
 
-The wire protocol is structured-clone over `MessageChannel`. A schema-hash handshake rejects mismatched schemas on connect; per-renderer subscriptions clean up on disconnect.
+The wire protocol is structured-clone over `MessageChannel`. A schema handshake rejects mismatched schemas on connect; per-renderer subscriptions clean up on disconnect.
 
 ## Errors are typed
 

@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open, s } from '../index.js';
 
-describe('M3 reactive E2E', () => {
+describe('reactive E2E', () => {
   it('live() emits initial, tracks insert + delete, then disposes; reopen persists', async () => {
     const schema = {
       users: s
         .collection({ id: s.id(), role: s.enum(['admin', 'user'] as const) })
         .index('role'),
     };
-    const dir = mkdtempSync(join(tmpdir(), 'nook-m3-'));
+    const dir = mkdtempSync(join(tmpdir(), 'nook-live-'));
     const path = join(dir, 'app.db');
     const db = await open(path, { schema });
 
@@ -50,7 +50,7 @@ describe('M3 reactive E2E', () => {
         priority: s.number().int(),
       }),
     };
-    const dir = mkdtempSync(join(tmpdir(), 'nook-m3-sort-'));
+    const dir = mkdtempSync(join(tmpdir(), 'nook-live-sort-'));
     const path = join(dir, 'app.db');
     const db = await open(path, { schema });
 

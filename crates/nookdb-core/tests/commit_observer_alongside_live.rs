@@ -1,5 +1,4 @@
-//! Extension seam acceptance test (M3 — post-commit notifier hook).
-//! Verbatim criterion: a passive observer registered alongside a
+//! Post-commit notifier hook: a passive observer registered alongside a
 //! `live()` subscription; one write; the observer receives the commit
 //! event AND the `live()` subscriber still receives its update
 //! unchanged. PUBLIC CRATE-ROOT PATHS ONLY (external-reachability proof).

@@ -1,12 +1,9 @@
-//! S1 — M5a backup header `schema_hash` must equal the M4 handshake hash
-//! for the same schema descriptor, bytewise. Locks the pre-1.0 alignment
-//! from memory `m5a-schema-hash-shape`.
+//! The backup header's `schema_hash` slot must hold exactly the bytes of
+//! `SchemaIr::schema_hash()` (raw SHA-256, 32 bytes) for the schema
+//! descriptor, so restore's schema check compares like with like.
 //!
-//! The Rust core has a single `SchemaIr::schema_hash() -> [u8; 32]` function
-//! (SHA-256 raw bytes). This test pins that whatever value M4's handshake
-//! computes for a descriptor is bytewise-identical to the 32 header bytes
-//! M5a's backup format reserves, so the two subsystems can never silently
-//! drift even when only one of them is updated.
+//! The test writes a backup with the computed hash, restores it with the
+//! same hash (accepted), then with a 1-bit-different hash (rejected).
 
 use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::{backup_to_path, restore_from_path, Database, RestoreOptions};
@@ -24,8 +21,8 @@ const DESCRIPTOR: &str = r#"{
 }"#;
 
 #[test]
-fn m5a_backup_schema_hash_matches_m4_handshake_format() {
-    // Compute hash via the public Rust API (what M4 handshake uses).
+fn backup_header_schema_hash_matches_schema_ir_hash() {
+    // Compute the hash via the public Rust API.
     let ir = SchemaIr::compile(DESCRIPTOR).unwrap();
     let expected: [u8; 32] = ir.schema_hash();
 
@@ -43,7 +40,7 @@ fn m5a_backup_schema_hash_matches_m4_handshake_format() {
     assert!(stats.entry_count >= 1);
 
     // Success path: a restore with the same hash must accept the backup,
-    // proving the bytes on disk match what the M4 handshake would produce.
+    // proving the bytes on disk match `SchemaIr::schema_hash()`.
     let dst_db_path = dir.path().join("dst.db");
     let dst_db = Database::open(&dst_db_path).unwrap();
     let restore_stats = restore_from_path(

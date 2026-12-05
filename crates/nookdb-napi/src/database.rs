@@ -46,8 +46,8 @@ fn next_live_id() -> String {
 #[derive(Clone)]
 struct DbHandle {
     db: Arc<CoreDatabase>,
-    /// `None` for the M1 bytes-only `open` constructor; `Some` after
-    /// `open_with_schema`. The typed ops require it; the M1 bytes ops and
+    /// `None` for the bytes-only `open` constructor; `Some` after
+    /// `open_with_schema`. The typed ops require it; the bytes ops and
     /// `migrate_status` do not.
     schema: Option<Arc<SchemaIr>>,
     /// `None` for the bytes-only `open` constructor; `Some` after
@@ -140,7 +140,7 @@ pub struct DbEntry {
     pub value: Buffer,
 }
 
-/// Snapshot of the migration-version ledger (the §6b `Runner`).
+/// Snapshot of the migration-version ledger (the core `Runner`).
 #[napi(object)]
 pub struct MigrateStatus {
     /// The highest applied version number, or 0 if none.
@@ -676,7 +676,7 @@ impl JsDatabase {
         })
     }
 
-    /// Returns a snapshot of the migration-version ledger (the §6b
+    /// Returns a snapshot of the migration-version ledger (the core
     /// `Runner`).
     ///
     /// `Runner` needs only the `Database` (no schema), so this works whether
@@ -694,8 +694,8 @@ impl JsDatabase {
         })
     }
 
-    /// Records the given migration versions in the ledger via the M2 seam
-    /// `Runner` (single-txn read-merge-write, M5a hardened).
+    /// Records the given migration versions in the ledger via the core
+    /// `Runner` (read-merge-write in a single write transaction).
     ///
     /// Already-applied versions are silently skipped.
     #[napi(js_name = "migrateRun")]
@@ -737,8 +737,8 @@ impl JsDatabase {
         Ok(names)
     }
 
-    /// Returns the applied migration versions in the order they were
-    /// applied. Used by the CLI's `migrate status` command.
+    /// Returns the applied migration versions in ascending order. Used by
+    /// the CLI's `migrate status` command.
     #[napi(js_name = "migrateListApplied")]
     pub async fn migrate_list_applied(&self) -> napi::Result<Vec<u32>> {
         let db = self.get_db()?;
@@ -1057,8 +1057,8 @@ impl JsDatabase {
     /// error if it was opened via the bytes-only `open` (no schema).
     fn get_db_and_schema(&self) -> napi::Result<(Arc<CoreDatabase>, Arc<SchemaIr>)> {
         // Resolve the whole handle clone in one expression so the guard
-        // drops immediately (clippy::significant_drop_tightening), mirroring
-        // M1's `get_inner` shape; the schema-absent branch runs lock-free.
+        // drops immediately (clippy::significant_drop_tightening); the
+        // schema-absent branch runs lock-free.
         let handle = self
             .inner
             .lock()
@@ -1200,8 +1200,8 @@ fn docs_to_json(docs: Vec<serde_json::Value>) -> napi::Result<Vec<String>> {
 }
 
 /// Saturating `usize` → `u32` for count-shaped return values (NAPI has no
-/// native `usize`; a result set larger than `u32::MAX` cannot occur in
-/// M2's single-process model and would saturate rather than wrap).
+/// native `usize`; a result set larger than `u32::MAX` is not expected
+/// in practice and would saturate rather than wrap).
 fn clamp_count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }

@@ -1,6 +1,6 @@
-//! T13 — `CollectionBuilder.index('arr_field')` must reject at schema
+//! `CollectionBuilder.index('arr_field')` must reject at schema
 //! compile time. The composite-key index codec stores scalars only;
-//! supporting array indexes requires multi-row index entries (M6+ work).
+//! supporting array indexes would require multi-row index entries.
 
 use nookdb_core::schema::ir::SchemaIr;
 

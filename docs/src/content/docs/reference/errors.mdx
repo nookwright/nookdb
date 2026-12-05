@@ -3,7 +3,7 @@ title: Errors
 description: The NookError hierarchy and how to catch each kind.
 ---
 
-Every error nookdb throws extends `NookError`, which extends `Error`. `instanceof` checks work end-to-end (the M5a `setPrototypeOf` hardening preserves the prototype chain across sub-ES2015 transpile targets).
+Every error nookdb throws extends `NookError`, which extends `Error`. `instanceof` checks work end-to-end (each error sets its prototype explicitly, so the chain survives sub-ES2015 transpile targets).
 
 ## Hierarchy
 

@@ -26,7 +26,7 @@ Define your schema once and types, queries, and live updates flow from it. The r
 
 ## Status
 
-**1.0 launched.** Milestones M0–M6 are complete: foundation, storage (redb + ACID + kill-9 safety), schema & query DSL, reactive `live()`, Electron multi-process bridge, polish (CLI, backup, docs, benchmarks), and 1.0 release engineering across a 6-platform native matrix.
+**Stable.** The public API follows semver; [CHANGELOG.md](./CHANGELOG.md) lists what each release changed. Included: storage on redb (ACID, crash-tested with kill -9), the schema & query DSL, reactive `live()`, the Electron multi-process bridge, the `nookdb` CLI, and backup/restore. Prebuilt native binaries ship for Windows, macOS and Linux on x64 and arm64.
 
 
 ## Docs & examples
@@ -148,7 +148,7 @@ const admins = await db.users.find({ role: 'admin' });
 for await (const list of db.users.live({ role: 'admin' })) render(list);
 ```
 
-Strict schema-hash handshake rejects mismatched schemas at connect time (throws `NookSchemaError`). Every renderer operation goes through an `Authorizer` (sender, op); without one, `openHost` refuses them all.
+A schema handshake rejects a renderer whose schema differs from the main process's at connect time (throws `NookSchemaError`). Every renderer operation goes through an `Authorizer`; without one, `openHost` refuses them all — see the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/).
 
 ### CLI: `nookdb`
 

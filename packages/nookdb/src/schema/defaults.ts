@@ -8,13 +8,13 @@
  *   **UUID v7** (RFC 9562) — time-ordered, monotone-ish, and rendered as the
  *   canonical lowercase hex string (`xxxxxxxx-xxxx-7xxx-yxxx-xxxxxxxxxxxx`),
  *   which is inherently `\0`-free and therefore satisfies the Rust
- *   index-key doc_id NUL-free invariant (Task 6/7) by construction;
+ *   index-key doc_id NUL-free invariant by construction;
  * - every field carrying a `.default(...)` is filled when absent — a
  *   function default is *called*, a literal default is used verbatim;
  * - any `Date` value (a function default that returns `Date`, a literal
  *   `Date` default, or a caller-supplied `Date`) is serialised to an
  *   ISO-8601 string via `.toISOString()`. This is the schema-driven JSON
- *   convention shared with the Rust side (Task-3 validate / Task-5 codec
+ *   convention shared with the Rust side (its validator and codec
  *   treat a `date` field as an ISO-8601 string at rest).
  *
  * Authoritative *validation* (required fields, types, ranges, enum

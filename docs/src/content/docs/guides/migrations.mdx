@@ -34,7 +34,7 @@ nookdb migrate up ./app.db --versions 1,2,3
 
 ## Concurrency
 
-`migrateRun` reads-merges-writes the ledger inside a single redb write transaction (hardened in M5a). Two concurrent `migrateRun` calls cannot lost-update each other.
+`migrateRun` reads-merges-writes the ledger inside a single redb write transaction. Two concurrent `migrateRun` calls cannot lost-update each other.
 
 ## What's deferred
 

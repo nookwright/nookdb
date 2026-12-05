@@ -1,4 +1,4 @@
-//! Pre-1.0 extension §M5 — backup/restore via public API only.
+//! Backup/restore via the public API only.
 //! This test imports ONLY from `nookdb_core::*` (no internal paths) and
 //! demonstrates the orchestrator round-trip: create → mutate → restore.
 

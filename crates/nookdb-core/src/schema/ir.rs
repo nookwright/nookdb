@@ -169,8 +169,8 @@ impl SchemaIr {
 
         let mut collections = BTreeMap::new();
         for (cname, rc) in raw {
-            // `_meta` is the reserved internal collection backing the §6b
-            // migration-version ledger (it shares the single M1 `entries`
+            // `_meta` is the reserved internal collection backing the
+            // migration-version ledger (it shares the single `entries`
             // keyspace). A user schema declaring `_meta` would alias the
             // ledger — a data-integrity hazard — so reject it here, at the
             // authoritative compile step, before the typed API can reach it.
@@ -207,8 +207,8 @@ impl SchemaIr {
 
     /// Returns a release-portable, order-independent SHA-256 digest of this schema.
     ///
-    /// Used by the multi-process handshake (bytewise comparison) and the
-    /// backup header (raw 32-byte slot). Array item descriptors are included,
+    /// Stored in the backup header (raw 32-byte slot) and compared on
+    /// restore. Array item descriptors are included,
     /// so changing an item constraint changes the digest; schemas without
     /// array fields hash exactly as before item descriptors were tracked. The digest is derived from a
     /// [`BTreeMap`] (sorted key order) over a length-prefixed canonical byte
@@ -445,7 +445,7 @@ impl SchemaIr {
             if matches!(fld.ty, FieldType::Array(_)) {
                 return Err(NookError::Schema {
                     msg: format!(
-                        "cannot index array field {:?} in collection {cname:?} (M5c limitation: composite-key index codec stores scalars only)",
+                        "cannot index array field {:?} in collection {cname:?} (the index key codec stores scalars only)",
                         idx.field,
                     ),
                 });
@@ -509,8 +509,8 @@ mod tests {
     fn schema_hash_diverges_on_constraint_only_diff() {
         // Each pair differs ONLY in one constraint axis. If the hash function
         // doesn't actually feed that axis, the two collide and the assertion
-        // fires for that axis — surfacing the regression. M2/M3 carry-forward:
-        // closes the constraint-blindness gap so M4's handshake is non-hollow.
+        // fires for that axis — surfacing the regression. The hash must see every
+        // constraint so two schemas that validate differently never collide.
         fn h(d: &str) -> [u8; 32] {
             SchemaIr::compile(d).unwrap().schema_hash()
         }
@@ -603,7 +603,7 @@ mod tests {
             "variants order must affect schema_hash (declared order is part of the schema)",
         );
 
-        // optional (already fed pre-M4 — test prevents regression):
+        // optional:
         assert_ne!(
             h(r#"{"c":{"idField":"id","fields":[
                   {"name":"id","type":"id"},
@@ -614,7 +614,7 @@ mod tests {
             "optional must affect schema_hash",
         );
 
-        // nullable (already fed pre-M4 — test prevents regression):
+        // nullable:
         assert_ne!(
             h(r#"{"c":{"idField":"id","fields":[
                   {"name":"id","type":"id"},
@@ -625,7 +625,7 @@ mod tests {
             "nullable must affect schema_hash",
         );
 
-        // index unique (already fed pre-M4 — test prevents regression):
+        // index unique:
         assert_ne!(
             h(r#"{"c":{"idField":"id","fields":[
                   {"name":"id","type":"id"},
@@ -701,8 +701,8 @@ mod tests {
 
     #[test]
     fn schema_hash_of_non_array_schema_is_pinned() {
-        // Backup headers and the multi-process handshake persist/compare this
-        // digest across releases, so the encoding of schemas without array
+        // Backup headers persist this digest and restore compares it across
+        // releases, so the encoding of schemas without array
         // fields must never change. If this fails, the hash format drifted.
         let d = r#"{"users":{"idField":"id","fields":[
           {"name":"id","type":"id"},
@@ -783,10 +783,9 @@ mod tests {
 
     #[test]
     fn schema_hash_returns_32_bytes() {
-        // S1 invariant: schema_hash MUST be a raw 32-byte digest (SHA-256),
-        // not a hex string. This contract locks the M5a backup format's
-        // 32-byte slot to receive raw bytes (no padding) and the M4 handshake
-        // to bytewise-compare across both ends.
+        // Invariant: schema_hash MUST be a raw 32-byte digest (SHA-256),
+        // not a hex string. The backup format's 32-byte header slot stores
+        // these raw bytes (no padding).
         let d = r#"{"u":{"idField":"id","fields":[{"name":"id","type":"id"}],"indexes":[]}}"#;
         let h: [u8; 32] = SchemaIr::compile(d).unwrap().schema_hash();
         assert_eq!(h.len(), 32);

@@ -1,5 +1,3 @@
-// The renderer handle has no db.transaction().
-// Update uses delete + insert directly (sequential, not wrapped in a tx).
 import React, { useMemo, useState } from 'react';
 import { useLive } from '@nookdb/react';
 import type { RemoteDatabase } from '@nookdb/electron/renderer';
@@ -22,10 +20,7 @@ export function App({ db }: { db: DB }) {
   const selected = sorted.find((n) => n.id === selectedId) ?? sorted[0] ?? null;
 
   async function updateNote(n: Note, patch: Partial<Note>): Promise<void> {
-    // No db.transaction() or Collection.update() on the TS surface yet.
-    // Delete the existing document and re-insert with the patch applied.
-    await db.notes.delete({ id: n.id });
-    await db.notes.insert({ ...n, ...patch, updatedAt: new Date().toISOString() });
+    await db.notes.update({ id: n.id }, { ...patch, updatedAt: new Date().toISOString() });
   }
 
   return (

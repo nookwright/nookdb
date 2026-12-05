@@ -41,8 +41,8 @@ export interface OpenSchemaOptions<TSchema extends SchemaShape> {
 /**
  * Opens (or creates) a Nook database at `path`.
  *
- * **Bytes-only (M1) overload.** Returns the unstable bytes-level
- * {@link Database}. Unchanged from M1.
+ * **Bytes-only overload.** Returns the unstable bytes-level
+ * {@link Database}.
  */
 export async function open(path: string): Promise<Database>;
 /**
@@ -50,7 +50,7 @@ export async function open(path: string): Promise<Database>;
  *
  * Returns the typed {@link SchemaDatabase} handle: `db[collectionName]`
  * is a fully-typed collection proxy whose document type derives from the
- * schema (PRD §7.1 — no type duplication). The schema is compiled and
+ * schema (no type duplication). The schema is compiled and
  * validated authoritatively by the Rust core.
  */
 export async function open<TSchema extends SchemaShape>(

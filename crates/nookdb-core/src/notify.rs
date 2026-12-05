@@ -5,9 +5,9 @@
 //! registered [`CommitObserver`] on the commit-`Ok` path only
 //! (rollback/panic never dispatch). The reactive `live()` subsystem
 //! (`crate::live`) is itself just one registered observer; an external
-//! package (e.g. a future Pro `DevTools` subscription debugger) attaches
-//! as an additional observer through [`Notifier::add_observer`] WITHOUT
-//! modifying this crate — the M3 extension seam
+//! package (e.g. a subscription debugger) attaches as an additional
+//! observer through [`Notifier::add_observer`] without modifying this
+//! crate.
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -44,8 +44,8 @@ export interface DbEntry {
 /**
  * Public Nook database handle.
  *
- * **Stability:** Unstable in M1 — bytes-only API. M2 will add a
- * schema-aware layer (`open(path, { schema })`) on top of this.
+ * **Stability:** Unstable, bytes-only API. For the typed, validated API
+ * open the database with a schema (`open(path, { schema })`).
  */
 export class Database {
   private readonly inner: NativeDatabase;
@@ -155,8 +155,8 @@ export class Database {
  * A schema object as passed to `open(path, { schema })`: a map from
  * collection name to the `s.collection(...)` builder. Each builder's
  * `$type` phantom carries that collection's inferred document type
- * (Task-12 `DocOf`), so the returned handle is fully typed with **no type
- * duplication** (PRD §7.1).
+ * (`DocOf`), so the returned handle is fully typed with **no type
+ * duplication**.
  *
  * Constrained structurally (the `CollectionBuilder` class is not exported
  * from `s.ts`) via {@link CollectionBuilderLike}, whose `$type` member is
@@ -277,8 +277,8 @@ export function assertCollectionNamesAllowed(
 
 /**
  * Per-`NativeSchemaDatabase` "is a write transaction currently in flight?"
- * flag, used to reject nested `db.transaction(...)` calls (S2a invariant
- * "nested transactions are not supported"). Scoped via {@link WeakMap}
+ * flag, used to reject nested `db.transaction(...)` calls (nested
+ * transactions are not supported). Scoped via {@link WeakMap}
  * rather than a property on `SchemaDatabase` so each native instance
  * carries its own flag and the entry is garbage-collected together with
  * the native handle.
@@ -540,11 +540,11 @@ function makeTxCollection<TDoc>(
   };
 }
 
-// ── Compile-time SchemaDatabase seam guard: Task-13 carry-forward (zero runtime) ─
+// ── Compile-time SchemaDatabase type guard (zero runtime) ─
 //
 // Pins the REAL user seam: `SchemaDatabase<typeof _seedSchema>` (what a caller
 // actually gets from `open(path, { schema })`), NOT just `makeCollection<…>`
-// directly (which Task-13's `_dxProbe` in collection.ts already covers).
+// directly (which the `_dxProbe` in collection.ts already covers).
 //
 // If `SchemaDatabase` regresses so that `db.users.find()` widens to
 // `Promise<unknown[]>` instead of `Promise<Doc[]>`, the `AssertTrue<Equals<…>>`
@@ -570,7 +570,7 @@ type _Equals<A, B> =
 /** Compile error unless `T` is exactly `true`. */
 type _AssertTrue<T extends true> = T;
 
-// A LIVE `s.*` schema chain — mirrors the Task-13 `_liveCanonical` pattern in
+// A LIVE `s.*` schema chain — mirrors the `_liveCanonical` pattern in
 // `s.ts`. Module-private const: never exported, never referenced at runtime.
 const _seedSchema = {
   users: _s
@@ -617,7 +617,7 @@ type _SeedTxProxy = Parameters<_SeedDb['transaction']>[0] extends (
   : never;
 
 // `tx.users.find()` MUST resolve to `Promise<Doc[]>` — same `TSchema[K]['$type']`
-// guarantee as the top-level proxy. Pins the Task 5 cross-process tx proxy
+// guarantee as the top-level proxy. Pins the transaction proxy
 // against any future regression that drops the per-collection `$type` lookup
 // in `TxProxy<TSchema>` back to `unknown` (mirroring the existing top-level
 // `_SeedFindReturnsDocArray` guard above).

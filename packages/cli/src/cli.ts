@@ -33,6 +33,5 @@ export function buildProgram(ctx: ProgramCtx): Command {
   registerMigrateCommand(program, ctx);
   registerInspectCommand(program, ctx);
 
-  // Subcommands registered by Task 25.
   return program;
 }

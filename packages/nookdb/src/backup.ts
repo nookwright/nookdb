@@ -38,7 +38,7 @@ export interface BackupCapable {
  * Equivalent to `db.backup(destPath)`; exists so external orchestrators
  * (point-in-time backup schedulers, corruption recovery tools, etc.)
  * have a stable, side-effectful API by reference rather than by method
- * call (pre-1.0 extension §M5 seam).
+ * call.
  */
 export function backupToPath(db: BackupCapable, destPath: string): Promise<BackupStats> {
   return db.backup(destPath);

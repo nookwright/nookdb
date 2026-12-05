@@ -39,11 +39,11 @@ A thin transport layer on top of the TS surface:
 - `@nookdb/electron/preload` — `exposeNookBridge(ipcRenderer)` to hand the bridge port to the page.
 - `@nookdb/electron/renderer` — `connectNook()` returning a typed proxy.
 
-Wire protocol is structured-clone over `MessageChannel`. Schema-hash handshake rejects mismatched schemas on connect. Per-renderer subscription registry cleans up on disconnect.
+Wire protocol is structured-clone over `MessageChannel`. A schema handshake rejects a renderer whose schema differs from the main process's on connect. Per-renderer subscription registry cleans up on disconnect.
 
 ## What's NOT shipped
 
-No HTTP server, no admin dashboard, no replication, no CRDT, no GDPR helpers, no audit log. These were sehawq.db v5 features deliberately dropped — see PRD §14 for the rationale and the [Migrating from sehawq.db v5 guide](/guides/migrating-from-sehawq-v5/).
+No HTTP server, no admin dashboard, no replication, no CRDT, no GDPR helpers, no audit log. These were sehawq.db v5 features deliberately dropped to keep nookdb a small embedded database — see the [Migrating from sehawq.db v5 guide](/guides/migrating-from-sehawq-v5/).
 
 ## Text-only diagram
 

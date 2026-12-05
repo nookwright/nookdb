@@ -82,7 +82,7 @@ describe('Collection.update', () => {
   });
 
   it('throws NookSchemaError when patch.id is explicitly undefined', async () => {
-    // T7 review follow-up: locks the `'id' in patch && patch.id !== doc.id`
+    // Locks the `'id' in patch && patch.id !== doc.id`
     // guard against a regression to `patch.id !== undefined && ...`.
     const { path, dir } = freshDb();
     const db = await open(path, { schema });
@@ -120,13 +120,13 @@ describe('Collection.update', () => {
   });
 
   it('rejects concurrent updates on the same handle via the nested-tx guard', async () => {
-    // Spec §3.1 (nested-transactions): each `update` opens a write-tx, and a
+    // Nested transactions: each `update` opens a write-tx, and a
     // second top-level `transaction`/`update` on the same native handle while
     // one is in flight throws `NookTransactionError` synchronously (the
     // `inWriteTxnFlags` guard). Sum of resolved counts is exactly 1: the
     // first update sees the row as 'user' and flips it to 'admin'; the
     // second is rejected before it can read or write. This locks the
-    // M5c Task 5 single-writer invariant against silent regression to
+    // single-writer invariant against silent regression to
     // implicit JS-side queueing.
     const { path, dir } = freshDb();
     const db = await open(path, { schema });

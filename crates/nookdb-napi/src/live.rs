@@ -35,7 +35,7 @@ use nookdb_core::live::EmitSink;
 /// WARNING: do NOT use this alias in the `#[napi]` `live()` signature.
 /// napi-derive's TS codegen emits the alias *identifier verbatim* into
 /// `index.d.ts`, producing an undefined type and silently breaking the
-/// `@nookdb` TS consumer (Task 9) while the Rust build still passes.
+/// `nookdb` TS consumer while the Rust build still passes.
 /// The `#[napi] live` signature MUST spell the inline type out; this
 /// alias is for non-`#[napi]` uses (`TsfnSink`) only.
 pub type EmitTsfn = ThreadsafeFunction<String, (), String, Status, false>;

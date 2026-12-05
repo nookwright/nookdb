@@ -5,12 +5,7 @@ description: A 50-line manual migration script — no CLI, no auto-import.
 
 ## Why is there no automated importer?
 
-The earlier plan was to ship a `nookdb import --from sehawq-v5` CLI command. That plan was withdrawn during the M5a brainstorm (2026-05-20). Two reasons:
-
-1. **Adoption signal:** sehawq.db v5 has ~9 NPM downloads per week. Multiple weeks of engineering investment is hard to justify against that baseline.
-2. **Positioning:** nookdb is a *spiritual successor*, not a drop-in upgrade. A polished one-command importer would suggest otherwise; a short documented script is honest about the scope shift.
-
-The PRD §11 revised text and this page replace the original importer plan.
+nookdb is a *spiritual successor* to sehawq.db v5, not a drop-in upgrade. The storage engine, the schema model and the feature set all differ, so a one-command importer would suggest a compatibility that does not exist. A short, readable script that you adapt to your own data is the honest path.
 
 ## What's different
 
@@ -55,12 +50,6 @@ Your `your-schema.ts` must export a default schema whose collection names match 
 - Records that fail schema validation are skipped (with a count reported at the end).
 - The script writes through `nookdb`'s public `db[coll].insert(...)` API, so secondary indexes are built incrementally — there is no separate reindex step.
 
-## Disposing of v5
+## After migrating
 
-Once your data is in nookdb, mark the old package deprecated on NPM:
-
-```bash
-npm deprecate sehawq.db "Successor: nookdb. See https://nookdb.pages.dev/guides/migrating-from-sehawq-v5/"
-```
-
-Keep the old package published indefinitely for archival reasons; only the deprecation notice is needed.
+Open the new file with your schema and check a few collections with `find()` or `count()` before removing sehawq.db from your app. Keep the v5 export until you are satisfied the data came across.

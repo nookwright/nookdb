@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open, s, NookSchemaError, NookConflictError } from '../index.js';
 
-describe('M2 end-to-end', () => {
+describe('schema API end-to-end', () => {
   const schema = {
     users: s
       .collection({
@@ -17,7 +17,7 @@ describe('M2 end-to-end', () => {
   };
 
   it('schema -> insert -> index find -> conflict -> delete -> reopen', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'm2-'));
+    const dir = mkdtempSync(join(tmpdir(), 'nook-schema-'));
     const path = join(dir, 'app.db');
     let db = await open(path, { schema });
 
@@ -61,15 +61,12 @@ describe('M2 end-to-end', () => {
     raw.close();
   });
 
-  // ── Task-11 carry-forward: M1 bytes round-trip post-DbHandle-refactor ─────────
+  // ── Bytes round-trip on the bytes-only handle ─────────
   //
   // Exercises put/get/delete/listCollection on the bytes-only open(path) handle
-  // AFTER Task 11's get_inner→get_db/DbHandle NAPI refactor, confirming M1 bytes
-  // ops are intact end-to-end against the real .node. M1's database.test.ts
-  // predates the refactor's binding wiring; this is the only executing test that
-  // re-confirms it.
-  it('M1 bytes round-trip: put/get/delete/listCollection intact after Task-11 refactor', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'm2-bytes-'));
+  // end-to-end against the real .node, alongside the schema-aware handle.
+  it('bytes round-trip: put/get/delete/listCollection', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nook-bytes-'));
     const path = join(dir, 'bytes.db');
     const db = await open(path);
 

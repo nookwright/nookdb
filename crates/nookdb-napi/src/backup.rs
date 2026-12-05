@@ -1,4 +1,4 @@
-//! NAPI bridge for the M5a backup/restore API.
+//! NAPI bridge for the backup/restore API.
 
 use napi_derive::napi;
 

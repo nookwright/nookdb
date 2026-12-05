@@ -2,14 +2,8 @@
  * insert.bench — nookdb vs better-sqlite3 insert throughput.
  *
  * Measures:
- *   - nookdb single-row insert
+ *   - nookdb single-row insert (one commit per insert)
  *   - better-sqlite3 single-row insert (no explicit transaction)
- *   - better-sqlite3 100-row transaction batch
- *   NOTE: nookdb TS surface has no public batch-transaction API as of M4.
- *         The "100-row no-txn" nookdb case reflects sequential awaits.
- *         Gap tracked: db.transaction() / WriteTx not yet on the public surface.
- *
- * Filled in T15.
  */
 
 import { Bench } from 'tinybench';

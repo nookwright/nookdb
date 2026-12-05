@@ -13,17 +13,16 @@
 //! `(value, doc_id)` pair could serialize to identical key bytes — e.g.
 //! `(value="a", doc_id="b\0c")` and `(value="a\0b", doc_id="c")` would
 //! both produce `...\0a\0b\0c` — breaking uniqueness and letting the
-//! half-open `lookup_eq` range over- or under-match. A future Task-7
-//! `doc_id` encoding MUST uphold this NUL-free invariant; it is enforced
+//! half-open `lookup_eq` range over- or under-match. Any `doc_id`
+//! encoding MUST uphold this NUL-free invariant; it is enforced
 //! here by a `debug_assert!` in `key()`.
 //!
 //! String *field values* that contain an interior `\0` immediately
 //! adjacent to the value/`doc_id` boundary can analogously collide with a
-//! `\0`-adjacent neighboring value. This is an **accepted M2 limitation**:
-//! M2 unique constraints do not rely on that case, and it is not
-//! exercised by any test. A robust length-prefixed key encoding that
-//! removes both restrictions is tracked as post-M2/M3+ hardening,
-//! conditional on whether the Task-7 `doc_id` encoding ever permits a
+//! `\0`-adjacent neighboring value. This is an **accepted limitation**:
+//! unique constraints do not rely on that case, and it is not
+//! exercised by any test. A length-prefixed key encoding would remove
+//! both restrictions if the `doc_id` encoding ever needed to permit a
 //! `\0` byte.
 use redb::TableDefinition;
 use serde_json::Value;
@@ -41,8 +40,8 @@ const SEP: u8 = 0;
 /// This is intentionally distinct from the human-readable stored
 /// document form. Numbers use `serde_json::Number::to_string()`, so
 /// `1` and `1.0` encode differently and ordering is lexicographic over
-/// the string form rather than numeric — an accepted M2 scope decision
-/// (equality lookup only; no numeric-range index in M2).
+/// the string form rather than numeric — an accepted scope decision
+/// (equality lookup only; no numeric-range index).
 #[must_use]
 pub fn encode_index_value(v: &Value) -> Vec<u8> {
     match v {
@@ -320,9 +319,9 @@ mod tests {
     // Deliberately NOT covered by a test: the `\0`-in-value collision
     // case described in the module docs (a string field value with an
     // interior `\0` adjacent to the value/doc_id boundary colliding with
-    // a `\0`-adjacent neighboring value). It is an accepted M2
+    // a `\0`-adjacent neighboring value). It is an accepted
     // limitation whose absence of collision depends entirely on the
-    // Task-7 `doc_id` encoding upholding the NUL-free invariant
+    // `doc_id` encoding upholding the NUL-free invariant
     // (enforced by the `debug_assert!` in `key()`). Writing a test here
     // would either assert the buggy colliding behavior or duplicate the
     // NUL-free assertion; neither is useful, so this is documented

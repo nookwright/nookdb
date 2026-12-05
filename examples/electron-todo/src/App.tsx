@@ -1,5 +1,3 @@
-// The renderer handle has no db.transaction().
-// Toggle uses delete + insert directly (sequential, not wrapped in a tx).
 import React, { useState } from 'react';
 import { useLive } from '@nookdb/react';
 import type { RemoteDatabase } from '@nookdb/electron/renderer';
@@ -22,10 +20,7 @@ export function App({ db }: { db: DB }) {
   }
 
   async function toggle(t: Todo) {
-    // No update() or transaction() on the public surface.
-    // Delete the existing document and re-insert with the flipped `done` flag.
-    await db.todos.delete({ id: t.id });
-    await db.todos.insert({ ...t, done: !t.done });
+    await db.todos.update({ id: t.id }, { done: !t.done });
   }
 
   async function remove(t: Todo) {

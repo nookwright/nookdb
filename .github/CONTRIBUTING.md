@@ -1,6 +1,6 @@
 # Contributing to Nook
 
-Thanks for your interest! Nook is in early development and not yet open to broad contribution. If you'd like to help once the project stabilizes, watch the repo for the `1.0` release.
+Thanks for your interest! Bug reports, documentation fixes and pull requests are welcome. For a larger change, open an issue first so we can agree on the approach before you spend time on it. Every pull request must pass `pnpm check`, which runs exactly what CI runs.
 
 ## Repo Layout
 

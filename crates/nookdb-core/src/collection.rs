@@ -124,13 +124,13 @@ fn validate_filter(filter: &Value) -> Result<(), NookError> {
 /// Validates, stores, and maintains secondary indexes for documents,
 /// composing the schema validator, the document codec seam, and the
 /// index engine over a single [`Database`]. The Rust core is the sole
-/// validation authority (PRD §3); the TS surface applies id/defaults
+/// validation authority; the TS surface applies id/defaults
 /// *before* a document reaches `insert`.
 pub struct Collection<'a> {
     db: &'a Database,
     ir: &'a CollectionIr,
     name: String,
-    /// Identity in M2; the storage value-codec seam point (§6a). Boxed
+    /// The storage value codec (identity by default). Boxed
     /// so an external crate can later inject an alternate codec without
     /// changing this type's shape.
     codec: Box<dyn ValueCodec>,
@@ -798,8 +798,8 @@ mod tests {
                     .count();
                 proptest::prop_assert_eq!(via_index, live);
             }
-            // Invariant 2 is the GENUINE lock on unique-index cleanup (the Task-8
-            // carry-forward this proptest exists to enforce): re-inserting a deleted
+            // Invariant 2 is the GENUINE lock on unique-index cleanup (what
+            // this proptest exists to enforce): re-inserting a deleted
             // doc's unique email succeeds ONLY if delete physically removed the
             // `index_entries` key (insert's unique pre-check reads it independently
             // of the doc row). Invariant 1 above is a find/scan-equivalence + live-

@@ -6,10 +6,7 @@
  *   - find by secondary indexed field (equality filter)
  *   - full collection scan (no filter)
  *
- * Uses: Collection.find({ field: value }) — the operator-filter overload
- * available on the nookdb M2+ public surface.
- *
- * Filled in T15.
+ * Uses: Collection.find({ field: value }).
  */
 
 import { Bench } from 'tinybench';

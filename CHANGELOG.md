@@ -29,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`connectNook()` returns `RemoteDatabase`.** The renderer handle used to be typed as the full main-process database, so `backup`, `restore`, the migration methods and `listCollectionNames` type-checked and then failed at runtime. `RemoteDatabase` has the schema's collections plus `close()` and `disconnect()`. The `transaction` stub that always rejected is removed from the renderer handle.
 - **Collection names that clash with database methods are rejected.** A collection named `close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied` or `listCollectionNames` replaced that method on the database handle. `open()` now rejects such a schema with a `NookSchemaError` before touching the file, and `connectNook()` does the same (it also rejects `disconnect`).
 
+### Removed
+- The unused `license_verify` module and its dependencies were removed from nookdb-core.
+
 ### Fixed
 - **Transactions now see their own writes.** Inside `db.transaction`, `find`, `findOne` and `count` used to read the last committed state, so a document inserted or deleted earlier in the same callback was invisible to them. They now see every write made so far in the transaction. Two `update` calls on the same document in one transaction now apply both patches.
 - **`delete` inside a transaction returns the real count.** It used to return `0` regardless; it now returns how many documents it removed.

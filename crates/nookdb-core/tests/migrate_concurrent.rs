@@ -1,8 +1,8 @@
 //! Two threads each call `Runner::run` with disjoint version sets. With
-//! the M2 implementation that uses separate read+write txns, one of the
-//! two `run`s can lost-update the ledger and the final applied list is a
-//! subset of {1,2,3,4}. With the M5a single-txn fix, the final list is
-//! exactly {1,2,3,4} (in some order).
+//! an implementation that used separate read+write txns, one of the
+//! two `run`s could lost-update the ledger and the final applied list would
+//! be a subset of {1,2,3,4}. Because `run` reads, merges and writes in a
+//! single write txn, the final list is exactly {1,2,3,4}.
 
 use std::sync::Arc;
 
@@ -11,18 +11,8 @@ use nookdb_core::Database;
 
 #[test]
 fn concurrent_run_does_not_lose_updates() {
-    // The outer `dir`/`db_path`/`db` are intentionally unused: the spec
-    // requires them to appear here (verbatim content) as structural context
-    // even though the per-round fresh database is what the test actually uses.
-    #[allow(unused_variables)]
-    let dir = tempfile::tempdir().unwrap();
-    #[allow(unused_variables)]
-    let db_path = dir.path().join("ledger.db");
-    #[allow(unused_variables)]
-    let db = Arc::new(Database::open(&db_path).unwrap());
-
     // Run several rounds — race window is small; loop amplifies the chance
-    // that the pre-fix code lost-updates at least once across the rounds.
+    // that a non-atomic implementation would lost-update at least once across the rounds.
     for round in 0..16 {
         // Fresh ledger each round.
         let dir = tempfile::tempdir().unwrap();

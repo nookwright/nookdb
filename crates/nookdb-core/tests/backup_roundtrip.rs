@@ -24,7 +24,7 @@ fn write_backup_streams_all_entries() {
     assert!(buf.starts_with(b"NOOKBKUP"), "magic should lead the stream");
 
     // Quick smoke check that the bytes are at least a parseable shape:
-    // header followed by entries — we'll exercise full read in Task 10.
+    // header followed by entries; full read-back is exercised below.
     let _ = Cursor::new(&buf);
 }
 

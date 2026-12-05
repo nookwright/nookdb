@@ -26,7 +26,7 @@ describe('CLI global options', () => {
     expect(code).toBe(0);
     const out = await collect(stdout);
     expect(out).toMatch(/Usage:/);
-    // commands listed will be added in later tasks; for T19 only the program metadata is in
+    // only the program metadata is asserted here; each command has its own tests
   });
 
   it('unknown command exits 2 with an error message', async () => {

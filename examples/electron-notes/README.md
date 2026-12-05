@@ -14,12 +14,8 @@ Two windows open side by side. Both connect to the same `notes.db` via the `@noo
 ## What this example covers
 
 - `openHost` opening two `BrowserWindow`s connected to one database (multi-window pattern).
-- The schema-hash handshake on connect.
+- The schema handshake on connect (the renderer's schema must match the main process).
 - React `useLive` driving the sidebar + the editor body.
-- Delete-then-reinsert update pattern (no `Collection.update()` on M2 surface).
-
-## Schema adaptation notes
-
-`s.array()` is not on the M2 public surface (the Rust IR field types are: `id`, `string`, `number`, `boolean`, `enum`, `date`). Tags are omitted; the two-window reactive showcase is demonstrated via `title`, `body`, and `updatedAt`.
+- `Collection.update()` for edits from the renderer.
 
 For a simpler single-window demo, see [`examples/electron-todo`](../electron-todo/).

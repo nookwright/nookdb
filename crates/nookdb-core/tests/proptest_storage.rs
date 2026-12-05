@@ -20,7 +20,7 @@ use proptest::prelude::*;
 use tempfile::TempDir;
 
 // ---------------------------------------------------------------------------
-// Operation model (plan verbatim)
+// Operation model
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -126,7 +126,7 @@ fn apply_op(
 }
 
 // ---------------------------------------------------------------------------
-// Plan properties (verbatim from Task 5 plan)
+// Properties
 // ---------------------------------------------------------------------------
 
 proptest! {
@@ -165,8 +165,7 @@ proptest! {
         let db = Database::open(&path).unwrap();
         // Note: we only verify surviving keys read back. Deleted keys were already
         // removed from the reference model by apply_op, so they aren't checked here
-        // (this mirrors the plan's prescribed body; a targeted delete-persists-across-
-        // reopen test would be additive, tracked for a later task).
+        // (a targeted delete-persists-across-reopen test would be additive).
         for ((collection, key), expected) in &model {
             let observed = db
                 .read(|tx| tx.get(collection, key))

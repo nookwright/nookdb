@@ -12,7 +12,7 @@
 // in the final report.
 //
 // This is the manual migration tool — there is no `nookdb import` CLI
-// command (see PRD §11 revised). Limitations: no .log/WAL replay, no
+// command. Limitations: no .log/WAL replay, no
 // schema inference, your `<schema.ts>` must export `default` matching
 // the v5 collections.
 

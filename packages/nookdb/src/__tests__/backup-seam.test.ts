@@ -1,9 +1,8 @@
 // packages/nookdb/src/__tests__/backup-seam.test.ts
 //
-// Pre-1.0 extension §M5 mirror — uses the FREESTANDING orchestrator
-// helpers (`backupToPath` / `restoreFromPath`) and only public root
-// imports (`nookdb`). An external integrator may attach to this
-// same surface without touching the MIT core.
+// Uses the FREESTANDING orchestrator helpers (`backupToPath` /
+// `restoreFromPath`) and only public root imports (`nookdb`), the same
+// surface an external backup tool would use.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

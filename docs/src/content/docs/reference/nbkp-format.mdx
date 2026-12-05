@@ -40,7 +40,7 @@ All multi-byte integers are big-endian.
 
 - **magic** — Eight ASCII bytes `NOOKBKUP`. Restore aborts with `NookCorruptionError` if the magic does not match.
 - **format_ver** — Currently `1`. Future versions are reserved; an unknown version triggers `NookCorruptionError: unsupported backup format version N`.
-- **schema_hash** — When the source DB has a known schema, the hash recorded here matches the schema-hash value the M4 Electron-bridge handshake uses. Restore validates this against the open DB's schema unless `skipSchemaCheck: true` is passed. A hash mismatch triggers `NookSchemaError`.
+- **schema_hash** — When the source DB was opened with a schema, this is the SHA-256 digest of that schema (32 raw bytes). Restore validates this against the open DB's schema unless `skipSchemaCheck: true` is passed. A hash mismatch triggers `NookSchemaError`.
 - **redb_marker** — Informational only. The `.nbkp` format is independent of the redb on-disk layout; restore writes through the public storage API.
 - **entry_count_hint** — Informational. Restore enumerates until the sentinel; the hint is for progress reporting and does NOT affect correctness.
 - **CRC32** — Computed over everything up to but not including the footer. Mismatch triggers `NookCorruptionError: backup checksum mismatch`. A truncated stream triggers `NookCorruptionError: truncated backup stream`.

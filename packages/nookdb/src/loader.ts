@@ -48,8 +48,8 @@ export function resolveBindingPackageName(descriptor: PlatformDescriptor): strin
 /**
  * Detects the current platform descriptor from `process`.
  *
- * `libc` is currently a stub: glibc on Linux, null elsewhere. M5 will
- * implement musl detection (probably via `process.report.getReport()`).
+ * `libc` is currently a stub: glibc on Linux, null elsewhere. musl is
+ * not detected.
  */
 export function detectPlatform(): PlatformDescriptor {
   const platform = process.platform;
@@ -71,10 +71,9 @@ let cachedBinding: BindingModule | null = null;
  * Loads the platform-appropriate native binding. The result is cached;
  * subsequent calls return the same instance.
  *
- * In M0 the loader has a special-case fallback: if the published per-
- * platform package is not installed (because we haven't built the
- * release pipeline yet), it tries to require the in-tree dev build at
- * `@nookdb/binding`. This fallback will be removed in M5.
+ * If the published per-platform package is not installed (for example
+ * in a source checkout), the loader falls back to the in-tree dev build
+ * at `@nookdb/binding`.
  */
 export function loadBinding(): BindingModule {
   if (cachedBinding !== null) {
@@ -88,7 +87,7 @@ export function loadBinding(): BindingModule {
     cachedBinding = require(primaryPackage) as BindingModule;
     return cachedBinding;
   } catch (primaryErr) {
-    // M0 fallback: in-tree dev binding
+    // Fallback: in-tree dev binding
     try {
       cachedBinding = require('@nookdb/binding') as BindingModule;
       return cachedBinding;
