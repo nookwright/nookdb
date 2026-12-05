@@ -180,4 +180,89 @@ describe('db.transaction', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('an insert error rejects at the call, and the transaction can go on', async () => {
+    const { path, dir } = freshDb();
+    const db = await open(path, { schema });
+    try {
+      await db.transaction(async (tx) => {
+        await tx.users.insert({ id: 'a', email: 'a@b.c' });
+        await expect(tx.users.insert({ id: 'a', email: 'x@b.c' })).rejects.toThrow(
+          NookConflictError,
+        );
+        await tx.users.insert({ id: 'b', email: 'b@b.c' });
+      });
+      expect((await db.users.find()).map((u) => u.id).sort()).toEqual(['a', 'b']);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sees a write committed outside the transaction while it is open', async () => {
+    const { path, dir } = freshDb();
+    const db = await open(path, { schema });
+    try {
+      await db.transaction(async (tx) => {
+        await tx.users.insert({ id: 'in', email: 'in@b.c' });
+        await db.users.insert({ id: 'out', email: 'out@b.c' });
+        expect((await tx.users.find()).map((u) => u.id).sort()).toEqual(['in', 'out']);
+        // The unique index sees the outside write too.
+        await expect(tx.users.insert({ id: 'x', email: 'out@b.c' })).rejects.toThrow(
+          NookConflictError,
+        );
+      });
+      expect(await db.users.count()).toBe(2);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails the commit when an outside write makes an operation fail on replay', async () => {
+    const { path, dir } = freshDb();
+    const db = await open(path, { schema });
+    try {
+      await expect(
+        db.transaction(async (tx) => {
+          await tx.users.insert({ id: 'in', email: 'same@b.c' });
+          // Committed after the insert ran; the commit replays it and fails.
+          await db.users.insert({ id: 'out', email: 'same@b.c' });
+        }),
+      ).rejects.toThrow(NookConflictError);
+      expect((await db.users.find()).map((u) => u.id)).toEqual(['out']);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('the cost of an operation does not grow with the operations before it', async () => {
+    const { path, dir } = freshDb();
+    const db = await open(path, { schema });
+    try {
+      const time = async (n: number, prefix: string): Promise<number> => {
+        const t0 = performance.now();
+        await db.transaction(async (tx) => {
+          for (let i = 0; i < n; i++) {
+            await tx.users.insert({ id: `${prefix}${String(i)}`, email: `${prefix}${String(i)}@b.c` });
+          }
+          for (let i = 0; i < n; i++) {
+            await tx.users.update({ id: `${prefix}${String(i)}` }, { age: i });
+          }
+        });
+        return performance.now() - t0;
+      };
+      await time(50, 'w'); // warm up
+      const small = await time(300, 's');
+      const large = await time(1200, 'l');
+      // 4x the operations: about 4x the time when each operation costs the
+      // same; 16x if every operation replayed the ones before it.
+      expect(large / small).toBeLessThan(9);
+      expect(await db.users.count({ age: { $gte: 1199 } })).toBe(1);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

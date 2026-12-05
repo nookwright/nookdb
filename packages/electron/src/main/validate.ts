@@ -13,6 +13,7 @@ import type { QueryOp } from '../shared/wire.js';
 
 const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'insert',
+  'insertMany',
   'find',
   'findOne',
   'count',
@@ -28,8 +29,13 @@ export type ParsedRequest =
       id: string;
       collection: string;
       op: QueryOp;
-      /** The document for `insert` / `upsert`, the filter for every other op. */
+      /**
+       * The document for `insert` / `upsert`, the filter for every other op
+       * (`{}` for `insertMany`, whose documents are in `docs`).
+       */
       payload: Record<string, unknown>;
+      /** The documents of an `insertMany`; otherwise undefined. */
+      docs: Record<string, unknown>[] | undefined;
       /** The update operators (or plain patch) for `update`; otherwise undefined. */
       update: Record<string, unknown> | undefined;
       options: QueryOptions | undefined;
@@ -59,18 +65,31 @@ function str(env: Record<string, unknown>, field: string): string {
   return v;
 }
 
+function parseJson(env: Record<string, unknown>, field: string): unknown {
+  const raw = str(env, field);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Invalid(`'${field}' is not valid JSON`);
+  }
+}
+
+/** Parses `field` as a JSON array of objects (the documents of an `insertMany`). */
+function documentsJson(env: Record<string, unknown>, field: string): Record<string, unknown>[] {
+  const parsed = parseJson(env, field);
+  if (!Array.isArray(parsed)) throw new Invalid('the documents must be a JSON array');
+  for (const [i, doc] of (parsed as unknown[]).entries()) {
+    if (!isRecord(doc)) throw new Invalid(`document ${String(i)} must be a JSON object`);
+  }
+  return parsed as Record<string, unknown>[];
+}
+
 function objectJson(
   env: Record<string, unknown>,
   field: string,
   what: string,
 ): Record<string, unknown> {
-  const raw = str(env, field);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Invalid(`'${field}' is not valid JSON`);
-  }
+  const parsed = parseJson(env, field);
   if (!isRecord(parsed)) throw new Invalid(`${what} must be a JSON object`);
   return parsed;
 }
@@ -112,7 +131,20 @@ export function parseRequest(raw: unknown): ParsedRequest {
             collection,
             op,
             payload: filter,
+            docs: undefined,
             update,
+            options: optionsJson(raw),
+          };
+        }
+        if (op === 'insertMany') {
+          return {
+            kind: 'query',
+            id: reqId,
+            collection,
+            op,
+            payload: {},
+            docs: documentsJson(raw, 'argsJson'),
+            update: undefined,
             options: optionsJson(raw),
           };
         }
@@ -127,6 +159,7 @@ export function parseRequest(raw: unknown): ParsedRequest {
           collection,
           op: op as QueryOp,
           payload,
+          docs: undefined,
           update: undefined,
           options: optionsJson(raw),
         };

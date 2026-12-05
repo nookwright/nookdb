@@ -83,6 +83,56 @@ const peopleSchema = {
   }),
 };
 
+describe('renderer insertMany', () => {
+  it('inserts the batch in the main process and returns the ids', async () => {
+    await withBridge(peopleSchema, async (remote) => {
+      const ids = await remote.people.insertMany([
+        { uid: 'a', name: 'Ada', team: 'red' },
+        { name: 'Bob', team: 'blue' },
+      ]);
+      expect(ids[0]).toBe('a');
+      expect(ids).toHaveLength(2);
+      // The id the main process generated is the stored one.
+      expect((await remote.people.findOne({ uid: ids[1] }))?.name).toBe('Bob');
+      expect(await remote.people.count()).toBe(2);
+    });
+  });
+
+  it('a failing batch writes nothing and the error names the document', async () => {
+    await withBridge(peopleSchema, async (remote) => {
+      await remote.people.insert({ uid: 'a', name: 'Ada', team: 'red' });
+      const err: unknown = await remote.people
+        .insertMany([
+          { uid: 'b', name: 'Bob', team: 'red' },
+          { uid: 'a', name: 'Again', team: 'red' },
+        ])
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(NookConflictError);
+      expect((err as NookConflictError).index).toBe(1);
+      expect(await remote.people.count()).toBe(1);
+    });
+  });
+
+  it('a live query in the renderer sees the batch as one change', async () => {
+    await withBridge(peopleSchema, async (remote) => {
+      const lq = remote.people.live();
+      await lq.ready();
+      const seen: number[] = [];
+      const off = lq.subscribe((docs) => seen.push(docs.length));
+      await remote.people.insertMany([
+        { name: 'A', team: 'x' },
+        { name: 'B', team: 'x' },
+        { name: 'C', team: 'x' },
+      ]);
+      await vi.waitFor(() => expect(seen.at(-1)).toBe(3));
+      await new Promise((r) => setTimeout(r, 50));
+      off();
+      lq.dispose();
+      expect(seen).toEqual([0, 3]);
+    });
+  });
+});
+
 describe('renderer update with a custom id field', () => {
   it('patches only the matched doc and keeps every other doc', async () => {
     await withBridge(peopleSchema, async (remote) => {

@@ -1,6 +1,6 @@
 ---
 title: Queries
-description: find, findOne, count, insert, update, upsert, delete, filter and update operators, $or / $and, indexes, explain, sort, limit and offset.
+description: find, findOne, count, insert, insertMany, update, upsert, delete, filter and update operators, $or / $and, indexes, explain, sort, limit and offset.
 ---
 
 After [opening a database with a schema](/quick-start/), every collection exposes a typed query API.
@@ -13,12 +13,13 @@ await db.users.find({ role: 'admin' });                 // the ones that match
 await db.users.findOne({ email: 'ali@example.com' });   // first match, or null
 await db.users.count({ role: 'admin' });                // number
 await db.users.insert({ email: 'ali@example.com' });    // id and defaults filled in
+await db.users.insertMany([{ email: 'a@x.io' }, { email: 'b@x.io' }]); // the new ids
 await db.users.update({ role: 'user' }, { role: 'admin' }); // returns how many matched
 await db.users.upsert({ id: 'u1', email: 'ali@example.com' }); // 'inserted' or 'replaced'
 await db.users.delete({ role: 'user' });                // returns how many were removed
 ```
 
-Each method's result type is inferred from the schema: `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, `insert()` returns nothing, `upsert()` returns `'inserted' | 'replaced'`, and `count()`, `update()` and `delete()` return a `number`.
+Each method's result type is inferred from the schema: `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, `insert()` returns nothing, `insertMany()` returns the inserted ids (`string[]`), `upsert()` returns `'inserted' | 'replaced'`, and `count()`, `update()` and `delete()` return a `number`.
 
 `insert()` rejects a document that does not fit the schema, including one with a field the schema does not declare, with a `NookSchemaError`. Inserting a document whose id already exists rejects with a `NookConflictError`; use `update()` or `upsert()` to change a stored document.
 
@@ -187,6 +188,29 @@ Rules:
 - The id field cannot change: `$set` may repeat a document's id, but a different value, or any other operator on the id, rejects with `NookSchemaError`.
 - A document the update leaves exactly as it was is counted but not rewritten, so it triggers no live-query update.
 
+## Insert many
+
+```ts
+const ids = await db.users.insertMany([
+  { email: 'ali@example.com' },
+  { email: 'veli@example.com', role: 'admin' },
+]); // ids in the order of the documents
+```
+
+`insertMany(docs)` inserts every document in **one write transaction**: one durable commit for the whole batch, so it is much faster than calling `insert()` in a loop, and either every document is stored or none is. Each document gets its id and defaults filled in and is validated and indexed exactly like `insert()`. It resolves to the documents' ids, in order (including the generated ones). An empty array inserts nothing and resolves to `[]`.
+
+If any document fails, nothing is written and the promise rejects with that document's error: `NookSchemaError` for a document that does not fit the schema, `NookConflictError` for an id that is already stored or repeated in the batch, or a unique value that is taken. The error's `index` property is the position of the failing document in the array, and its message says `document <index>: …`:
+
+```ts
+try {
+  await db.users.insertMany(rows);
+} catch (err) {
+  if (err instanceof NookConflictError) console.log(`row ${err.index} is a duplicate`);
+}
+```
+
+A [live query](/guides/reactive-live/) sees the batch as one change and emits once.
+
 ## Upsert
 
 ```ts
@@ -207,7 +231,13 @@ await db.transaction(async (tx) => {
 }); // commits when the callback returns, rolls back if it throws
 ```
 
-Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update`, `upsert` and `delete`. The read methods take the same filter and `sort` / `limit` / `offset` options as outside a transaction, and they see the transaction's own writes made so far; `delete` and `update` return how many documents they removed or matched, and `upsert` whether it inserted or replaced, all as seen by the transaction. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
+Inside the callback, `tx.users` has `insert`, `insertMany`, `find`, `findOne`, `count`, `update`, `upsert` and `delete`. The read methods take the same filter and `sort` / `limit` / `offset` options as outside a transaction, and they see the transaction's own writes made so far; `delete` and `update` return how many documents they removed or matched, and `upsert` whether it inserted or replaced, all as seen by the transaction. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
+
+Each write runs when you call it: if it fails (a schema error, a unique conflict), its promise rejects right away and the transaction is left as it was before that call. Let the error propagate to roll everything back, or catch it and carry on; the writes that succeeded still commit together.
+
+Large transactions are fine. Each write costs about the same no matter how many came before it, and the whole transaction is written in one commit, so a thousand updates in one `db.transaction` are far cheaper than a thousand separate writes. The pending writes are kept in memory until the commit, so for very large imports (hundreds of thousands of documents) prefer several `insertMany` batches, each its own transaction.
+
+The transaction does not block other writes while the callback runs (an `await` on a network call inside it holds nothing up), and its reads also see what other code commits in the meantime. If such a commit makes one of the transaction's writes fail, for example by taking a unique value the transaction also wrote, the commit rejects with that error and nothing from the transaction is written.
 
 `db.transaction` works where the database was opened with `open()`. It is not available through the [Electron bridge](/guides/electron-bridge/#what-a-renderer-cannot-do-yet) yet.
 

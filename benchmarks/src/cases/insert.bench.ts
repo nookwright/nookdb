@@ -4,6 +4,11 @@
  * Measures:
  *   - nookdb single-row insert (one commit per insert)
  *   - better-sqlite3 single-row insert (no explicit transaction)
+ *   - nookdb insertMany of 100 rows (one commit per batch)
+ *   - better-sqlite3 100-row insert in one transaction
+ *
+ * The single-row rows come first: the docs site reads the first `nookdb`
+ * and `better-sqlite3` rows of this case.
  */
 
 import { Bench } from 'tinybench';
@@ -34,6 +39,10 @@ export async function runInsertSuite(seed: number): Promise<SuiteResult> {
   const sqlite = new Database(join(dir, 'sqlite.db'));
   sqlite.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, role TEXT)');
   const sqliteInsert = sqlite.prepare('INSERT INTO users (id, email, role) VALUES (?, ?, ?)');
+  const sqliteBatch = sqlite.transaction((rows: { id: string; email: string; role: string }[]) => {
+    for (const r of rows) sqliteInsert.run(r.id, r.email, r.role);
+  });
+  const BATCH = 100;
 
   let counter = 0;
   const nextRow = () => {
@@ -49,6 +58,12 @@ export async function runInsertSuite(seed: number): Promise<SuiteResult> {
     .add('better-sqlite3 · single insert', () => {
       const r = nextRow();
       sqliteInsert.run(r.id, r.email, r.role);
+    })
+    .add(`nookdb · insertMany (${String(BATCH)} rows)`, async () => {
+      await nook.users.insertMany(Array.from({ length: BATCH }, nextRow));
+    })
+    .add(`better-sqlite3 · ${String(BATCH)}-row tx`, () => {
+      sqliteBatch(Array.from({ length: BATCH }, nextRow));
     });
 
   await bench.run();

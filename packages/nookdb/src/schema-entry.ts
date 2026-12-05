@@ -50,4 +50,5 @@ export {
   NookMigrationError,
   NookPlatformError,
   mapNativeError,
+  withDocumentIndex,
 } from './errors.js';

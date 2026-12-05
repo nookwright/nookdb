@@ -14,7 +14,7 @@ import { LiveQuery } from '../live.js';
 function makeNativeStub() {
   return {
     insert: vi.fn<[string, string], Promise<void>>().mockResolvedValue(undefined),
-    find: vi.fn<[string, string], Promise<string[]>>().mockResolvedValue([]),
+    find: vi.fn<[string, string], Promise<string>>().mockResolvedValue('[]'),
     findOne: vi.fn<[string, string], Promise<string | null>>().mockResolvedValue(null),
     count: vi.fn<[string, string], Promise<number>>().mockResolvedValue(0),
     deleteMany: vi.fn<[string, string], Promise<number>>().mockResolvedValue(0),

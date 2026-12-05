@@ -174,13 +174,13 @@ await db.migrateListApplied()
   },
   benchmarks: {
     heading: 'Honest numbers.',
-    subhead: "Two bars. One we win. One we don't.",
+    subhead: 'Two bars, from one machine. Run them on yours.',
     tradeoff:
-      'Durable fsync’d writes are where NookDB shines — every commit hits disk before resolving. Reads are where better-sqlite3 still leads: about 1.5–2× on indexed finds and full scans, and 4–20× on counts, which NookDB currently answers by reading the matching documents. Primary-key lookups are a tie.',
+      'Every NookDB commit is fsync’d to disk before it resolves; batch writes with insertMany or db.transaction to pay that once. In this harness, which returns small three-field documents to JavaScript, indexed finds and full scans come out level with or ahead of better-sqlite3, primary-key lookups are within about 10%, and better-sqlite3 still leads on counts (about 1.2–1.6×). It also does what NookDB does not try to: SQL joins and aggregates in the engine.',
     // Footnote is built from results.json at compile time (see component);
     // this line is only the static methodology preamble.
     methodologyPrefix: 'Methodology:',
-    methodologyCommand: 'pnpm --filter @nookdb/benchmarks run',
+    methodologyCommand: 'pnpm --filter @nookdb/benchmarks run run',
     methodologySuffix:
       'tinybench orchestrates each case and reports ops/sec. These numbers come from one developer machine with a 1,000-row seed — run the command on yours to compare.',
     linkLabel: 'Compare deep-dive: vs better-sqlite3 →',

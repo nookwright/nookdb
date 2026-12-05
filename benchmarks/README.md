@@ -6,7 +6,7 @@ Head-to-head benchmarks comparing nookdb to [better-sqlite3](https://github.com/
 
 ```bash
 pnpm install
-pnpm --filter @nookdb/benchmarks run
+pnpm --filter @nookdb/benchmarks run run
 ```
 
 The runner writes `results.json` and prints a Markdown-friendly summary.
@@ -15,11 +15,11 @@ The runner writes `results.json` and prints a Markdown-friendly summary.
 
 | Case | What it measures |
 | --- | --- |
-| `insert` | Single-row, 100-row txn batch (sqlite only — nookdb TS surface has no batch tx yet), 100-row no-txn |
+| `insert` | Single-row insert (one commit each); 100-row batch (`insertMany` / one sqlite transaction) |
 | `find` | Primary id, secondary index equality, full scan |
 | `count` | Count under a filter |
-| `transaction` | Read-modify-write loop of 100 docs |
-| `live` | Initial snapshot + 1000 mutations (nookdb only) |
+| `transaction` | Read-modify-write loop of 100 docs: one commit per op, and inside one `db.transaction` |
+| `live` | One insert, then wait for the live query's emission (nookdb only) |
 
 Each case runs across seed sizes of 1k / 10k / 100k rows.
 
@@ -32,10 +32,10 @@ Each case runs across seed sizes of 1k / 10k / 100k rows.
 
 ## Seed sizes
 
-Default `pnpm --filter @nookdb/benchmarks run` uses a single 1,000-row seed (the dev-machine quick run, ~2 minutes). Larger seeds via env var:
+Default `pnpm --filter @nookdb/benchmarks run run` uses a single 1,000-row seed (the dev-machine quick run, ~2 minutes). Larger seeds via env var:
 
 ```bash
-NOOK_BENCH_SEEDS=1000,10000,100000 pnpm --filter @nookdb/benchmarks run
+NOOK_BENCH_SEEDS=1000,10000,100000 pnpm --filter @nookdb/benchmarks run run
 ```
 
 The seeding loop inserts records one at a time. On a dev machine, seeding 100k records takes 10+ minutes per case; that's why the local default is 1k.

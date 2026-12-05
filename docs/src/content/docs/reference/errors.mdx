@@ -47,6 +47,20 @@ try {
 
 Code that catches `NookCorruptionError` works whether the error originated in Rust or in TS.
 
+## The `index` property
+
+An error from `insertMany` (on a collection, inside `db.transaction`, or through the Electron bridge) has an `index` property: the zero-based position in the array of the document that failed. Its message starts with `document <index>: `. Other errors leave `index` undefined.
+
+```ts
+try {
+  await db.users.insertMany(rows);
+} catch (err) {
+  if (err instanceof NookConflictError && err.index !== undefined) {
+    console.warn('duplicate at row', err.index);
+  }
+}
+```
+
 ## Catching
 
 ```ts

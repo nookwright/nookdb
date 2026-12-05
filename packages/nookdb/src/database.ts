@@ -4,9 +4,13 @@ import {
   NookMigrationError,
   NookSchemaError,
   NookTransactionError,
+  parseDocument,
+  parseDocuments,
+  withDocumentIndex,
 } from './errors.js';
 import {
   makeCollection,
+  prepareBatch,
   serializeOptions,
   serializeUpdate,
   type Collection,
@@ -186,13 +190,16 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
 /**
  * The collection proxy presented inside a `db.transaction(async (tx) => …)`
  * callback (and to a migration's `up`). Same surface as the top-level
- * {@link Collection} (insert / find / findOne / count / delete / update /
- * upsert) but every op is bound to the enclosing write transaction; reads,
- * and the results of `delete` / `update` / `upsert`, see the transaction's
- * own uncommitted writes.
+ * {@link Collection} (insert / insertMany / find / findOne / count / delete /
+ * update / upsert) but every op is bound to the enclosing write transaction;
+ * reads, and the results of `delete` / `update` / `upsert`, see the
+ * transaction's own uncommitted writes. Each write is checked when it is
+ * called: a failing write rejects at once and leaves the transaction as it
+ * was, so the callback may catch the error and go on.
  */
 export interface TxCollection<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
+  insertMany(docs: readonly Partial<TDoc>[]): Promise<string[]>;
   find(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc[]>;
   findOne(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc | null>;
   count(filter?: Filter<TDoc>, options?: QueryOptions): Promise<number>;
@@ -276,9 +283,16 @@ export type SchemaDatabase<TSchema extends SchemaShape> = {
   listCollectionNames(): Promise<string[]>;
   /**
    * Runs `cb` inside a single atomic write transaction. Every
-   * `tx.collection.insert` / `delete` / `update` / `upsert` issued from
-   * the callback is buffered and committed together when `cb` returns; any
-   * throw inside `cb` rolls the entire transaction back.
+   * `tx.collection.insert` / `insertMany` / `delete` / `update` / `upsert`
+   * issued from the callback is committed together, in one durable write,
+   * when `cb` returns; any throw inside `cb` rolls the entire transaction
+   * back. Each write runs (and fails) when it is called, at a cost that
+   * does not depend on how many writes came before it.
+   *
+   * The transaction does not block other writers while `cb` runs, and its
+   * reads see their commits. If such a commit makes one of the
+   * transaction's writes fail (for example a unique value taken in the
+   * meantime), the commit rejects with that error and nothing is written.
    *
    * Nested transactions are not supported — calling `transaction` from
    * within an already-running `transaction` callback throws
@@ -346,10 +360,10 @@ export function assertCollectionNamesAllowed(
 const inWriteTxnFlags = new WeakMap<NativeSchemaDatabase, boolean>();
 
 /**
- * Runs `cb` in one buffered write transaction on `native`: commits when it
+ * Runs `cb` in one write transaction on `native`: commits when it
  * resolves, rolls back when it throws. `cb` also receives the raw
- * transaction handle so internal callers can buffer extra ops (the
- * migration ledger record) into the same transaction.
+ * transaction handle so internal callers can add extra ops (the
+ * migration ledger record) to the same transaction.
  *
  * Rejects nested use on the same `native` with {@link NookTransactionError}.
  */
@@ -382,10 +396,9 @@ async function runTransaction<TSchema extends SchemaShape, T>(
     return result;
   } catch (err) {
     // The user's `cb` (or `commitWriteTxn`) threw. Roll back the
-    // buffered ops, but swallow any rollback error so the
+    // transaction, but swallow any rollback error so the
     // user-visible error is the original cause — not a secondary
-    // "[transaction] unknown tx handle" if the buffer was already
-    // dropped by commit-time validation.
+    // "[transaction] unknown tx handle" if the commit already ended it.
     try {
       await native.rollbackWriteTxn(txHandle);
     } catch {
@@ -396,9 +409,9 @@ async function runTransaction<TSchema extends SchemaShape, T>(
     // Most inner paths are already typed: `makeTxCollection`'s per-op try/catches
     // route NAPI errors through `mapNativeError`, so cb-internal failures are
     // already `NookError` subclasses when they hit this catch. But `commitWriteTxn`
-    // (the line above) calls into NAPI raw — replay-time failures (e.g., buffered
-    // insert that only fails schema validation at commit-replay) arrive here
-    // untyped. So we map only `Error` instances that are NOT already `NookError`,
+    // (the line above) calls into NAPI raw — commit-time failures (e.g. an insert
+    // that conflicts with a write committed while the transaction was open)
+    // arrive here untyped. So we map only `Error` instances that are NOT already `NookError`,
     // preserving subclass identity for everything else (and propagating user-thrown
     // non-`Error` values unchanged).
     throw err instanceof NookError ? err : (err instanceof Error ? mapNativeError(err) : err);
@@ -610,9 +623,8 @@ function makeTxProxy<TSchema extends SchemaShape>(
  * Builds the typed transaction-bound collection proxy for one
  * collection. The shape mirrors {@link makeCollection} (the top-level
  * proxy), except that every native call routes through the `tx*`
- * primitives bound to `txHandle`: writes are buffered on the Rust side
- * and committed atomically by `db.transaction`, and reads see those
- * buffered writes.
+ * primitives bound to `txHandle`: writes are kept on the Rust side until
+ * `db.transaction` commits them atomically, and reads see them.
  */
 function makeTxCollection<TDoc>(
   native: NativeSchemaDatabase,
@@ -629,19 +641,27 @@ function makeTxCollection<TDoc>(
         throw mapNativeError(err);
       }
     },
+    async insertMany(docs: readonly Partial<TDoc>[]): Promise<string[]> {
+      const { json, ids } = prepareBatch(builder, docs);
+      if (ids.length === 0) return [];
+      try {
+        await native.txInsertMany(txHandle, collName, json);
+      } catch (err) {
+        throw withDocumentIndex(mapNativeError(err));
+      }
+      return ids;
+    },
     async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
       const optionsJson = serializeOptions(options);
-      let rows: string[];
+      let rows: string;
       try {
         rows = await native.txFind(txHandle, collName, JSON.stringify(filter), optionsJson);
       } catch (err) {
         throw mapNativeError(err);
       }
       // Safety: same Rust-authority / schema-driven codec rationale as
-      // `makeCollection`'s `find` above — every stored doc has been
-      // validated and round-tripped through the symmetric codec, so
-      // `JSON.parse(r) as TDoc` is sound.
-      return rows.map((r) => JSON.parse(r) as TDoc);
+      // `makeCollection`'s `find`: every stored doc has been validated.
+      return parseDocuments<TDoc>(rows);
     },
     async findOne(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc | null> {
       const optionsJson = serializeOptions(options);
@@ -651,7 +671,7 @@ function makeTxCollection<TDoc>(
       } catch (err) {
         throw mapNativeError(err);
       }
-      return row === null ? null : (JSON.parse(row) as TDoc);
+      return parseDocument<TDoc>(row);
     },
     async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {
       const optionsJson = serializeOptions(options);
@@ -661,14 +681,9 @@ function makeTxCollection<TDoc>(
         throw mapNativeError(err);
       }
     },
-    async delete(filter: Filter<TDoc> = {}, opts?: { count?: boolean }): Promise<number> {
+    async delete(filter: Filter<TDoc> = {}): Promise<number> {
       try {
-        return await native.txDeleteMany(
-          txHandle,
-          collName,
-          JSON.stringify(filter),
-          opts?.count ?? true,
-        );
+        return await native.txDeleteMany(txHandle, collName, JSON.stringify(filter));
       } catch (err) {
         throw mapNativeError(err);
       }

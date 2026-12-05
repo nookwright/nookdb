@@ -1,6 +1,7 @@
 //! Read and write transaction handles wrapping redb transactions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 use redb::{ReadableTable, Table, TableDefinition};
 
@@ -139,44 +140,24 @@ impl ReadTx {
     /// Returns `NookError::Storage` or `NookError::Corruption` on
     /// underlying storage failure.
     pub fn index_range_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError> {
-        let Some(ref t) = self.index_table else {
-            return Ok(vec![]);
-        };
-        let iter = t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?;
-        let mut out = Vec::new();
-        for r in iter {
-            let (_k, v) = r.map_err(map_redb_storage_error)?;
-            out.push(v.value().to_vec());
-        }
-        Ok(out)
+        Ok(self
+            .raw_range(TableSel::Index, lo, hi)?
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect())
     }
 
     /// Returns the value stored under the raw secondary-index key `k`, or
     /// `None`. Used for the index bookkeeping records (see
     /// `crate::index::sync`).
     pub(crate) fn index_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
-        let Some(ref t) = self.index_table else {
-            return Ok(None);
-        };
-        let guard = t.get(k).map_err(map_redb_storage_error)?;
-        Ok(guard.map(|v| v.value().to_vec()))
+        self.raw_get(TableSel::Index, k)
     }
 
     /// Number of secondary-index entries in `[lo, hi)`, without copying
     /// them. An empty or inverted range counts zero.
     pub(crate) fn index_range_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
-        let Some(ref t) = self.index_table else {
-            return Ok(0);
-        };
-        if lo >= hi {
-            return Ok(0);
-        }
-        let mut n = 0;
-        for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
-            r.map_err(map_redb_storage_error)?;
-            n += 1;
-        }
-        Ok(n)
+        self.raw_count(TableSel::Index, lo, hi)
     }
 
     /// Like [`Self::index_range_values`], but returns `(key, value)` pairs.
@@ -185,13 +166,7 @@ impl ReadTx {
         lo: &[u8],
         hi: &[u8],
     ) -> Result<Vec<Entry>, NookError> {
-        let Some(ref t) = self.index_table else {
-            return Ok(vec![]);
-        };
-        if lo >= hi {
-            return Ok(vec![]);
-        }
-        collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
+        self.raw_range(TableSel::Index, lo, hi)
     }
 }
 
@@ -206,20 +181,319 @@ fn collect_entries(
     Ok(out)
 }
 
+/// Which of the two tables a raw key belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableSel {
+    /// The document table ([`ENTRIES`]).
+    Entries,
+    /// The secondary-index table.
+    Index,
+}
+
+impl ReadTx {
+    const fn table_for(
+        &self,
+        sel: TableSel,
+    ) -> Option<&redb::ReadOnlyTable<&'static [u8], &'static [u8]>> {
+        match sel {
+            TableSel::Entries => self.table.as_ref(),
+            TableSel::Index => self.index_table.as_ref(),
+        }
+    }
+
+    /// The value under the raw key `k` of table `sel`, or `None`.
+    fn raw_get(&self, sel: TableSel, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        let Some(t) = self.table_for(sel) else {
+            return Ok(None);
+        };
+        let guard = t.get(k).map_err(map_redb_storage_error)?;
+        Ok(guard.map(|v| v.value().to_vec()))
+    }
+
+    /// Every raw `(key, value)` pair of table `sel` in `[lo, hi)`.
+    fn raw_range(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        let Some(t) = self.table_for(sel) else {
+            return Ok(vec![]);
+        };
+        if lo >= hi {
+            return Ok(vec![]);
+        }
+        collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
+    }
+
+    /// Number of keys of table `sel` in `[lo, hi)`, without copying them.
+    fn raw_count(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
+        let Some(t) = self.table_for(sel) else {
+            return Ok(0);
+        };
+        if lo >= hi {
+            return Ok(0);
+        }
+        let mut n = 0;
+        for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
+            r.map_err(map_redb_storage_error)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Number of documents stored in `collection`, without copying them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::list_collection`].
+    pub fn count_collection(&self, collection: &str) -> Result<usize, NookError> {
+        let lower = collection_prefix_lower(collection)?;
+        let upper = collection_prefix_upper(collection)?;
+        self.raw_count(TableSel::Entries, &lower, &upper)
+    }
+}
+
+/// Writes buffered in memory on top of a committed snapshot: the storage
+/// behind a [`WriteTx`] that runs inside an [`Overlay`].
+pub(crate) struct OverlayData {
+    /// The committed state the buffered writes apply to.
+    base: ReadTx,
+    /// Buffered document-table writes: `Some(value)` for a put, `None` for
+    /// a removal.
+    entries: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Buffered index-table writes, same encoding as `entries`.
+    index: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// What each write of the current [`Overlay::apply`] call replaced in
+    /// the buffer, in write order, so a failing call can be undone.
+    undo: Vec<Undo>,
+}
+
+/// One buffered write of the current [`Overlay::apply`] call: the key and
+/// what the buffer held for it before.
+struct Undo {
+    sel: TableSel,
+    key: Vec<u8>,
+    prev: Prev,
+}
+
+/// What the buffer held for a key before a write.
+enum Prev {
+    Unbuffered,
+    Buffered(Option<Vec<u8>>),
+}
+
+impl OverlayData {
+    const fn map(&self, sel: TableSel) -> &BTreeMap<Vec<u8>, Option<Vec<u8>>> {
+        match sel {
+            TableSel::Entries => &self.entries,
+            TableSel::Index => &self.index,
+        }
+    }
+
+    fn map_mut(&mut self, sel: TableSel) -> &mut BTreeMap<Vec<u8>, Option<Vec<u8>>> {
+        match sel {
+            TableSel::Entries => &mut self.entries,
+            TableSel::Index => &mut self.index,
+        }
+    }
+
+    fn get(&self, sel: TableSel, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        self.map(sel).get(k).map_or_else(
+            || self.base.raw_get(sel, k),
+            |buffered| Ok(buffered.clone()),
+        )
+    }
+
+    /// Buffers `value` (`None` removes) under `k`, remembering what it
+    /// replaced for [`Self::rollback`].
+    fn set(&mut self, sel: TableSel, k: &[u8], value: Option<Vec<u8>>) {
+        let prev = self.map_mut(sel).insert(k.to_vec(), value);
+        self.undo.push(Undo {
+            sel,
+            key: k.to_vec(),
+            prev: prev.map_or(Prev::Unbuffered, Prev::Buffered),
+        });
+    }
+
+    fn buffered_range(
+        &self,
+        sel: TableSel,
+        lo: &[u8],
+        hi: &[u8],
+    ) -> std::collections::btree_map::Range<'_, Vec<u8>, Option<Vec<u8>>> {
+        self.map(sel)
+            .range::<[u8], _>((Bound::Included(lo), Bound::Excluded(hi)))
+    }
+
+    /// The snapshot's entries in `[lo, hi)` with the buffered writes
+    /// applied, in key order.
+    fn range(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        if lo >= hi {
+            return Ok(vec![]);
+        }
+        let base = self.base.raw_range(sel, lo, hi)?;
+        let mut buffered = self.buffered_range(sel, lo, hi).peekable();
+        let mut out = Vec::with_capacity(base.len());
+        let mut base = base.into_iter().peekable();
+        loop {
+            let take_base = match (base.peek(), buffered.peek()) {
+                (None, None) => break,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (Some((bk, _)), Some((ok, _))) => bk.as_slice() < ok.as_slice(),
+            };
+            if take_base {
+                if let Some(entry) = base.next() {
+                    out.push(entry);
+                }
+                continue;
+            }
+            if let Some((k, v)) = buffered.next() {
+                // A buffered write shadows the snapshot's value for its key.
+                if base.peek().is_some_and(|(bk, _)| bk == k) {
+                    base.next();
+                }
+                if let Some(v) = v {
+                    out.push((k.clone(), v.clone()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Number of keys in `[lo, hi)` once the buffered writes are applied.
+    fn count(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
+        if lo >= hi {
+            return Ok(0);
+        }
+        let mut n = self.base.raw_count(sel, lo, hi)?;
+        for (k, v) in self.buffered_range(sel, lo, hi) {
+            match (self.base.raw_get(sel, k)?.is_some(), v.is_some()) {
+                (false, true) => n += 1,
+                (true, false) => n -= 1,
+                _ => {}
+            }
+        }
+        Ok(n)
+    }
+
+    /// Restores the buffer to its state before the current
+    /// [`Overlay::apply`] call.
+    fn rollback(&mut self) {
+        while let Some(Undo { sel, key, prev }) = self.undo.pop() {
+            match prev {
+                Prev::Buffered(prev) => {
+                    self.map_mut(sel).insert(key, prev);
+                }
+                Prev::Unbuffered => {
+                    self.map_mut(sel).remove(&key);
+                }
+            }
+        }
+    }
+}
+
+/// The writes of a long-running transaction, kept in memory on top of a
+/// committed snapshot until they are committed.
+///
+/// Created by [`crate::Database::begin_overlay`]. [`Self::apply`] runs a
+/// closure against a [`WriteTx`] whose reads see the snapshot plus every
+/// write applied so far, at the cost of that closure alone (nothing is
+/// replayed). [`crate::Database::commit_overlay`] writes the buffered
+/// changes in one durable write transaction.
+///
+/// An overlay does not hold the database's writer slot, so other writers
+/// keep committing while it is open. A commit made after the snapshot was
+/// taken makes the overlay stale ([`crate::Database::overlay_is_current`]);
+/// the caller then rebuilds it, or replays its operations at commit time.
+pub struct Overlay {
+    data: OverlayData,
+    touched: Vec<DocChange>,
+    /// The database's commit sequence number when the snapshot was taken.
+    seq: u64,
+}
+
+impl Overlay {
+    pub(crate) const fn new(base: ReadTx, seq: u64) -> Self {
+        Self {
+            data: OverlayData {
+                base,
+                entries: BTreeMap::new(),
+                index: BTreeMap::new(),
+                undo: Vec::new(),
+            },
+            touched: Vec::new(),
+            seq,
+        }
+    }
+
+    pub(crate) const fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// Runs `f` against the overlay. Its writes are kept when it returns
+    /// `Ok`; when it returns `Err` every write it made is undone, so a
+    /// failed call leaves the overlay as it was.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the error returned by `f`.
+    pub fn apply<R>(
+        &mut self,
+        f: impl FnOnce(&mut WriteTx<'_>) -> Result<R, NookError>,
+    ) -> Result<R, NookError> {
+        self.data.undo.clear();
+        let mark = self.touched.len();
+        let mut tx = WriteTx {
+            store: Store::Overlay(&mut self.data),
+            touched: std::mem::take(&mut self.touched),
+        };
+        let result = f(&mut tx);
+        let mut touched = tx.take_touched();
+        drop(tx);
+        if result.is_err() {
+            touched.truncate(mark);
+            self.data.rollback();
+        }
+        self.data.undo.clear();
+        self.touched = touched;
+        result
+    }
+
+    /// Splits the overlay into its buffered writes and change records.
+    pub(crate) fn into_parts(self) -> (OverlayData, Vec<DocChange>) {
+        (self.data, self.touched)
+    }
+}
+
+/// The storage a [`WriteTx`] reads and writes.
+// A `WriteTx` lives on the stack for one transaction; boxing the redb
+// tables would only add an allocation per transaction.
+#[allow(clippy::large_enum_variant)]
+enum Store<'tx> {
+    /// A redb write transaction.
+    Redb {
+        table: Table<'tx, &'static [u8], &'static [u8]>,
+        /// Secondary-index table, opened from the SAME write transaction
+        /// as `table` so index maintenance and document writes commit (or
+        /// roll back) atomically together.
+        index_table: Table<'tx, &'static [u8], &'static [u8]>,
+    },
+    /// Writes buffered in memory over a snapshot (see [`Overlay`]).
+    Overlay(&'tx mut OverlayData),
+}
+
 /// Handle exposed to write transaction callbacks. Serializable.
 pub struct WriteTx<'tx> {
-    table: Table<'tx, &'static [u8], &'static [u8]>,
-    /// Secondary-index table, opened from the SAME write transaction as
-    /// `table` so index maintenance and document writes commit (or roll
-    /// back) atomically together. redb permits multiple tables open
-    /// concurrently within one `WriteTransaction`; each `Table` borrows
-    /// `&'tx WriteTransaction` immutably (`open_table` takes `&'txn self`).
-    index_table: Table<'tx, &'static [u8], &'static [u8]>,
+    store: Store<'tx>,
     /// Accumulates document-level changes made within this transaction.
     /// Drained by `take_touched` after a successful commit; rollback drops
     /// `WriteTx` without ever calling `take_touched`, so the vec is simply
     /// discarded.
     touched: Vec<DocChange>,
+}
+
+/// The error for an operation a buffered transaction cannot perform.
+fn not_in_overlay(what: &str) -> NookError {
+    NookError::Transaction {
+        msg: format!("{what} is not available inside a buffered transaction"),
+    }
 }
 
 impl<'tx> WriteTx<'tx> {
@@ -229,10 +503,127 @@ impl<'tx> WriteTx<'tx> {
             .open_table(crate::index::engine::INDEX_ENTRIES)
             .map_err(map_redb_table_error)?;
         Ok(Self {
-            table,
-            index_table,
+            store: Store::Redb { table, index_table },
             touched: Vec::new(),
         })
+    }
+
+    fn raw_get(&self, sel: TableSel, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        match &self.store {
+            Store::Redb { table, index_table } => {
+                let t = if sel == TableSel::Entries {
+                    table
+                } else {
+                    index_table
+                };
+                let guard = t.get(k).map_err(map_redb_storage_error)?;
+                Ok(guard.map(|v| v.value().to_vec()))
+            }
+            Store::Overlay(o) => o.get(sel, k),
+        }
+    }
+
+    fn raw_insert(&mut self, sel: TableSel, k: &[u8], v: &[u8]) -> Result<(), NookError> {
+        match &mut self.store {
+            Store::Redb { table, index_table } => {
+                let t = if sel == TableSel::Entries {
+                    table
+                } else {
+                    index_table
+                };
+                t.insert(k, v).map_err(map_redb_storage_error)?;
+            }
+            Store::Overlay(o) => o.set(sel, k, Some(v.to_vec())),
+        }
+        Ok(())
+    }
+
+    /// Removes the raw key `k`; `true` if it was present.
+    fn raw_remove(&mut self, sel: TableSel, k: &[u8]) -> Result<bool, NookError> {
+        match &mut self.store {
+            Store::Redb { table, index_table } => {
+                let t = if sel == TableSel::Entries {
+                    table
+                } else {
+                    index_table
+                };
+                let removed = t.remove(k).map_err(map_redb_storage_error)?;
+                Ok(removed.is_some())
+            }
+            Store::Overlay(o) => {
+                let existed = o.get(sel, k)?.is_some();
+                if existed {
+                    o.set(sel, k, None);
+                }
+                Ok(existed)
+            }
+        }
+    }
+
+    fn raw_range(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        match &self.store {
+            Store::Redb { table, index_table } => {
+                if lo >= hi {
+                    return Ok(vec![]);
+                }
+                let t = if sel == TableSel::Entries {
+                    table
+                } else {
+                    index_table
+                };
+                collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
+            }
+            Store::Overlay(o) => o.range(sel, lo, hi),
+        }
+    }
+
+    fn raw_count(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
+        match &self.store {
+            Store::Redb { table, index_table } => {
+                if lo >= hi {
+                    return Ok(0);
+                }
+                let t = if sel == TableSel::Entries {
+                    table
+                } else {
+                    index_table
+                };
+                let mut n = 0;
+                for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
+                    r.map_err(map_redb_storage_error)?;
+                    n += 1;
+                }
+                Ok(n)
+            }
+            Store::Overlay(o) => o.count(sel, lo, hi),
+        }
+    }
+
+    /// Writes the buffered changes of an overlay into this (redb-backed)
+    /// transaction.
+    pub(crate) fn apply_overlay(&mut self, data: OverlayData) -> Result<(), NookError> {
+        let Store::Redb { table, index_table } = &mut self.store else {
+            return Err(not_in_overlay("committing an overlay"));
+        };
+        for (t, writes) in [(table, data.entries), (index_table, data.index)] {
+            for (k, v) in writes {
+                match v {
+                    Some(v) => {
+                        t.insert(k.as_slice(), v.as_slice())
+                            .map_err(map_redb_storage_error)?;
+                    }
+                    None => {
+                        t.remove(k.as_slice()).map_err(map_redb_storage_error)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces the change records of this transaction with `touched`.
+    pub(crate) fn set_touched(&mut self, touched: Vec<DocChange>) {
+        self.touched = touched;
     }
 
     /// Drains and returns every document change accumulated so far in this
@@ -282,9 +673,7 @@ impl<'tx> WriteTx<'tx> {
     /// a null byte. Returns `NookError::Storage` on underlying storage failure.
     pub fn put(&mut self, collection: &str, key: &[u8], value: &[u8]) -> Result<(), NookError> {
         let composite = encode_key(collection, key)?;
-        self.table
-            .insert(composite.as_slice(), value)
-            .map_err(map_redb_storage_error)?;
+        self.raw_insert(TableSel::Entries, &composite, value)?;
         self.touched.push(DocChange {
             collection: collection.to_string(),
             op: ChangeOp::Insert,
@@ -303,11 +692,7 @@ impl<'tx> WriteTx<'tx> {
     /// on underlying storage failure.
     pub fn get(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         let composite = encode_key(collection, key)?;
-        let guard = self
-            .table
-            .get(composite.as_slice())
-            .map_err(map_redb_storage_error)?;
-        Ok(guard.map(|v| v.value().to_vec()))
+        self.raw_get(TableSel::Entries, &composite)
     }
 
     /// Removes `(collection, key)`. Returns `true` if the key was
@@ -319,11 +704,7 @@ impl<'tx> WriteTx<'tx> {
     /// a null byte. Returns `NookError::Storage` on underlying storage failure.
     pub fn delete(&mut self, collection: &str, key: &[u8]) -> Result<bool, NookError> {
         let composite = encode_key(collection, key)?;
-        let removed = self
-            .table
-            .remove(composite.as_slice())
-            .map_err(map_redb_storage_error)?;
-        let existed = removed.is_some();
+        let existed = self.raw_remove(TableSel::Entries, &composite)?;
         if existed {
             self.touched.push(DocChange {
                 collection: collection.to_string(),
@@ -343,10 +724,7 @@ impl<'tx> WriteTx<'tx> {
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
     pub(crate) fn index_put(&mut self, k: &[u8], v: &[u8]) -> Result<(), NookError> {
-        self.index_table
-            .insert(k, v)
-            .map_err(map_redb_storage_error)?;
-        Ok(())
+        self.raw_insert(TableSel::Index, k, v)
     }
 
     /// Removes a raw key from the secondary-index table within this
@@ -356,7 +734,7 @@ impl<'tx> WriteTx<'tx> {
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
     pub(crate) fn index_delete(&mut self, k: &[u8]) -> Result<(), NookError> {
-        self.index_table.remove(k).map_err(map_redb_storage_error)?;
+        self.raw_remove(TableSel::Index, k)?;
         Ok(())
     }
 
@@ -366,9 +744,7 @@ impl<'tx> WriteTx<'tx> {
     /// the in-flight write (a separate read snapshot would miss prior
     /// inserts made within the same transaction).
     ///
-    /// Returns an empty vector when no index maintenance has occurred in
-    /// this transaction (the index table is created lazily). The
-    /// composite index key layout is owned by `crate::index::engine`;
+    /// The composite index key layout is owned by `crate::index::engine`;
     /// this method is layout-agnostic.
     ///
     /// # Errors
@@ -376,16 +752,11 @@ impl<'tx> WriteTx<'tx> {
     /// Returns `NookError::Storage` or `NookError::Corruption` on
     /// underlying storage failure.
     pub fn index_range_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError> {
-        let iter = self
-            .index_table
-            .range::<&[u8]>(lo..hi)
-            .map_err(map_redb_storage_error)?;
-        let mut out = Vec::new();
-        for r in iter {
-            let (_k, v) = r.map_err(map_redb_storage_error)?;
-            out.push(v.value().to_vec());
-        }
-        Ok(out)
+        Ok(self
+            .raw_range(TableSel::Index, lo, hi)?
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect())
     }
 
     /// Returns true iff the `entries` table has at least one row.
@@ -394,9 +765,13 @@ impl<'tx> WriteTx<'tx> {
     ///
     /// # Errors
     ///
-    /// Returns `NookError::Storage` on underlying storage failure.
+    /// Returns `NookError::Storage` on underlying storage failure, or
+    /// `NookError::Transaction` inside a buffered transaction.
     pub(crate) fn has_any_entry(&self) -> Result<bool, NookError> {
-        let mut iter = self.table.iter().map_err(map_redb_storage_error)?;
+        let Store::Redb { table, .. } = &self.store else {
+            return Err(not_in_overlay("checking for any entry"));
+        };
+        let mut iter = table.iter().map_err(map_redb_storage_error)?;
         Ok(iter.next().is_some())
     }
 
@@ -408,10 +783,14 @@ impl<'tx> WriteTx<'tx> {
     ///
     /// # Errors
     ///
-    /// Returns `NookError::Storage` on underlying storage failure.
+    /// Returns `NookError::Storage` on underlying storage failure, or
+    /// `NookError::Transaction` inside a buffered transaction.
     pub(crate) fn clear_entries(&mut self) -> Result<(), NookError> {
+        let Store::Redb { table, .. } = &mut self.store else {
+            return Err(not_in_overlay("clearing the database"));
+        };
         let mut cleared: BTreeSet<String> = BTreeSet::new();
-        self.table
+        table
             .retain(|k, _| {
                 if let Some(c) = collection_of_composite(k) {
                     if !cleared.contains(c) {
@@ -431,7 +810,10 @@ impl<'tx> WriteTx<'tx> {
     /// records alike. The next `crate::index::sync_indexes` then rebuilds
     /// every declared index from the stored documents.
     pub(crate) fn clear_index_table(&mut self) -> Result<(), NookError> {
-        self.index_table
+        let Store::Redb { index_table, .. } = &mut self.store else {
+            return Err(not_in_overlay("clearing the index table"));
+        };
+        index_table
             .retain(|_, _| false)
             .map_err(map_redb_storage_error)?;
         Ok(())
@@ -440,27 +822,14 @@ impl<'tx> WriteTx<'tx> {
     /// Returns the value stored under the raw secondary-index key `k` in
     /// the current uncommitted state of this write transaction, or `None`.
     pub(crate) fn index_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
-        let guard = self.index_table.get(k).map_err(map_redb_storage_error)?;
-        Ok(guard.map(|v| v.value().to_vec()))
+        self.raw_get(TableSel::Index, k)
     }
 
     /// Number of secondary-index entries in `[lo, hi)` in the uncommitted
     /// state of this transaction, without copying them. An empty or
     /// inverted range counts zero.
     pub(crate) fn index_range_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
-        if lo >= hi {
-            return Ok(0);
-        }
-        let mut n = 0;
-        for r in self
-            .index_table
-            .range::<&[u8]>(lo..hi)
-            .map_err(map_redb_storage_error)?
-        {
-            r.map_err(map_redb_storage_error)?;
-            n += 1;
-        }
-        Ok(n)
+        self.raw_count(TableSel::Index, lo, hi)
     }
 
     /// Like [`Self::index_range_values`], but returns `(key, value)` pairs.
@@ -469,14 +838,7 @@ impl<'tx> WriteTx<'tx> {
         lo: &[u8],
         hi: &[u8],
     ) -> Result<Vec<Entry>, NookError> {
-        if lo >= hi {
-            return Ok(vec![]);
-        }
-        collect_entries(
-            self.index_table
-                .range::<&[u8]>(lo..hi)
-                .map_err(map_redb_storage_error)?,
-        )
+        self.raw_range(TableSel::Index, lo, hi)
     }
 
     /// Inserts a raw `(composite_key, value)` pair into the `entries` table.
@@ -490,10 +852,7 @@ impl<'tx> WriteTx<'tx> {
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
     pub(crate) fn put_raw(&mut self, composite_key: &[u8], value: &[u8]) -> Result<(), NookError> {
-        self.table
-            .insert(composite_key, value)
-            .map_err(map_redb_storage_error)?;
-        Ok(())
+        self.raw_insert(TableSel::Entries, composite_key, value)
     }
 
     /// Same semantics as `ReadTx::list_collection`, but reads from the
@@ -507,24 +866,31 @@ impl<'tx> WriteTx<'tx> {
     pub fn list_collection(&self, collection: &str) -> Result<Vec<Entry>, NookError> {
         let lower = collection_prefix_lower(collection)?;
         let upper = collection_prefix_upper(collection)?;
-        let iter = self
-            .table
-            .range::<&[u8]>(lower.as_slice()..upper.as_slice())
-            .map_err(map_redb_storage_error)?;
-        let mut out = Vec::new();
-        for entry in iter {
-            let (k, v) = entry.map_err(map_redb_storage_error)?;
-            let composite: &[u8] = k.value();
-            let user_key = strip_collection_prefix(composite, collection)
-                .ok_or_else(|| NookError::Corruption {
-                    msg: format!(
-                        "composite key missing expected prefix for collection {collection:?}"
-                    ),
-                })?
-                .to_vec();
-            out.push((user_key, v.value().to_vec()));
-        }
-        Ok(out)
+        self.raw_range(TableSel::Entries, &lower, &upper)?
+            .into_iter()
+            .map(|(composite, v)| {
+                let user_key = strip_collection_prefix(&composite, collection)
+                    .ok_or_else(|| NookError::Corruption {
+                        msg: format!(
+                            "composite key missing expected prefix for collection {collection:?}"
+                        ),
+                    })?
+                    .to_vec();
+                Ok((user_key, v))
+            })
+            .collect()
+    }
+
+    /// Same semantics as `ReadTx::count_collection`, but counts the
+    /// current uncommitted state of this write transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::list_collection`].
+    pub fn count_collection(&self, collection: &str) -> Result<usize, NookError> {
+        let lower = collection_prefix_lower(collection)?;
+        let upper = collection_prefix_upper(collection)?;
+        self.raw_count(TableSel::Entries, &lower, &upper)
     }
 }
 
@@ -564,6 +930,26 @@ mod tests {
                 ("users", ChangeOp::Delete, &b"u2"[..]),
             ]
         );
+    }
+
+    #[test]
+    // Method paths do not infer the higher-ranked `WriteTx` lifetime here.
+    #[allow(clippy::redundant_closure_for_method_calls)]
+    fn whole_table_operations_are_refused_inside_an_overlay() {
+        let (_dir, db) = fresh_db();
+        db.write(|tx| tx.put("c", b"k", b"v")).unwrap();
+        let mut o = db.begin_overlay().unwrap();
+        for result in [
+            o.apply(|tx| tx.has_any_entry().map(|_| ())),
+            o.apply(|tx| tx.clear_entries()),
+            o.apply(|tx| tx.clear_index_table()),
+        ] {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                crate::error::NookErrorKind::Transaction
+            );
+        }
+        assert_eq!(o.apply(|tx| tx.count_collection("c")).unwrap(), 1);
     }
 
     #[test]

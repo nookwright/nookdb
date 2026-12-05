@@ -3,7 +3,7 @@ import { makeCollection, type NativeSchemaDatabase } from '../collection.js';
 
 function stubNative() {
   return {
-    find: vi.fn(() => Promise.resolve([] as string[])),
+    find: vi.fn(() => Promise.resolve('[]')),
     findOne: vi.fn(() => Promise.resolve(null)),
     count: vi.fn(() => Promise.resolve(0)),
     deleteMany: vi.fn(() => Promise.resolve(0)),

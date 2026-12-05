@@ -7,6 +7,12 @@ import type { PlatformDescriptor } from './loader.js';
 
 export class NookError extends Error {
   override readonly name: string = 'NookError';
+  /**
+   * Set on an error from `insertMany`: the zero-based position, in the
+   * array passed to it, of the document that could not be inserted.
+   * `undefined` for every other error.
+   */
+  index?: number;
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     // Restore the prototype chain after `super(message)` so `instanceof`

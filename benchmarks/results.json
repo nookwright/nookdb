@@ -4,7 +4,7 @@
     "arch": "x64",
     "node": "v22.23.5"
   },
-  "timestamp": "2026-12-04T22:24:49.382Z",
+  "timestamp": "2026-12-05T22:01:20.689Z",
   "results": [
     {
       "case": "insert",
@@ -12,14 +12,26 @@
       "rows": [
         {
           "name": "nookdb · single insert",
-          "hz": 403.5840125055088,
-          "meanMs": 2.477798844884497,
-          "samples": 606
+          "hz": 410.3805220080216,
+          "meanMs": 2.436762824675322,
+          "samples": 616
         },
         {
           "name": "better-sqlite3 · single insert",
-          "hz": 135.85283515210745,
-          "meanMs": 7.360906372549025,
+          "hz": 137.1439284252499,
+          "meanMs": 7.291609708737843,
+          "samples": 206
+        },
+        {
+          "name": "nookdb · insertMany (100 rows)",
+          "hz": 366.24492342917733,
+          "meanMs": 2.730413272727247,
+          "samples": 550
+        },
+        {
+          "name": "better-sqlite3 · 100-row tx",
+          "hz": 135.95975591224968,
+          "meanMs": 7.355117647058839,
           "samples": 204
         }
       ]
@@ -30,39 +42,39 @@
       "rows": [
         {
           "name": "nookdb · find by id",
-          "hz": 19339.165727227115,
-          "meanMs": 0.051708538729368536,
-          "samples": 29009
+          "hz": 24384.952928062776,
+          "meanMs": 0.04100889605774783,
+          "samples": 36578
         },
         {
           "name": "better-sqlite3 · find by id",
-          "hz": 17759.477871353458,
-          "meanMs": 0.056307961711702596,
-          "samples": 26640
+          "hz": 26314.91404904419,
+          "meanMs": 0.03800126415523375,
+          "samples": 39473
         },
         {
           "name": "nookdb · find by indexed role",
-          "hz": 2480.3033848977248,
-          "meanMs": 0.4031764848158827,
-          "samples": 3721
+          "hz": 5668.222278040104,
+          "meanMs": 0.1764221568858039,
+          "samples": 8503
         },
         {
           "name": "better-sqlite3 · by indexed role",
-          "hz": 3652.0665104036934,
-          "meanMs": 0.2738175762000188,
-          "samples": 5479
+          "hz": 4474.650799930545,
+          "meanMs": 0.22348112617313556,
+          "samples": 6713
         },
         {
           "name": "nookdb · full scan",
-          "hz": 598.7906294262001,
-          "meanMs": 1.6700328142380327,
-          "samples": 899
+          "hz": 2149.641439807832,
+          "meanMs": 0.46519386046511807,
+          "samples": 3225
         },
         {
           "name": "better-sqlite3 · full scan",
-          "hz": 1113.978821876827,
-          "meanMs": 0.8976831339712581,
-          "samples": 1672
+          "hz": 1355.5000012329645,
+          "meanMs": 0.7377351524089995,
+          "samples": 2034
         }
       ]
     },
@@ -72,15 +84,15 @@
       "rows": [
         {
           "name": "nookdb · count by role",
-          "hz": 4563.1319471107945,
-          "meanMs": 0.21914772826877443,
-          "samples": 6845
+          "hz": 20456.23163081662,
+          "meanMs": 0.048884859051631674,
+          "samples": 30685
         },
         {
           "name": "better-sqlite3 · count by role",
-          "hz": 18508.953282820534,
-          "meanMs": 0.05402790664171002,
-          "samples": 27764
+          "hz": 24314.05719431412,
+          "meanMs": 0.0411284711559308,
+          "samples": 36472
         }
       ]
     },
@@ -90,15 +102,21 @@
       "rows": [
         {
           "name": "nookdb · 100-doc RMW (sequential awaits)",
-          "hz": 2.2725670567497644,
-          "meanMs": 440.03102000000143,
+          "hz": 2.2754949468880135,
+          "meanMs": 439.46483000000006,
           "samples": 10
         },
         {
           "name": "better-sqlite3 · 100-doc RMW tx",
-          "hz": 144.908157209963,
-          "meanMs": 6.9009227586205615,
-          "samples": 290
+          "hz": 145.62889388970638,
+          "meanMs": 6.866769178081933,
+          "samples": 292
+        },
+        {
+          "name": "nookdb · 100-doc RMW in db.transaction",
+          "hz": 94.16019938048335,
+          "meanMs": 10.620198412698675,
+          "samples": 189
         }
       ]
     },
@@ -108,9 +126,9 @@
       "rows": [
         {
           "name": "nookdb · live() — 1 insert + emit",
-          "hz": 421.169466202905,
-          "meanMs": 2.3743411625149347,
-          "samples": 843
+          "hz": 437.17900131827037,
+          "meanMs": 2.2873925714286325,
+          "samples": 875
         }
       ]
     },
@@ -120,15 +138,27 @@
       "rows": [
         {
           "name": "nookdb · single insert",
-          "hz": 417.5789968553435,
-          "meanMs": 2.394756459330298,
-          "samples": 627
+          "hz": 429.321512681062,
+          "meanMs": 2.329256677018392,
+          "samples": 644
         },
         {
           "name": "better-sqlite3 · single insert",
-          "hz": 131.14269556821264,
-          "meanMs": 7.625281725888114,
-          "samples": 197
+          "hz": 137.0490114541702,
+          "meanMs": 7.296659708737881,
+          "samples": 206
+        },
+        {
+          "name": "nookdb · insertMany (100 rows)",
+          "hz": 366.75461899487067,
+          "meanMs": 2.726618693284912,
+          "samples": 551
+        },
+        {
+          "name": "better-sqlite3 · 100-row tx",
+          "hz": 127.21393033831731,
+          "meanMs": 7.860774345549768,
+          "samples": 191
         }
       ]
     },
@@ -138,39 +168,39 @@
       "rows": [
         {
           "name": "nookdb · find by id",
-          "hz": 18206.71673249914,
-          "meanMs": 0.054924784885294106,
-          "samples": 27311
+          "hz": 24806.22842327319,
+          "meanMs": 0.04031245632898391,
+          "samples": 37210
         },
         {
           "name": "better-sqlite3 · find by id",
-          "hz": 18230.07965810174,
-          "meanMs": 0.05485439552402527,
-          "samples": 27346
+          "hz": 28073.023058862807,
+          "meanMs": 0.035621386336028904,
+          "samples": 42111
         },
         {
           "name": "nookdb · find by indexed role",
-          "hz": 279.9696542155396,
-          "meanMs": 3.571815676959519,
-          "samples": 421
+          "hz": 703.5381037838797,
+          "meanMs": 1.4213871212115479,
+          "samples": 1056
         },
         {
           "name": "better-sqlite3 · by indexed role",
-          "hz": 488.2309043103301,
-          "meanMs": 2.0482111869026185,
-          "samples": 733
+          "hz": 561.8171098035012,
+          "meanMs": 1.779938671411691,
+          "samples": 843
         },
         {
           "name": "nookdb · full scan",
-          "hz": 54.14807252672458,
-          "meanMs": 18.46787804877918,
-          "samples": 82
+          "hz": 198.19136413718599,
+          "meanMs": 5.045628523490108,
+          "samples": 298
         },
         {
           "name": "better-sqlite3 · full scan",
-          "hz": 125.96371405275676,
-          "meanMs": 7.938794179895132,
-          "samples": 189
+          "hz": 135.14148647911924,
+          "meanMs": 7.3996522167492245,
+          "samples": 203
         }
       ]
     },
@@ -180,15 +210,15 @@
       "rows": [
         {
           "name": "nookdb · count by role",
-          "hz": 534.5246256560125,
-          "meanMs": 1.8708211970079354,
-          "samples": 802
+          "hz": 7512.742330952874,
+          "meanMs": 0.13310718722242743,
+          "samples": 11270
         },
         {
           "name": "better-sqlite3 · count by role",
-          "hz": 10403.366781731993,
-          "meanMs": 0.09612272843787173,
-          "samples": 15606
+          "hz": 11814.17834729058,
+          "meanMs": 0.08464405823273662,
+          "samples": 17722
         }
       ]
     },
@@ -198,15 +228,21 @@
       "rows": [
         {
           "name": "nookdb · 100-doc RMW (sequential awaits)",
-          "hz": 1.9885317002079441,
-          "meanMs": 502.88360999999566,
+          "hz": 2.126663707626759,
+          "meanMs": 470.2200900000054,
           "samples": 10
         },
         {
           "name": "better-sqlite3 · 100-doc RMW tx",
-          "hz": 124.5351476543695,
-          "meanMs": 8.029861599998782,
-          "samples": 250
+          "hz": 143.96444797959228,
+          "meanMs": 6.946159374998994,
+          "samples": 288
+        },
+        {
+          "name": "nookdb · 100-doc RMW in db.transaction",
+          "hz": 100.40572906100132,
+          "meanMs": 9.959591044774465,
+          "samples": 201
         }
       ]
     },
@@ -216,9 +252,9 @@
       "rows": [
         {
           "name": "nookdb · live() — 1 insert + emit",
-          "hz": 323.60009500267273,
-          "meanMs": 3.0902339506165495,
-          "samples": 648
+          "hz": 301.6516376063304,
+          "meanMs": 3.3150822847679917,
+          "samples": 604
         }
       ]
     }

@@ -3,9 +3,10 @@
  *
  * Measures a loop of 100 read-modify-write operations:
  *   - nookdb: sequential awaits (findOne → delete → insert), each op its
- *             own commit. The published results were measured this way; a
- *             `db.transaction(cb)` variant (one commit for all 100 ops) would
- *             be a separate case.
+ *             own commit. Kept so the numbers stay comparable with earlier
+ *             results.
+ *   - nookdb: the same 100 read-modify-writes (findOne → update) inside one
+ *             `db.transaction(cb)`: one commit for all of them.
  *   - better-sqlite3: db.transaction(fn)() wrapping the same 100 ops
  */
 
@@ -65,6 +66,15 @@ export async function runTransactionSuite(seed: number): Promise<SuiteResult> {
     })
     .add('better-sqlite3 · 100-doc RMW tx', () => {
       sqliteTx();
+    })
+    .add('nookdb · 100-doc RMW in db.transaction', async () => {
+      await nook.transaction(async (tx) => {
+        for (let i = 0; i < N; i++) {
+          const cur = await tx.counters.findOne({ id: `c${i}` });
+          if (cur === null) continue;
+          await tx.counters.update({ id: `c${i}` }, { value: cur.value + 1 });
+        }
+      });
     });
 
   await bench.run();

@@ -1,13 +1,14 @@
 //! `Database` — top-level handle owning the redb file lock.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use redb::Database as RedbDatabase;
 
 use crate::error::NookError;
 use crate::notify::{CommitEvent, CommitObserver, Notifier, ObserverHandle};
-use crate::storage::{ReadTx, WriteTx};
+use crate::storage::{Overlay, ReadTx, WriteTx};
 
 /// Owning handle to a Nook database file.
 ///
@@ -17,6 +18,11 @@ use crate::storage::{ReadTx, WriteTx};
 pub struct Database {
     pub(crate) inner: RedbDatabase,
     notifier: Notifier,
+    /// Counts write transactions that reached commit. Bumped while the
+    /// writer slot is still held (just before the commit), so a reader
+    /// holding the writer slot sees a value that covers every commit.
+    /// Lets an [`Overlay`] tell whether its snapshot is still current.
+    commit_seq: AtomicU64,
 }
 
 impl Database {
@@ -39,6 +45,7 @@ impl Database {
         Ok(Self {
             inner,
             notifier: Notifier::new(),
+            commit_seq: AtomicU64::new(0),
         })
     }
 
@@ -93,6 +100,7 @@ impl Database {
         };
         match result {
             Ok(value) => {
+                self.commit_seq.fetch_add(1, Ordering::SeqCst);
                 txn.commit().map_err(map_redb_commit_error)?;
                 if !touched.is_empty() {
                     self.notifier.dispatch(&CommitEvent::new(touched));
@@ -144,6 +152,70 @@ impl Database {
             });
         }
         result
+    }
+}
+
+impl Database {
+    /// Starts an [`Overlay`] on the latest committed state.
+    ///
+    /// The snapshot is taken while briefly holding the writer slot, so no
+    /// commit is half-way done and the overlay's commit sequence number
+    /// matches its snapshot exactly. The slot is released before this
+    /// returns: other writers are not blocked while the overlay is open.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NookError::Transaction` (or a storage error) if the
+    /// transactions needed to take the snapshot cannot be started.
+    pub fn begin_overlay(&self) -> Result<Overlay, NookError> {
+        let writer = self.inner.begin_write().map_err(map_redb_tx_error)?;
+        let seq = self.commit_seq.load(Ordering::SeqCst);
+        let snapshot = self
+            .inner
+            .begin_read()
+            .map_err(map_redb_tx_error)
+            .and_then(|txn| ReadTx::new(&txn));
+        writer.abort().map_err(|e| NookError::Transaction {
+            msg: format!("rollback failed ({e})"),
+        })?;
+        Ok(Overlay::new(snapshot?, seq))
+    }
+
+    /// `true` when nothing has been committed since `overlay`'s snapshot
+    /// was taken, so the snapshot is still the latest committed state.
+    #[must_use]
+    pub fn overlay_is_current(&self, overlay: &Overlay) -> bool {
+        self.commit_seq.load(Ordering::SeqCst) == overlay.seq()
+    }
+
+    /// Commits a transaction kept in an [`Overlay`] in one write
+    /// transaction (one durable commit), then notifies commit observers
+    /// like [`Self::write`].
+    ///
+    /// If `overlay` is still current once the writer slot is held, its
+    /// buffered writes are written as they are. Otherwise (another commit
+    /// landed since its snapshot, or `overlay` is `None`) `replay` runs
+    /// instead and must redo the transaction's operations against the
+    /// latest state; the commit then fails if they no longer succeed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write`], plus any error returned by `replay`.
+    pub fn commit_overlay<F>(&self, overlay: Option<Overlay>, replay: F) -> Result<(), NookError>
+    where
+        F: for<'tx> FnOnce(&mut WriteTx<'tx>) -> Result<(), NookError>,
+    {
+        self.write(|tx| match overlay {
+            // Holding the writer slot: no commit can land between this
+            // check and ours.
+            Some(o) if self.overlay_is_current(&o) => {
+                let (data, touched) = o.into_parts();
+                tx.apply_overlay(data)?;
+                tx.set_touched(touched);
+                Ok(())
+            }
+            _ => replay(tx),
+        })
     }
 }
 

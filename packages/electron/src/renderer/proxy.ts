@@ -2,8 +2,10 @@ import {
   assertCollectionNamesAllowed,
   LiveQuery,
   type LiveNative,
+  NookError,
   RESERVED_COLLECTION_NAMES,
   serializeUpdate,
+  withDocumentIndex,
 } from 'nookdb/schema';
 import type {
   Collection,
@@ -75,8 +77,9 @@ export function assertRemoteCollectionNamesAllowed(schema: SchemaShape): void {
  * is byte-identical to its main-process form.
  *
  * Default-filling (UUID v7 + `.default()`) happens in the main process:
- * the host runs `insert` / `upsert` through the main-process collection,
- * which fills them before the Rust core validates the document.
+ * the host runs `insert` / `insertMany` / `upsert` through the
+ * main-process collection, which fills them before the Rust core
+ * validates the document.
  */
 export function makeRemoteCollection<TDoc>(
   dispatcher: RpcDispatcher,
@@ -88,6 +91,14 @@ export function makeRemoteCollection<TDoc>(
   return {
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
       await rpc<void>(dispatcher, 'insert', collName, JSON.stringify(doc));
+    },
+    async insertMany(docs: readonly InsertDoc<TDoc>[]): Promise<string[]> {
+      // One request: the main process inserts the batch in one transaction.
+      try {
+        return await rpc<string[]>(dispatcher, 'insertMany', collName, JSON.stringify(docs));
+      } catch (err) {
+        throw err instanceof NookError ? withDocumentIndex(err) : err;
+      }
     },
     async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
       return rpc<TDoc[]>(dispatcher, 'find', collName, JSON.stringify(filter), serialize(options));

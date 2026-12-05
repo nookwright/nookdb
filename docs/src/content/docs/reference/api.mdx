@@ -103,6 +103,7 @@ Every `db.<name>`. `Doc` is the document type inferred from the schema.
 ```ts
 interface Collection<Doc> {
   insert(doc: Partial<Doc>): Promise<void>;                       // id and defaults filled in
+  insertMany(docs: Partial<Doc>[]): Promise<string[]>;            // one transaction; returns the ids
   find(filter?: Filter<Doc>, options?: QueryOptions): Promise<Doc[]>;
   findOne(filter?: Filter<Doc>, options?: QueryOptions): Promise<Doc | null>;
   count(filter?: Filter<Doc>, options?: QueryOptions): Promise<number>;
@@ -141,6 +142,8 @@ interface QueryOptions {
 }
 type SortKey = readonly [field: string, direction: 'asc' | 'desc'];
 ```
+
+`insertMany` writes every document or none, in one durable commit. When it rejects, the error's `index` property is the position of the first failing document. See [Insert many](/guides/queries/#insert-many).
 
 `Filter`, `FieldOperators` and `QueryPlan` are exported type names (`Filter` is simplified above). The operators, the sort rules, indexes and `explain` are in the [Queries guide](/guides/queries/).
 

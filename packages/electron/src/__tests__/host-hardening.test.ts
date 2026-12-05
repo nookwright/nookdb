@@ -146,6 +146,15 @@ describe('Host — envelope validation', () => {
     ['filter is null', { collection: 'users', op: 'count', argsJson: 'null' }],
     ['doc is a string', { collection: 'users', op: 'insert', argsJson: '"x"' }],
     ['upsert doc is an array', { collection: 'users', op: 'upsert', argsJson: '[]' }],
+    ['insertMany docs not an array', { collection: 'users', op: 'insertMany', argsJson: '{}' }],
+    [
+      'insertMany with a non-object document',
+      { collection: 'users', op: 'insertMany', argsJson: '[{"role":"user"},3]' },
+    ],
+    [
+      'insertMany with a null document',
+      { collection: 'users', op: 'insertMany', argsJson: '[null]' },
+    ],
     ['update args not an object', { collection: 'users', op: 'update', argsJson: '[]' }],
     ['update without ops', { collection: 'users', op: 'update', argsJson: '{"filter":{}}' }],
     ['update without filter', { collection: 'users', op: 'update', argsJson: '{"ops":{}}' }],
@@ -294,6 +303,50 @@ describe('Host — authorizer arguments', () => {
     ]);
     expect(responseFor(t, 'u1')).toMatchObject({ ok: true, value: 'inserted' });
     expect(responseFor(t, 'u2')).toMatchObject({ ok: true, value: 1 });
+  });
+
+  it('receives insertMany as one op with every document', async () => {
+    const ops: BridgeOp[] = [];
+    const { t, db } = await connected({
+      authorize: (_s, op) => {
+        ops.push(op);
+        return true;
+      },
+    });
+    t.inject({
+      type: 'query',
+      id: 'm',
+      collection: 'users',
+      op: 'insertMany',
+      argsJson: '[{"id":"a","role":"user"},{"id":"b","role":"admin"}]',
+    });
+    await tick();
+    expect(ops).toEqual([
+      {
+        collection: 'users',
+        kind: 'insertMany',
+        docs: [
+          { id: 'a', role: 'user' },
+          { id: 'b', role: 'admin' },
+        ],
+      },
+    ]);
+    expect(responseFor(t, 'm')).toMatchObject({ ok: true, value: ['a', 'b'] });
+    expect(await db.users.count()).toBe(2);
+  });
+
+  it('a denied insertMany writes nothing', async () => {
+    const { t, db } = await connected({ authorize: (_s, op) => op.kind !== 'insertMany' });
+    t.inject({
+      type: 'query',
+      id: 'm',
+      collection: 'users',
+      op: 'insertMany',
+      argsJson: '[{"role":"user"}]',
+    });
+    await tick();
+    expect(errorKindFor(t, 'm')).toBe('forbidden');
+    expect(await db.users.count()).toBe(0);
   });
 
   it('a denied update never runs', async () => {

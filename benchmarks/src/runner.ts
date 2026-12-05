@@ -19,7 +19,7 @@ interface SuiteResult {
 // Seed sizes. The default `[1_000]` is the dev-machine quick run (<2 min).
 // Larger runs set NOOK_BENCH_SEEDS (results.json uses 1000,10000) for the
 // canonical numbers. Local users wanting larger seeds can do the same:
-//   NOOK_BENCH_SEEDS=1000,10000 pnpm --filter @nookdb/benchmarks run
+//   NOOK_BENCH_SEEDS=1000,10000 pnpm --filter @nookdb/benchmarks run run
 function parseSeeds(): readonly number[] {
   const raw = process.env.NOOK_BENCH_SEEDS;
   if (!raw) return [1_000] as const;

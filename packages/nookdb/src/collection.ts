@@ -11,7 +11,8 @@
  * Native method-name mapping (verified against
  * `crates/nookdb-napi/index.d.ts`):
  * - `.insert(doc)`         → `native.insert(coll, docJson)`
- * - `.find(filter?)`       → `native.find(coll, filterJson)`
+ * - `.insertMany(docs)`    → `native.insertMany(coll, docsJson)`
+ * - `.find(filter?)`       → `native.find(coll, filterJson)` (one JSON array)
  * - `.findOne(filter?)`    → `native.findOne(coll, filterJson)`
  * - `.count(filter?)`      → `native.count(coll, filterJson)`
  * - `.explain(filter?)`    → `native.explain(coll, filterJson)`
@@ -26,7 +27,13 @@
  * surfaces as the matching typed `NookError` subclass.
  */
 
-import { mapNativeError, NookInvalidArgError } from './errors.js';
+import {
+  mapNativeError,
+  NookInvalidArgError,
+  parseDocument,
+  parseDocuments,
+  withDocumentIndex,
+} from './errors.js';
 import type { Filter, QueryPlan } from './filter.js';
 import { applyDefaults } from './schema/defaults.js';
 import { LiveQuery, type LiveNative } from './live.js';
@@ -185,30 +192,33 @@ export function serializeUpdate(ops: object): string {
  */
 export interface NativeSchemaDatabase extends LiveNative {
   insert(collection: string, docJson: string): Promise<void>;
-  find(collection: string, filterJson: string, optionsJson?: string): Promise<string[]>;
+  /** Inserts a JSON array of documents in one write transaction; resolves to the count. */
+  insertMany(collection: string, docsJson: string): Promise<number>;
+  /** Resolves to the matching documents as one JSON array. */
+  find(collection: string, filterJson: string, optionsJson?: string): Promise<string>;
   findOne(collection: string, filterJson: string, optionsJson?: string): Promise<string | null>;
   count(collection: string, filterJson: string, optionsJson?: string): Promise<number>;
   explain(collection: string, filterJson: string, optionsJson?: string): Promise<string>;
   deleteMany(collection: string, filterJson: string): Promise<number>;
   update(collection: string, filterJson: string, opsJson: string): Promise<number>;
   upsert(collection: string, docJson: string): Promise<string>;
-  // Transaction primitives. The Rust side buffers `txInsert` /
-  // `txDeleteMany` / `txUpdate` / `txUpsert` / `txRecordMigration` ops
-  // against `txHandle` and replays them atomically inside one write
-  // transaction on `commitWriteTxn`; `rollbackWriteTxn` discards the
-  // buffer. Reads (`txFind` / `txFindOne` / `txCount`) and the results of
-  // `txDeleteMany` / `txUpdate` / `txUpsert` see the transaction's own
-  // buffered writes.
+  // Transaction primitives. Each `tx*` write runs when it is called,
+  // against the transaction's state so far (its result and errors are those
+  // of the transaction at that point); reads (`txFind` / `txFindOne` /
+  // `txCount`) see the transaction's uncommitted writes. `commitWriteTxn`
+  // writes everything in one write transaction; `rollbackWriteTxn`
+  // discards it.
   beginWriteTxn(): Promise<number>;
   commitWriteTxn(txHandle: number): Promise<void>;
   rollbackWriteTxn(txHandle: number): Promise<void>;
   txInsert(txHandle: number, collection: string, docJson: string): Promise<void>;
+  txInsertMany(txHandle: number, collection: string, docsJson: string): Promise<number>;
   txFind(
     txHandle: number,
     collection: string,
     filterJson: string,
     optionsJson?: string,
-  ): Promise<string[]>;
+  ): Promise<string>;
   txFindOne(
     txHandle: number,
     collection: string,
@@ -221,18 +231,12 @@ export interface NativeSchemaDatabase extends LiveNative {
     filterJson: string,
     optionsJson?: string,
   ): Promise<number>;
-  txDeleteMany(
-    txHandle: number,
-    collection: string,
-    filterJson: string,
-    count?: boolean,
-  ): Promise<number>;
+  txDeleteMany(txHandle: number, collection: string, filterJson: string): Promise<number>;
   txUpdate(
     txHandle: number,
     collection: string,
     filterJson: string,
     opsJson: string,
-    count?: boolean,
   ): Promise<number>;
   txUpsert(txHandle: number, collection: string, docJson: string): Promise<string>;
   txRecordMigration(txHandle: number, version: number): Promise<void>;
@@ -286,6 +290,18 @@ export interface Collection<TDoc> {
    * `s.id()` field (UUID v7) and any `.default(...)` fields client-side.
    */
   insert(doc: InsertDoc<TDoc>): Promise<void>;
+  /**
+   * Inserts every document of `docs` in one write transaction (one durable
+   * commit): all of them or none. Defaults are filled per document as in
+   * {@link insert}. Resolves to the inserted documents' ids, in order.
+   *
+   * If a document fails validation or conflicts (an id already stored or
+   * repeated in the batch, a duplicate unique value), nothing is written and
+   * the promise rejects with that error; its {@link NookError.index} is the
+   * position of the first failing document in `docs`. A live query sees the
+   * batch as one change.
+   */
+  insertMany(docs: readonly InsertDoc<TDoc>[]): Promise<string[]>;
   /** Returns every document matching `filter` (default: all documents). */
   find(filter?: Filter<TDoc>, options?: QueryOptions): Promise<TDoc[]>;
   /** Returns the first document matching `filter`, or `null`. */
@@ -341,6 +357,34 @@ export function idFieldOf(builder: Pick<CollectionBuilderLike<unknown>, '_fields
 }
 
 /**
+ * Fills defaults on every document of an `insertMany` batch and serializes
+ * the batch. Returns the wire JSON and the documents' ids, in order.
+ *
+ * @internal Shared with the transaction proxy.
+ *
+ * @throws {NookInvalidArgError} when `docs` is not an array.
+ */
+export function prepareBatch(
+  builder: Pick<CollectionBuilderLike<unknown>, '_fields'>,
+  docs: readonly object[],
+): { json: string; ids: string[] } {
+  if (!Array.isArray(docs)) {
+    throw new NookInvalidArgError('insertMany expects an array of documents');
+  }
+  const idField = idFieldOf(builder);
+  const filled = (docs as readonly unknown[]).map((d, i) => {
+    if (typeof d !== 'object' || d === null || Array.isArray(d)) {
+      throw withDocumentIndex(
+        new NookInvalidArgError(`document ${String(i)}: expected an object`),
+      );
+    }
+    return applyDefaults(builder, d as Record<string, unknown>);
+  });
+  const ids = filled.map((d) => d[idField] as string);
+  return { json: JSON.stringify(filled), ids };
+}
+
+/**
  * Builds the typed proxy for one collection.
  *
  * @typeParam TDoc - the collection's inferred document type, recovered
@@ -361,24 +405,33 @@ export function makeCollection<TDoc>(
       }
     },
 
+    async insertMany(docs: readonly InsertDoc<TDoc>[]): Promise<string[]> {
+      const { json, ids } = prepareBatch(builder, docs);
+      if (ids.length === 0) return [];
+      try {
+        await native.insertMany(collName, json);
+      } catch (err) {
+        throw withDocumentIndex(mapNativeError(err));
+      }
+      return ids;
+    },
+
     async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
       // Serialize options outside the try: a bad client-side options shape
       // (e.g. the integer-key sort guard) must surface as its own typed
       // error, not be funneled through `mapNativeError` (native-error path).
       const optionsJson = serializeOptions(options);
-      let rows: string[];
+      let rows: string;
       try {
         rows = await native.find(collName, JSON.stringify(filter), optionsJson);
       } catch (err) {
         throw mapNativeError(err);
       }
-      // Safety: `JSON.parse(r) as TDoc` is sound because the Rust core is the
-      // authoritative validator: every document stored
-      // by `insert` has already been validated and round-tripped through the
-      // schema-driven JSON codec, which controls the at-rest shape symmetrically
-      // with `applyDefaults` in the insert direction. The returned bytes are
-      // guaranteed to match `TDoc`'s structure; the cast makes the type explicit.
-      return rows.map((r) => JSON.parse(r) as TDoc);
+      // Safety: the cast is sound because the Rust core is the authoritative
+      // validator: every stored document has already been validated against
+      // the schema, whose at-rest JSON shape mirrors `applyDefaults` in the
+      // insert direction, so the returned documents match `TDoc`.
+      return parseDocuments<TDoc>(rows);
     },
 
     async findOne(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc | null> {
@@ -390,7 +443,7 @@ export function makeCollection<TDoc>(
         throw mapNativeError(err);
       }
       // Safety: same Rust-authority / schema-driven codec rationale as `find` above.
-      return row === null ? null : (JSON.parse(row) as TDoc);
+      return parseDocument<TDoc>(row);
     },
 
     async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {

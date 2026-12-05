@@ -85,16 +85,33 @@ impl QueryOptions {
     /// orderable (array).
     pub fn apply<'f>(
         &self,
-        mut docs: Vec<serde_json::Value>,
+        docs: Vec<serde_json::Value>,
         id_field: &str,
         field_ty: impl Fn(&str) -> Option<&'f crate::schema::ir::FieldType>,
     ) -> Result<Vec<serde_json::Value>, crate::error::NookError> {
+        self.apply_by(docs, |d| d, id_field, field_ty)
+    }
+
+    /// [`Self::apply`] over items that each carry a document, reached
+    /// through `doc`. Lets a caller sort documents together with data that
+    /// travels with them (e.g. their stored JSON).
+    ///
+    /// # Errors
+    /// As [`Self::apply`].
+    pub(crate) fn apply_by<'f, T>(
+        &self,
+        mut items: Vec<T>,
+        doc: impl Fn(&T) -> &serde_json::Value,
+        id_field: &str,
+        field_ty: impl Fn(&str) -> Option<&'f crate::schema::ir::FieldType>,
+    ) -> Result<Vec<T>, crate::error::NookError> {
         use std::cmp::Ordering;
 
         self.validate_sort_fields(field_ty)?;
 
         if self.has_sort() {
-            docs.sort_by(|a, b| {
+            items.sort_by(|a, b| {
+                let (a, b) = (doc(a), doc(b));
                 for (field, dir) in &self.sort {
                     let av = a.get(field);
                     let bv = b.get(field);
@@ -117,12 +134,17 @@ impl QueryOptions {
             });
         }
 
-        let start = self.offset.min(docs.len());
-        let mut out = docs.split_off(start);
+        Ok(self.paginate(items))
+    }
+
+    /// Applies `offset` then `limit` to `items`, keeping their order.
+    pub(crate) fn paginate<T>(&self, mut items: Vec<T>) -> Vec<T> {
+        let start = self.offset.min(items.len());
+        let mut out = items.split_off(start);
         if let Some(limit) = self.limit {
             out.truncate(limit);
         }
-        Ok(out)
+        out
     }
 }
 

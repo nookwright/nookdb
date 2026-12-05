@@ -36,6 +36,49 @@ export class NookMigrationError extends NookError {
 
 const PREFIX_RE = /^\[([a-z_]+)\] (.*)$/s;
 
+/** The `document {index}: ` marker the core puts on a failed batch insert. */
+const DOCUMENT_INDEX_RE = /\bdocument (\d+): /;
+
+/**
+ * Sets {@link NookError.index} on an error from `insertMany`, read from the
+ * `document {index}: ` marker in its message. Returns `err` unchanged when
+ * the message has no marker.
+ *
+ * @internal Shared with the transaction proxy and the Electron renderer.
+ */
+export function withDocumentIndex<E extends NookError>(err: E): E {
+  const m = DOCUMENT_INDEX_RE.exec(err.message);
+  if (m?.[1] !== undefined) err.index = Number(m[1]);
+  return err;
+}
+
+/**
+ * Parses the JSON array of documents a native read returns. Stored
+ * documents are passed through without being re-encoded, so text that is
+ * not valid JSON means a stored document is damaged:
+ * {@link NookCorruptionError}.
+ *
+ * @internal Shared with the transaction proxy.
+ */
+export function parseDocuments<T>(json: string): T[] {
+  return parseStored(json) as T[];
+}
+
+/** {@link parseDocuments} for a single document (`null` passes through). */
+export function parseDocument<T>(json: string | null): T | null {
+  return json === null ? null : (parseStored(json) as T);
+}
+
+function parseStored(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch (err) {
+    throw new NookCorruptionError(
+      `stored document is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 const KIND_TO_CLASS: Readonly<Record<string, new (msg: string) => NookError>> = Object.freeze({
   storage: NookStorageError,
   corruption: NookCorruptionError,

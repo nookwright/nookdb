@@ -4,11 +4,14 @@
 //! `Notifier` and spawns a single worker thread (`std::thread` +
 //! `std::sync`, zero `unsafe`). `on_commit` only marks matching subs
 //! dirty + wakes the worker (it runs on the committing thread and must
-//! return fast). The worker drains+dedupes the dirty set, recomputes
-//! each via the authoritative `Collection::find`, and emits a JSON
-//! envelope through `EmitSink`. Coalescing is the natural consequence
-//! of draining the dirty set before recompute + the fresh MVCC read
-//! always observing the latest committed state.
+//! return fast). Only subscriptions on a collection the commit touched
+//! are marked. The worker drains+dedupes the dirty set, recomputes each
+//! via the authoritative `Collection` query path, and emits a JSON
+//! envelope through `EmitSink` only when it differs from the last one
+//! the subscription delivered, so a commit that leaves a query's result
+//! unchanged emits nothing. Coalescing is the natural consequence of
+//! draining the dirty set before recompute + the fresh MVCC read always
+//! observing the latest committed state.
 use std::collections::{BTreeSet, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -51,6 +54,9 @@ struct LiveSub {
     /// The worker leaves such a sub alone (its dirty flag is kept), so no
     /// recompute is emitted ahead of the initial snapshot.
     ready: bool,
+    /// The last envelope delivered for this sub (the initial snapshot,
+    /// then each emission). A recompute equal to it is not emitted.
+    last: Arc<str>,
 }
 
 struct LiveShared {
@@ -179,6 +185,7 @@ impl LiveEngine {
                     sink,
                     dirty: false,
                     ready: false,
+                    last: Arc::from(""),
                 },
             );
         }
@@ -194,6 +201,7 @@ impl LiveEngine {
         if let Ok(mut subs) = self.shared.subs.lock() {
             if let Some(sub) = subs.get_mut(&id) {
                 sub.ready = true;
+                sub.last = Arc::from(initial.as_str());
                 wake = sub.dirty;
             }
         }
@@ -229,8 +237,8 @@ impl Drop for LiveEngine {
     }
 }
 
-/// Runs `Collection::find` (the authoritative query path) against a fresh
-/// MVCC read and serialises the envelope. Any error becomes an
+/// Runs the query through the authoritative `Collection` path against a
+/// fresh MVCC read and serialises the envelope. Any error becomes an
 /// `{"ok":false,"error":"[kind] message"}` envelope (the `[kind]`
 /// convention shared with the NAPI error mapping).
 fn recompute_envelope(
@@ -239,11 +247,11 @@ fn recompute_envelope(
     filter: &Value,
     options: &crate::query::QueryOptions,
 ) -> String {
-    let run = || -> Result<Vec<Value>, crate::error::NookError> {
-        Collection::new(&shared.db, &shared.schema, collection)?.find_with(filter, options)
+    let run = || -> Result<String, crate::error::NookError> {
+        Collection::new(&shared.db, &shared.schema, collection)?.find_json_with(filter, options)
     };
     match catch_unwind(AssertUnwindSafe(run)) {
-        Ok(Ok(docs)) => serde_json::json!({ "ok": true, "value": docs }).to_string(),
+        Ok(Ok(docs)) => format!(r#"{{"ok":true,"value":{docs}}}"#),
         Ok(Err(e)) => serde_json::json!({
             "ok": false,
             "error": format!("[{}] {}", e.kind().as_str(), e)
@@ -317,7 +325,21 @@ fn worker_loop(shared: &LiveShared) {
                 continue;
             }
             let env = recompute_envelope(shared, &collection, &filter, &options);
-            sink.emit(&env);
+            // Deliver only a changed result. This worker is the only writer
+            // of `last` once a sub is ready, so the comparison is not racy.
+            let changed = shared.subs.lock().is_ok_and(|mut subs| {
+                subs.get_mut(&id).is_some_and(|s| {
+                    if *s.last == *env {
+                        false
+                    } else {
+                        s.last = Arc::from(env.as_str());
+                        true
+                    }
+                })
+            });
+            if changed {
+                sink.emit(&env);
+            }
         }
         if !dead.is_empty() {
             if let Ok(mut subs) = shared.subs.lock() {
@@ -549,6 +571,62 @@ mod tests {
         db.write(|tx| tx.put("other", b"x", b"y")).unwrap();
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(sink.0.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_commit_that_leaves_the_result_unchanged_does_not_emit() {
+        let (_d, db, ir) = setup();
+        insert(&db, &ir, &serde_json::json!({"id":"a1","role":"admin"}));
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let sink = Arc::new(VecSink::default());
+        let (_s, _i) = engine.register(
+            "u",
+            serde_json::json!({"role":"admin"}),
+            crate::query::QueryOptions::default(),
+            sink.clone(),
+        );
+        // Same collection, but no admin changes: the result is unchanged.
+        insert(&db, &ir, &serde_json::json!({"id":"u1","role":"user"}));
+        // A later change that does alter the result is still delivered, and
+        // is the first emission.
+        insert(&db, &ir, &serde_json::json!({"id":"a2","role":"admin"}));
+        wait_until(|| !sink.0.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        let got = sink.0.lock().unwrap().clone();
+        assert_eq!(got.len(), 1, "only the changed result is emitted: {got:?}");
+        assert!(got[0].contains("\"a2\""));
+    }
+
+    #[test]
+    fn a_matching_document_outside_a_limited_result_does_not_emit() {
+        let (_d, db, ir) = setup();
+        insert(
+            &db,
+            &ir,
+            &serde_json::json!({"id":"low","role":"user","n":1}),
+        );
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let sink = Arc::new(VecSink::default());
+        let opts =
+            crate::query::QueryOptions::parse(Some(r#"{"sort":[["n","asc"]],"limit":1}"#)).unwrap();
+        let (_s, _i) = engine.register("u", serde_json::json!({}), opts, sink.clone());
+        // Matches the filter but sorts after the limit: result unchanged.
+        insert(
+            &db,
+            &ir,
+            &serde_json::json!({"id":"high","role":"user","n":9}),
+        );
+        // Sorts first: the result changes.
+        insert(
+            &db,
+            &ir,
+            &serde_json::json!({"id":"lowest","role":"user","n":0}),
+        );
+        wait_until(|| !sink.0.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        let got = sink.0.lock().unwrap().clone();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].contains("\"lowest\"") && !got[0].contains("\"high\""));
     }
 
     #[test]

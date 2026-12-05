@@ -80,6 +80,26 @@ impl NookError {
             Self::Migration { .. } => NookErrorKind::Migration,
         }
     }
+
+    /// The same error with its message prefixed by `document {index}: `,
+    /// naming the document of a batch (see
+    /// [`crate::collection::Collection::insert_many`]) that failed. The
+    /// kind is unchanged; [`NookError::Closed`] carries no message and is
+    /// returned as it is.
+    #[must_use]
+    pub fn in_document(self, index: usize) -> Self {
+        let prefix = |msg: String| format!("document {index}: {msg}");
+        match self {
+            Self::Storage(e) => Self::Storage(io::Error::new(e.kind(), prefix(e.to_string()))),
+            Self::Corruption { msg } => Self::Corruption { msg: prefix(msg) },
+            Self::Conflict { msg } => Self::Conflict { msg: prefix(msg) },
+            Self::Transaction { msg } => Self::Transaction { msg: prefix(msg) },
+            Self::InvalidArg { msg } => Self::InvalidArg { msg: prefix(msg) },
+            Self::Closed => Self::Closed,
+            Self::Schema { msg } => Self::Schema { msg: prefix(msg) },
+            Self::Migration { msg } => Self::Migration { msg: prefix(msg) },
+        }
+    }
 }
 
 #[cfg(test)]

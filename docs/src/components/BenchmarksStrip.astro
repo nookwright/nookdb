@@ -58,7 +58,7 @@ function chooseWinner(
 const fmtInt = (n: number) => Math.round(n).toLocaleString('en');
 
 // ---------------------------------------------------------------------------
-// Metric A — writes/sec (NookDB wins; honest about why: fsync per commit)
+// Metric A — single-insert writes/sec (one fsync'd commit per insert)
 // ---------------------------------------------------------------------------
 const insertSeed = 1000;
 const nookInsert = findRow(results, 'insert', insertSeed, 'nookdb');
@@ -76,7 +76,7 @@ const metricA: BarMetric = {
 };
 
 // ---------------------------------------------------------------------------
-// Metric B — indexed-read throughput (NookDB LOSES; surfacing it is the point)
+// Metric B — indexed-read throughput; the winner is computed from results.json
 // Reported as queries/sec (higher is better) so both bars read the same way:
 // a longer bar is always the faster side.
 // ---------------------------------------------------------------------------

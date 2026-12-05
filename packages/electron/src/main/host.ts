@@ -98,6 +98,7 @@ export function serializeError(err: unknown): SerializedError {
  */
 interface CollectionHandle {
   insert(doc: unknown): Promise<void>;
+  insertMany(docs: unknown[]): Promise<string[]>;
   find(filter: Record<string, unknown>, options?: QueryOptions): Promise<unknown[]>;
   findOne(filter: Record<string, unknown>, options?: QueryOptions): Promise<unknown>;
   count(filter: Record<string, unknown>, options?: QueryOptions): Promise<number>;
@@ -126,10 +127,12 @@ function bridgeOp(
   payload: Record<string, unknown>,
   options: QueryOptions | undefined,
   update?: Record<string, unknown>,
+  docs?: Record<string, unknown>[],
 ): BridgeOp {
-  const op: BridgeOp = DOC_OPS.has(kind)
-    ? { collection, kind, doc: payload }
-    : { collection, kind, filter: payload };
+  let op: BridgeOp;
+  if (kind === 'insertMany') op = { collection, kind, docs: docs ?? [] };
+  else if (DOC_OPS.has(kind)) op = { collection, kind, doc: payload };
+  else op = { collection, kind, filter: payload };
   if (kind === 'update' && update !== undefined) op.update = update;
   if (options !== undefined && OPTION_OPS.has(kind)) op.options = options;
   return op;
@@ -270,7 +273,14 @@ export class Host<TSchema extends SchemaShape> {
   ): Promise<void> {
     try {
       const coll = this.#getCollection(req.collection);
-      const op = bridgeOp(req.collection, req.op, req.payload, req.options, req.update);
+      const op = bridgeOp(
+        req.collection,
+        req.op,
+        req.payload,
+        req.options,
+        req.update,
+        req.docs,
+      );
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
           kind: 'forbidden',
@@ -278,7 +288,7 @@ export class Host<TSchema extends SchemaShape> {
         });
         return;
       }
-      const value = await this.#dispatch(coll, req.op, req.payload, req.options, req.update);
+      const value = await this.#dispatch(coll, op);
       if (state.closed) return;
       state.transport.postMessage({ type: 'response', id: req.id, ok: true, value });
     } catch (err) {
@@ -380,29 +390,27 @@ export class Host<TSchema extends SchemaShape> {
     return coll as CollectionHandle;
   }
 
-  async #dispatch(
-    coll: CollectionHandle,
-    op: QueryOp,
-    payload: Record<string, unknown>,
-    options: QueryOptions | undefined,
-    update: Record<string, unknown> | undefined,
-  ): Promise<unknown> {
-    switch (op) {
+  /** Runs an authorized operation: exactly the `op` the authorizer saw. */
+  async #dispatch(coll: CollectionHandle, op: BridgeOp): Promise<unknown> {
+    const filter = op.filter ?? {};
+    switch (op.kind as QueryOp) {
       case 'insert':
-        await coll.insert(payload);
+        await coll.insert(op.doc);
         return undefined;
+      case 'insertMany':
+        return coll.insertMany(op.docs ?? []);
       case 'find':
-        return coll.find(payload, options);
+        return coll.find(filter, op.options);
       case 'findOne':
-        return coll.findOne(payload, options);
+        return coll.findOne(filter, op.options);
       case 'count':
-        return coll.count(payload, options);
+        return coll.count(filter, op.options);
       case 'delete':
-        return coll.delete(payload);
+        return coll.delete(filter);
       case 'update':
-        return coll.update(payload, update ?? {});
+        return coll.update(filter, op.update ?? {});
       case 'upsert':
-        return coll.upsert(payload);
+        return coll.upsert(op.doc);
     }
   }
 

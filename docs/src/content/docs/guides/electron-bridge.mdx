@@ -111,18 +111,21 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 ```
 
 - `sender` is `{ frameUrl, origin, webContentsId }` for the window. `attach` fills it in from the page URL; with `connectPort` it is the object you passed.
-- `op` is `{ collection, kind, filter?, doc?, update?, options? }`, already parsed: `filter`, `doc`, `update` and `options` are plain objects, never JSON strings.
+- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options? }`, already parsed: `filter`, `doc`, `docs`, `update` and `options` are plain objects (`docs` an array of them), never JSON strings.
 
-| `kind`      | `filter` | `doc` | `update` | `options` (sort / limit / offset) |
-| ----------- | -------- | ----- | -------- | --------------------------------- |
-| `insert`    |          | yes   |          |                                   |
-| `upsert`    |          | yes   |          |                                   |
-| `find`      | yes      |       |          | when the renderer passed any      |
-| `findOne`   | yes      |       |          | when the renderer passed any      |
-| `count`     | yes      |       |          | when the renderer passed any      |
-| `delete`    | yes      |       |          |                                   |
-| `update`    | yes      |       | yes      |                                   |
-| `subscribe` | yes      |       |          | when the renderer passed any      |
+| `kind`       | `filter` | `doc` | `docs` | `update` | `options` (sort / limit / offset) |
+| ------------ | -------- | ----- | ------ | -------- | --------------------------------- |
+| `insert`     |          | yes   |        |          |                                   |
+| `insertMany` |          |       | yes    |          |                                   |
+| `upsert`     |          | yes   |        |          |                                   |
+| `find`       | yes      |       |        |          | when the renderer passed any      |
+| `findOne`    | yes      |       |        |          | when the renderer passed any      |
+| `count`      | yes      |       |        |          | when the renderer passed any      |
+| `delete`     | yes      |       |        |          |                                   |
+| `update`     | yes      |       |        | yes      |                                   |
+| `subscribe`  | yes      |       |        |          | when the renderer passed any      |
+
+A renderer's `insertMany(docs)` arrives as one `{ kind: 'insertMany', docs }` op carrying every document of the batch, as the renderer sent them (before defaults are filled in). Allowing it allows the whole batch; refusing it refuses the whole batch. To check documents one by one, loop over `op.docs` in your authorizer.
 
 `subscribe` is a `live()` query. A renderer's `update(filter, ops)` arrives as one `update` op: `filter` selects the documents and `update` holds what the renderer sent, operators (`{ $set: {...}, $inc: {...} }`) or a plain patch. An `upsert(doc)` carries the whole replacement document in `doc`. Both run atomically in the main process. Treat `op`'s objects as read-only: the host runs the same objects after you allow them.
 
@@ -139,7 +142,7 @@ Yes — open the same app in two windows and writes from one render live updates
 
 ## What a renderer cannot do yet
 
-The renderer proxy covers the collection methods: `insert`, `find`, `findOne`, `count`, `update`, `upsert`, `delete` and `live`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
+The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `update`, `upsert`, `delete` and `live`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
 
 - **`db.transaction()` is not on the renderer handle.**
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.** Pass `migrations` to `openHost` to run them in the main process.

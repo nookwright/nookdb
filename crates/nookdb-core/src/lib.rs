@@ -25,7 +25,7 @@ pub mod update;
 
 pub use database::Database;
 pub use error::{NookError, NookErrorKind};
-pub use storage::{Entry, ReadTx, WriteTx};
+pub use storage::{Entry, Overlay, ReadTx, WriteTx};
 
 /// Storage value-codec hook. Implement
 /// [`ValueCodec`] in an external crate to transform stored values (e.g.

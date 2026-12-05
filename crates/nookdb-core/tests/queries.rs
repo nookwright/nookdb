@@ -728,6 +728,17 @@ proptest! {
             }
             prop_assert_eq!(f.a().count_with(filter, o).unwrap(), fa.len());
             prop_assert_eq!(f.b().count_with(filter, o).unwrap(), fb.len());
+            // The JSON read path returns exactly the serialized documents.
+            for (c, found) in [(f.a(), &fa), (f.b(), &fb)] {
+                prop_assert_eq!(
+                    c.find_json_with(filter, o).unwrap(),
+                    serde_json::to_string(found).unwrap()
+                );
+                prop_assert_eq!(
+                    c.find_one_json_with(filter, o).unwrap(),
+                    c.find_one_with(filter, o).unwrap().map(|d| d.to_string())
+                );
+            }
         }
     }
 }

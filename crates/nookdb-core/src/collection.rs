@@ -1,7 +1,7 @@
 //! Typed CRUD/query composing validate + doc codec + index + storage.
 use serde_json::Value;
 
-use crate::codec::doc::{decode_document, encode_document, IdentityCodec, ValueCodec};
+use crate::codec::doc::{encode_document, IdentityCodec, ValueCodec};
 use crate::database::Database;
 use crate::error::NookError;
 use crate::filter::{matches, validate_filter};
@@ -26,6 +26,7 @@ trait DocSource {
     fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError>;
     fn index_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError>;
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError>;
+    fn count_docs(&self, collection: &str) -> Result<usize, NookError>;
 }
 
 impl DocSource for ReadTx {
@@ -46,6 +47,9 @@ impl DocSource for ReadTx {
     }
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
         self.index_range_count(lo, hi)
+    }
+    fn count_docs(&self, collection: &str) -> Result<usize, NookError> {
+        self.count_collection(collection)
     }
 }
 
@@ -68,6 +72,56 @@ impl DocSource for WriteTx<'_> {
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
         self.index_range_count(lo, hi)
     }
+    fn count_docs(&self, collection: &str) -> Result<usize, NookError> {
+        self.count_collection(collection)
+    }
+}
+
+/// One query result: the document's JSON text, plus its parsed form when
+/// the query had to parse it (to check a residual filter or to sort).
+/// Documents the plan selects exactly are never parsed, so a read can hand
+/// their stored JSON straight to the caller.
+struct Hit {
+    json: Vec<u8>,
+    doc: Option<Value>,
+}
+
+impl Hit {
+    fn into_value(self) -> Result<Value, NookError> {
+        match self.doc {
+            Some(doc) => Ok(doc),
+            None => parse_json(&self.json),
+        }
+    }
+}
+
+/// Parses a document's JSON text.
+fn parse_json(json: &[u8]) -> Result<Value, NookError> {
+    serde_json::from_slice(json).map_err(|e| NookError::Corruption {
+        msg: format!("corrupt document json: {e}"),
+    })
+}
+
+/// Joins documents' JSON texts into one JSON array.
+///
+/// # Errors
+///
+/// `NookError::Corruption` if the result is not UTF-8 (a value codec
+/// returned bytes that are not JSON text).
+pub(crate) fn json_array(docs: Vec<Vec<u8>>) -> Result<String, NookError> {
+    let len = docs.iter().map(|d| d.len() + 1).sum::<usize>() + 2;
+    let mut out = Vec::with_capacity(len);
+    out.push(b'[');
+    for (i, doc) in docs.into_iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(&doc);
+    }
+    out.push(b']');
+    String::from_utf8(out).map_err(|_| NookError::Corruption {
+        msg: "stored document is not UTF-8 JSON".to_string(),
+    })
 }
 
 /// How a query was executed, as reported by [`Collection::explain_with`].
@@ -163,22 +217,28 @@ impl<'a> Collection<'a> {
             })
     }
 
-    /// Decodes one stored document.
-    fn decode(&self, bytes: &[u8]) -> Result<Value, NookError> {
-        decode_document(self.ir, bytes, self.codec.as_ref())
+    /// The JSON text of one stored document (the value codec undone).
+    fn stored_json(&self, bytes: &[u8]) -> Result<Vec<u8>, NookError> {
+        self.codec.decode(bytes)
     }
 
-    /// Reads and decodes the candidates of an unordered plan. Callers
-    /// re-check every candidate with `matches`.
+    /// Decodes one stored document.
+    fn decode(&self, bytes: &[u8]) -> Result<Value, NookError> {
+        parse_json(&self.stored_json(bytes)?)
+    }
+
+    /// Reads the JSON text of the candidates of an unordered plan. Unless
+    /// the plan has no residual filter, callers re-check every candidate
+    /// with `matches`.
     fn candidates<S: DocSource + ?Sized>(
         &self,
         src: &S,
         access: &Access<'_>,
-    ) -> Result<Vec<Value>, NookError> {
+    ) -> Result<Vec<Vec<u8>>, NookError> {
         match access {
             Access::Id(id) => src
                 .get_doc(&self.name, id.as_bytes())?
-                .map(|b| self.decode(&b))
+                .map(|b| self.stored_json(&b))
                 .transpose()
                 .map(|d| d.into_iter().collect()),
             Access::Index { ranges, .. } => {
@@ -186,7 +246,7 @@ impl<'a> Collection<'a> {
                 for (lo, hi) in ranges {
                     for id in src.index_values(lo, hi)? {
                         if let Some(bytes) = src.get_doc(&self.name, &id)? {
-                            out.push(self.decode(&bytes)?);
+                            out.push(self.stored_json(&bytes)?);
                         }
                     }
                 }
@@ -195,7 +255,7 @@ impl<'a> Collection<'a> {
             Access::Scan => src
                 .list_docs(&self.name)?
                 .iter()
-                .map(|(_, v)| self.decode(v))
+                .map(|(_, v)| self.stored_json(v))
                 .collect(),
         }
     }
@@ -243,12 +303,16 @@ impl<'a> Collection<'a> {
 
     /// Plans and runs a read: the documents `find_with` returns and how the
     /// read went.
+    ///
+    /// A document is parsed only when the plan needs its value: to check a
+    /// residual filter, or to sort in memory. Otherwise its stored JSON is
+    /// returned as it is.
     fn execute<S: DocSource + ?Sized>(
         &self,
         src: &S,
         filter: &Value,
         opts: &QueryOptions,
-    ) -> Result<(Vec<Value>, Explain), NookError> {
+    ) -> Result<(Vec<Hit>, Explain), NookError> {
         validate_filter(filter)?;
         let field_ty = |f: &str| self.ir.field(f).map(|fi| &fi.ty);
         opts.validate_sort_fields(field_ty)?;
@@ -267,16 +331,22 @@ impl<'a> Collection<'a> {
                         let Some(bytes) = src.get_doc(&self.name, &id)? else {
                             continue;
                         };
-                        let doc = self.decode(&bytes)?;
+                        let json = self.stored_json(&bytes)?;
                         examined += 1;
-                        if !matches(&doc, filter) {
-                            continue;
-                        }
+                        let doc = if plan.residual {
+                            let doc = parse_json(&json)?;
+                            if !matches(&doc, filter) {
+                                continue;
+                            }
+                            Some(doc)
+                        } else {
+                            None
+                        };
                         if skipped < opts.offset {
                             skipped += 1;
                             continue;
                         }
-                        out.push(doc);
+                        out.push(Hit { json, doc });
                         if opts.limit.is_some_and(|l| out.len() >= l) {
                             break;
                         }
@@ -287,11 +357,28 @@ impl<'a> Collection<'a> {
             access => {
                 let candidates = self.candidates(src, access)?;
                 examined = candidates.len();
-                let matched = candidates
-                    .into_iter()
-                    .filter(|d| matches(d, filter))
-                    .collect();
-                opts.apply(matched, &self.ir.id_field, field_ty)?
+                if plan.residual || opts.has_sort() {
+                    let mut matched = Vec::with_capacity(candidates.len());
+                    for json in candidates {
+                        let doc = parse_json(&json)?;
+                        if !plan.residual || matches(&doc, filter) {
+                            matched.push((doc, json));
+                        }
+                    }
+                    opts.apply_by(matched, |(doc, _)| doc, &self.ir.id_field, field_ty)?
+                        .into_iter()
+                        .map(|(doc, json)| Hit {
+                            json,
+                            doc: Some(doc),
+                        })
+                        .collect()
+                } else {
+                    let all = candidates
+                        .into_iter()
+                        .map(|json| Hit { json, doc: None })
+                        .collect();
+                    opts.paginate(all)
+                }
             }
         };
         let explain = Explain {
@@ -312,7 +399,22 @@ impl<'a> Collection<'a> {
         filter: &Value,
         opts: &QueryOptions,
     ) -> Result<Vec<Value>, NookError> {
-        Ok(self.execute(src, filter, opts)?.0)
+        self.execute(src, filter, opts)?
+            .0
+            .into_iter()
+            .map(Hit::into_value)
+            .collect()
+    }
+
+    /// Shared body of every `find_json*` variant over any [`DocSource`].
+    fn find_json_from<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<String, NookError> {
+        let hits = self.execute(src, filter, opts)?.0;
+        json_array(hits.into_iter().map(|h| h.json).collect())
     }
 
     /// Shared body of every `find_one*` variant over any [`DocSource`].
@@ -325,6 +427,24 @@ impl<'a> Collection<'a> {
         let mut one = opts.clone();
         one.limit = Some(1);
         Ok(self.find_from(src, filter, &one)?.into_iter().next())
+    }
+
+    /// Shared body of every `find_one_json*` variant over any [`DocSource`].
+    fn find_one_json_from<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Option<String>, NookError> {
+        let mut one = opts.clone();
+        one.limit = Some(1);
+        let hit = self.execute(src, filter, &one)?.0.into_iter().next();
+        hit.map(|h| {
+            String::from_utf8(h.json).map_err(|_| NookError::Corruption {
+                msg: "stored document is not UTF-8 JSON".to_string(),
+            })
+        })
+        .transpose()
     }
 
     /// Shared body of every `count*` variant over any [`DocSource`]. When
@@ -340,10 +460,13 @@ impl<'a> Collection<'a> {
         opts.validate_sort_fields(|f| self.ir.field(f).map(|fi| &fi.ty))?;
         let plan = planner::plan(&self.name, self.ir, filter, &QueryOptions::default());
         let total = if plan.residual {
-            self.candidates(src, &plan.access)?
-                .into_iter()
-                .filter(|d| matches(d, filter))
-                .count()
+            let mut n = 0;
+            for json in self.candidates(src, &plan.access)? {
+                if matches(&parse_json(&json)?, filter) {
+                    n += 1;
+                }
+            }
+            n
         } else {
             match &plan.access {
                 Access::Id(id) => usize::from(src.get_doc(&self.name, id.as_bytes())?.is_some()),
@@ -354,7 +477,7 @@ impl<'a> Collection<'a> {
                     }
                     n
                 }
-                Access::Scan => src.list_docs(&self.name)?.len(),
+                Access::Scan => src.count_docs(&self.name)?,
             }
         };
         let after_offset = total.saturating_sub(opts.offset);
@@ -414,6 +537,33 @@ impl<'a> Collection<'a> {
         self.db.read(|tx| self.find_one_from(tx, filter, opts))
     }
 
+    /// [`find_with`](Self::find_with) returning the matches as one JSON
+    /// array (text). Documents the query does not need to parse are copied
+    /// from storage as they are, so this is cheaper than serializing the
+    /// result of `find_with`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_with`](Self::find_with); `NookError::Corruption` if a
+    /// stored document is not UTF-8 text.
+    pub fn find_json_with(&self, filter: &Value, opts: &QueryOptions) -> Result<String, NookError> {
+        self.db.read(|tx| self.find_json_from(tx, filter, opts))
+    }
+
+    /// [`find_one_with`](Self::find_one_with) returning the document as
+    /// JSON text, or `None`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_json_with`](Self::find_json_with).
+    pub fn find_one_json_with(
+        &self,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Option<String>, NookError> {
+        self.db.read(|tx| self.find_one_json_from(tx, filter, opts))
+    }
+
     /// Returns the number of documents matching `filter`.
     ///
     /// # Errors
@@ -464,6 +614,36 @@ impl<'a> Collection<'a> {
         opts: &QueryOptions,
     ) -> Result<Option<Value>, NookError> {
         self.find_one_from(tx, filter, opts)
+    }
+
+    /// [`find_json_with`](Self::find_json_with) evaluated against the
+    /// uncommitted state of the write transaction `tx`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_json_with`](Self::find_json_with).
+    pub fn find_json_in_tx(
+        &self,
+        tx: &WriteTx<'_>,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<String, NookError> {
+        self.find_json_from(tx, filter, opts)
+    }
+
+    /// [`find_one_json_with`](Self::find_one_json_with) evaluated against
+    /// the uncommitted state of the write transaction `tx`.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_json_with`](Self::find_json_with).
+    pub fn find_one_json_in_tx(
+        &self,
+        tx: &WriteTx<'_>,
+        filter: &Value,
+        opts: &QueryOptions,
+    ) -> Result<Option<String>, NookError> {
+        self.find_one_json_from(tx, filter, opts)
     }
 
     /// [`count_with`](Self::count_with) evaluated against the uncommitted
@@ -570,6 +750,35 @@ impl<'a> Collection<'a> {
         self.delete_victims_in_tx(tx, &victims)
     }
 
+    /// The id of `doc` as bytes, rejecting a NUL byte.
+    ///
+    /// The `\0`-delimited, non-length-prefixed index key (and `lookup_eq`'s
+    /// range-exactness) depend on a NUL-free `doc_id`; in release builds the
+    /// engine's `debug_assert!` is absent, so a `\0` id would otherwise
+    /// silently collide. Mirrors the collection-name NUL rejection in
+    /// `crate::codec::encode_key`.
+    fn checked_id(&self, doc: &Value) -> Result<Vec<u8>, NookError> {
+        let id = self.doc_id(doc)?;
+        if id.contains('\0') {
+            return Err(NookError::InvalidArg {
+                msg: format!(
+                    "id field {:?} must not contain a NUL byte",
+                    self.ir.id_field
+                ),
+            });
+        }
+        Ok(id.as_bytes().to_vec())
+    }
+
+    /// Validates `doc` and encodes it for storage, returning its id bytes
+    /// and its stored bytes.
+    fn prepare_insert(&self, doc: &Value) -> Result<(Vec<u8>, Vec<u8>), NookError> {
+        validate_document(self.ir, doc)?;
+        let id = self.checked_id(doc)?;
+        let bytes = encode_document(self.ir, doc, self.codec.as_ref())?;
+        Ok((id, bytes))
+    }
+
     /// Validates `doc`, stores it, and maintains every secondary index
     /// atomically. Unique indexes are pre-checked against the in-flight
     /// write transaction so two colliding inserts (even within one txn)
@@ -587,24 +796,7 @@ impl<'a> Collection<'a> {
     ///   written.
     /// - storage errors propagated from the write transaction.
     pub fn insert(&self, doc: &Value) -> Result<(), NookError> {
-        validate_document(self.ir, doc)?;
-        let id_str = self.doc_id(doc)?;
-        // Uphold the index engine's NUL-free `doc_id` invariant at the
-        // boundary. The `\0`-delimited, non-length-prefixed index key
-        // (and `lookup_eq`'s range-exactness) depend on it; in release
-        // builds the engine's `debug_assert!` is absent, so a `\0` id
-        // would otherwise silently collide. Mirrors the existing
-        // collection-name NUL rejection in `crate::codec::encode_key`.
-        if id_str.contains('\0') {
-            return Err(NookError::InvalidArg {
-                msg: format!(
-                    "id field {:?} must not contain a NUL byte",
-                    self.ir.id_field
-                ),
-            });
-        }
-        let id = id_str.as_bytes().to_vec();
-        let bytes = encode_document(self.ir, doc, self.codec.as_ref())?;
+        let (id, bytes) = self.prepare_insert(doc)?;
         self.db
             .write(|tx| self.insert_validated_in_tx(tx, doc, &id, &bytes))
     }
@@ -661,19 +853,49 @@ impl<'a> Collection<'a> {
     ///
     /// Same as [`Self::insert`].
     pub fn insert_in_tx(&self, tx: &mut WriteTx<'_>, doc: &Value) -> Result<(), NookError> {
-        validate_document(self.ir, doc)?;
-        let id_str = self.doc_id(doc)?;
-        if id_str.contains('\0') {
-            return Err(NookError::InvalidArg {
-                msg: format!(
-                    "id field {:?} must not contain a NUL byte",
-                    self.ir.id_field
-                ),
-            });
-        }
-        let id = id_str.as_bytes().to_vec();
-        let bytes = encode_document(self.ir, doc, self.codec.as_ref())?;
+        let (id, bytes) = self.prepare_insert(doc)?;
         self.insert_validated_in_tx(tx, doc, &id, &bytes)
+    }
+
+    /// Inserts every document of `docs` in one write transaction (one
+    /// durable commit): all of them or none. Each document is validated and
+    /// indexed like [`Self::insert`]; a document whose id is already stored,
+    /// or used by an earlier document of the batch, is a conflict.
+    ///
+    /// Returns the number of documents inserted (`docs.len()`). An empty
+    /// batch writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// The error of the first document, in order, that cannot be inserted,
+    /// with its message prefixed by `document {index}: ` (the document's
+    /// zero-based position in `docs`). Error kinds are those of
+    /// [`Self::insert`]. Nothing is written.
+    pub fn insert_many(&self, docs: &[Value]) -> Result<usize, NookError> {
+        if docs.is_empty() {
+            return Ok(0);
+        }
+        self.db.write(|tx| self.insert_many_in_tx(tx, docs))
+    }
+
+    /// Variant of [`Self::insert_many`] that runs inside the caller-supplied
+    /// [`WriteTx`].
+    ///
+    /// On error the caller must roll `tx` back: documents before the
+    /// failing one have already been written to `tx`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::insert_many`].
+    pub fn insert_many_in_tx(
+        &self,
+        tx: &mut WriteTx<'_>,
+        docs: &[Value],
+    ) -> Result<usize, NookError> {
+        for (i, doc) in docs.iter().enumerate() {
+            self.insert_in_tx(tx, doc).map_err(|e| e.in_document(i))?;
+        }
+        Ok(docs.len())
     }
 }
 

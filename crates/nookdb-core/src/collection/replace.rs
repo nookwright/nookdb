@@ -142,20 +142,6 @@ impl Collection<'_> {
         }
     }
 
-    /// The id of `doc` as bytes, rejecting a NUL byte like `insert` does.
-    fn checked_id(&self, doc: &Value) -> Result<Vec<u8>, NookError> {
-        let id = self.doc_id(doc)?;
-        if id.contains('\0') {
-            return Err(NookError::InvalidArg {
-                msg: format!(
-                    "id field {:?} must not contain a NUL byte",
-                    self.ir.id_field
-                ),
-            });
-        }
-        Ok(id.as_bytes().to_vec())
-    }
-
     /// Rewrites the stored document `old` as `new` (same id) inside `tx`:
     /// validates `new`, removes `old` and its index entries, then stores
     /// `new` through the insert path so unique indexes are checked against
