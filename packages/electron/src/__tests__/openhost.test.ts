@@ -14,6 +14,7 @@ import {
 } from '@nookdb/electron/main';
 import { canonicalize } from '../shared/canonical.js';
 import type { Envelope } from '../shared/wire.js';
+import { eventually } from './helpers/wait.js';
 
 const schema = {
   todos: s.collection({ id: s.id(), title: s.string() }),
@@ -72,7 +73,7 @@ async function hostWith(
   const port = new FakePort();
   host.connectPort(port, sender);
   port.send({ type: 'hello', clientId: 'c1', descriptor });
-  await vi.waitFor(() => expect(port.posted.some((e) => e.type === 'hello-ack')).toBe(true));
+  await eventually(() => expect(port.posted.some((e) => e.type === 'hello-ack')).toBe(true));
   return { host, port };
 }
 
@@ -100,7 +101,7 @@ describe('openHost without an authorizer', () => {
       filterJson: '{}',
     });
     for (const id of ['q1', 'q2', 'q3']) {
-      await vi.waitFor(() => expect(port.responseFor(id)).toBeDefined());
+      await eventually(() => expect(port.responseFor(id)).toBeDefined());
       const r = port.responseFor(id)!;
       expect(r.ok ? undefined : r.error.kind).toBe('forbidden');
     }
@@ -118,8 +119,8 @@ describe('allowCollections', () => {
     const { port } = await hostWith({ schema, authorizer: allowCollections(['todos']) });
     port.send({ type: 'query', id: 'a', collection: 'todos', op: 'count', argsJson: '{}' });
     port.send({ type: 'query', id: 'b', collection: 'secrets', op: 'count', argsJson: '{}' });
-    await vi.waitFor(() => expect(port.responseFor('b')).toBeDefined());
-    await vi.waitFor(() => expect(port.responseFor('a')).toBeDefined());
+    await eventually(() => expect(port.responseFor('b')).toBeDefined());
+    await eventually(() => expect(port.responseFor('a')).toBeDefined());
     expect(port.responseFor('a')).toMatchObject({ ok: true, value: 0 });
     const b = port.responseFor('b')!;
     expect(b.ok ? undefined : b.error.kind).toBe('forbidden');
@@ -136,7 +137,7 @@ describe('openHost migrations', () => {
       ],
     });
     port.send({ type: 'query', id: 'f', collection: 'todos', op: 'find', argsJson: '{}' });
-    await vi.waitFor(() => expect(port.responseFor('f')).toBeDefined());
+    await eventually(() => expect(port.responseFor('f')).toBeDefined());
     expect(port.responseFor('f')).toMatchObject({
       ok: true,
       value: [{ id: 't1', title: 'from a migration' }],
@@ -157,6 +158,6 @@ describe('HostHandle.close', () => {
     port.send(undefined);
     port.send({ type: 'query', id: 9 });
     port.send({ type: 'query', id: 'ok', collection: 'todos', op: 'count', argsJson: '{}' });
-    await vi.waitFor(() => expect(port.responseFor('ok')).toMatchObject({ ok: true }));
+    await eventually(() => expect(port.responseFor('ok')).toMatchObject({ ok: true }));
   });
 });

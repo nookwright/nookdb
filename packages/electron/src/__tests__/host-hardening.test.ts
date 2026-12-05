@@ -8,6 +8,7 @@ import { Host, type ServerTransport, type SenderInfo } from '../main/host.js';
 import { PermissiveAuthorizer, type Authorizer, type BridgeOp } from '../shared/authorizer.js';
 import { canonicalize } from '../shared/canonical.js';
 import type { Envelope } from '../shared/wire.js';
+import { eventually, quietPeriod, waitForHelloAck, waitForResponse } from './helpers/wait.js';
 
 const schema = {
   users: s
@@ -53,8 +54,6 @@ function makeServer(): MemoryServer {
   return server;
 }
 
-const tick = (ms = 15): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
@@ -76,7 +75,7 @@ async function connected(authorizer: Authorizer = new PermissiveAuthorizer()): P
   const t = makeServer();
   host.acceptClient(t, sender);
   t.inject({ type: 'hello', clientId: 'c1', descriptor });
-  await tick();
+  await waitForHelloAck(t);
   return { db, host, t };
 }
 
@@ -87,6 +86,29 @@ function responseFor(
   return t.sent.find(
     (e): e is Extract<Envelope, { type: 'response' }> => e.type === 'response' && e.id === id,
   );
+}
+
+/**
+ * Runs `change` and waits until an independent main-side live query has
+ * seen it, then leaves a short quiet period. Any bridge subscription that
+ * wrongly survived would have been notified of the same change by then.
+ */
+async function afterLiveDelivery(
+  db: SchemaDatabase<typeof schema>,
+  change: () => Promise<unknown>,
+): Promise<void> {
+  const probe = db.users.live();
+  try {
+    await probe.ready();
+    const seen = probe.value.length;
+    await change();
+    await eventually(() => {
+      expect(probe.value.length).not.toBe(seen);
+    });
+    await quietPeriod();
+  } finally {
+    probe.dispose();
+  }
 }
 
 function errorKindFor(t: MemoryServer, id: string): string | undefined {
@@ -107,7 +129,8 @@ describe('Host — collection lookup', () => {
         collection: name,
         filterJson: '{}',
       });
-      await tick();
+      await waitForResponse(t, 'q1');
+      await waitForResponse(t, 'q2');
       expect(errorKindFor(t, 'q1')).toBe('invalid_arg');
       expect(errorKindFor(t, 'q2')).toBe('invalid_arg');
     },
@@ -129,11 +152,12 @@ describe('Host — envelope validation', () => {
     const { t } = await connected();
     const before = t.sent.length;
     t.inject(raw);
-    await tick();
-    expect(t.sent.length).toBe(before);
-    // The port still works afterwards.
+    // The port still works afterwards. Its answer also proves the dropped
+    // value was already handled, since the host routes envelopes in order.
     t.inject({ type: 'query', id: 'ok', collection: 'users', op: 'count', argsJson: '{}' });
-    await tick();
+    await waitForResponse(t, 'ok');
+    expect(t.sent.length).toBe(before + 1);
+    expect(t.sent.at(-1)).toBe(responseFor(t, 'ok'));
     expect(responseFor(t, 'ok')?.ok).toBe(true);
   });
 
@@ -174,7 +198,7 @@ describe('Host — envelope validation', () => {
     const authorize = vi.fn(() => true);
     const { t } = await connected({ authorize });
     t.inject({ type: 'query', id: 'bad', ...fields });
-    await tick();
+    await waitForResponse(t, 'bad');
     expect(errorKindFor(t, 'bad')).toBe('invalid_arg');
     expect(authorize).not.toHaveBeenCalled();
   });
@@ -186,7 +210,7 @@ describe('Host — envelope validation', () => {
   ])('answers a subscribe with %s with invalid_arg', async (_label, fields) => {
     const { t } = await connected();
     t.inject({ type: 'subscribe', id: 'bad', ...fields });
-    await tick();
+    await waitForResponse(t, 'bad');
     expect(errorKindFor(t, 'bad')).toBe('invalid_arg');
   });
 
@@ -202,7 +226,7 @@ describe('Host — envelope validation', () => {
     const t = makeServer();
     host.acceptClient(t, sender);
     t.inject({ type: 'hello', clientId: 'c1', descriptor: 12 });
-    await tick();
+    await waitForResponse(t, 'hello');
     expect(errorKindFor(t, 'hello')).toBe('schema');
     expect(t.closed).toBe(1);
   });
@@ -225,7 +249,7 @@ describe('Host — authorizer arguments', () => {
       op: 'insert',
       argsJson: '{"role":"admin","n":1}',
     });
-    await tick();
+    await waitForResponse(t, 'i');
     t.inject({
       type: 'query',
       id: 'f',
@@ -251,7 +275,7 @@ describe('Host — authorizer arguments', () => {
       filterJson: '{"role":"user"}',
       optionsJson: '{"limit":5}',
     });
-    await tick(40);
+    for (const id of ['f', 'o', 'c', 's']) await waitForResponse(t, id);
     t.inject({
       type: 'query',
       id: 'd',
@@ -259,7 +283,7 @@ describe('Host — authorizer arguments', () => {
       op: 'delete',
       argsJson: '{"role":"admin"}',
     });
-    await tick();
+    await waitForResponse(t, 'd');
 
     expect(ops).toEqual([
       { collection: 'users', kind: 'insert', doc: { role: 'admin', n: 1 } },
@@ -287,7 +311,7 @@ describe('Host — authorizer arguments', () => {
       op: 'upsert',
       argsJson: '{"id":"a","role":"user","n":1}',
     });
-    await tick();
+    await waitForResponse(t, 'u1');
     t.inject({
       type: 'query',
       id: 'u2',
@@ -296,7 +320,7 @@ describe('Host — authorizer arguments', () => {
       argsJson: '{"filter":{"role":"user"},"ops":{"$inc":{"n":2}}}',
       optionsJson: '{"limit":1}',
     });
-    await tick();
+    await waitForResponse(t, 'u2');
     expect(ops).toEqual([
       { collection: 'users', kind: 'upsert', doc: { id: 'a', role: 'user', n: 1 } },
       { collection: 'users', kind: 'update', filter: { role: 'user' }, update: { $inc: { n: 2 } } },
@@ -320,7 +344,7 @@ describe('Host — authorizer arguments', () => {
       op: 'insertMany',
       argsJson: '[{"id":"a","role":"user"},{"id":"b","role":"admin"}]',
     });
-    await tick();
+    await waitForResponse(t, 'm');
     expect(ops).toEqual([
       {
         collection: 'users',
@@ -344,7 +368,7 @@ describe('Host — authorizer arguments', () => {
       op: 'insertMany',
       argsJson: '[{"role":"user"}]',
     });
-    await tick();
+    await waitForResponse(t, 'm');
     expect(errorKindFor(t, 'm')).toBe('forbidden');
     expect(await db.users.count()).toBe(0);
   });
@@ -358,7 +382,7 @@ describe('Host — authorizer arguments', () => {
       op: 'insert',
       argsJson: '{"id":"a","role":"user"}',
     });
-    await tick();
+    await waitForResponse(t, 'ins');
     t.inject({
       type: 'query',
       id: 'upd',
@@ -366,9 +390,9 @@ describe('Host — authorizer arguments', () => {
       op: 'update',
       argsJson: '{"filter":{},"ops":{"role":"admin"}}',
     });
-    await tick();
+    await waitForResponse(t, 'upd');
     t.inject({ type: 'query', id: 'chk', collection: 'users', op: 'find', argsJson: '{}' });
-    await tick();
+    await waitForResponse(t, 'chk');
     expect(errorKindFor(t, 'upd')).toBe('forbidden');
     expect(responseFor(t, 'chk')).toMatchObject({ ok: true, value: [{ id: 'a', role: 'user' }] });
   });
@@ -382,7 +406,7 @@ describe('Host — error kinds', () => {
       },
     });
     t.inject({ type: 'query', id: 'q', collection: 'users', op: 'find', argsJson: '{}' });
-    await tick();
+    await waitForResponse(t, 'q');
     const r = responseFor(t, 'q');
     expect(r?.ok).toBe(false);
     expect(r !== undefined && !r.ok ? r.error : undefined).toEqual({
@@ -398,7 +422,7 @@ describe('Host — error kinds', () => {
       },
     });
     t.inject({ type: 'query', id: 'q', collection: 'users', op: 'find', argsJson: '{}' });
-    await tick();
+    await waitForResponse(t, 'q');
     const r = responseFor(t, 'q');
     expect(r !== undefined && !r.ok ? r.error : undefined).toEqual({
       kind: 'storage',
@@ -415,7 +439,7 @@ describe('Host — error kinds', () => {
       op: 'find',
       argsJson: '{"role":{"$regex":"a"}}',
     });
-    await tick();
+    await waitForResponse(t, 'q');
     expect(errorKindFor(t, 'q')).toBe('invalid_arg');
   });
 });
@@ -431,12 +455,17 @@ describe('Host — subscriptions', () => {
         collection: 'users',
         filterJson: '{}',
       });
-      await tick(40);
+      await waitForResponse(t, id);
     }
     expect(responseFor(t, 's2')?.ok).toBe(true);
     const before = t.sent.length;
     await db.users.insert({ role: 'admin' });
-    await tick(80);
+    // The live subscription's emit is the positive signal; the quiet period
+    // then gives a leaked first subscription the chance to emit as well.
+    await eventually(() => {
+      expect(t.sent.slice(before).some((e) => e.type === 'subscribe-emit')).toBe(true);
+    });
+    await quietPeriod();
     const emits = t.sent.slice(before).filter((e) => e.type === 'subscribe-emit');
     expect(emits).toHaveLength(1);
   });
@@ -451,10 +480,10 @@ describe('Host — subscriptions', () => {
       filterJson: '{}',
     });
     t.inject({ type: 'subscribe-cancel', subscriptionId: 'early' });
-    await tick(40);
+    // The cancelled registration never answers, so watch the change land
+    // through an independent live query instead.
     const before = t.sent.length;
-    await db.users.insert({ role: 'admin' });
-    await tick(80);
+    await afterLiveDelivery(db, () => db.users.insert({ role: 'admin' }));
     expect(t.sent.slice(before).filter((e) => e.type === 'subscribe-emit')).toHaveLength(0);
   });
 
@@ -468,10 +497,8 @@ describe('Host — subscriptions', () => {
       filterJson: '{}',
     });
     t.close();
-    await tick(40);
     const before = t.sent.length;
-    await db.users.insert({ role: 'admin' });
-    await tick(80);
+    await afterLiveDelivery(db, () => db.users.insert({ role: 'admin' }));
     expect(t.sent.slice(before).filter((e) => e.type === 'subscribe-emit')).toHaveLength(0);
   });
 });

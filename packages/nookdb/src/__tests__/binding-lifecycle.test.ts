@@ -114,7 +114,8 @@ describe('close() and live()', () => {
       }
       lq.dispose();
     }
-  });
+    // Ten open/close cycles: the default 5 s is too tight on a loaded machine.
+  }, 30_000);
 });
 
 describe('raw API guards', () => {

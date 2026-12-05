@@ -8,6 +8,14 @@ import { Host, type ServerTransport, type SenderInfo } from '../main/host.js';
 import { PermissiveAuthorizer, type Authorizer } from '../shared/authorizer.js';
 import { canonicalize } from '../shared/canonical.js';
 import type { Envelope } from '../shared/wire.js';
+import {
+  eventually,
+  quietPeriod,
+  roundTrip,
+  waitForEnvelope,
+  waitForHelloAck,
+  waitForResponse,
+} from './helpers/wait.js';
 
 const schema = {
   users: s
@@ -82,7 +90,7 @@ describe('Host — handshake', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       const ack = t.sent.find((e) => e.type === 'hello-ack');
       expect(ack).toBeDefined();
     } finally {
@@ -101,7 +109,7 @@ describe('Host — handshake', () => {
       const roleField = usersCol.fields.find((f) => f.name === 'role')!;
       roleField.variants = ['admin']; // dropped 'user'
       t.inject({ type: 'hello', clientId: 'c1', descriptor: canonicalize(bent) });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForResponse(t, 'hello');
       const resp = t.sent.find(
         (e) => e.type === 'response' && (e as { ok: boolean }).ok === false,
       ) as Extract<Envelope, { type: 'response'; ok: false }> | undefined;
@@ -125,7 +133,7 @@ describe('Host — query routing', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       t.inject({
         type: 'query',
         id: 'q1',
@@ -133,7 +141,7 @@ describe('Host — query routing', () => {
         op: 'find',
         argsJson: JSON.stringify({ role: 'admin' }),
       });
-      await new Promise((r) => setTimeout(r, 30));
+      await waitForResponse(t, 'q1');
       const resp = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 'q1',
       ) as Extract<Envelope, { type: 'response'; ok: true }>;
@@ -158,7 +166,7 @@ describe('Host — query routing', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       t.inject({
         type: 'query',
         id: 'q1',
@@ -166,7 +174,7 @@ describe('Host — query routing', () => {
         op: 'insert',
         argsJson: JSON.stringify({ role: 'admin' }),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForResponse(t, 'q1');
       const resp = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 'q1',
       ) as Extract<Envelope, { type: 'response'; ok: false }>;
@@ -190,7 +198,7 @@ describe('Host — subscription lifecycle', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       t.inject({
         type: 'subscribe',
         id: 's1',
@@ -198,7 +206,7 @@ describe('Host — subscription lifecycle', () => {
         collection: 'users',
         filterJson: JSON.stringify({ role: 'admin' }),
       });
-      await new Promise((r) => setTimeout(r, 30));
+      await waitForResponse(t, 's1');
       const ack = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 's1',
       );
@@ -206,7 +214,7 @@ describe('Host — subscription lifecycle', () => {
       expect((ack as { ok: boolean }).ok).toBe(true);
 
       await ctx.db.users.insert({ role: 'admin' });
-      await new Promise((r) => setTimeout(r, 100));
+      await waitForEnvelope(t, (e) => e.type === 'subscribe-emit', 'a subscribe-emit');
       const emits = t.sent.filter(
         (e): e is Extract<Envelope, { type: 'subscribe-emit' }> => e.type === 'subscribe-emit',
       );
@@ -232,7 +240,7 @@ describe('Host — subscription lifecycle', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       t.inject({
         type: 'query',
         id: 'q1',
@@ -241,7 +249,7 @@ describe('Host — subscription lifecycle', () => {
         argsJson: JSON.stringify({ role: 'user' }),
         optionsJson: JSON.stringify({ sort: { n: 'asc' }, limit: 2 }),
       });
-      await new Promise((r) => setTimeout(r, 20));
+      await waitForResponse(t, 'q1');
       const resp = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 'q1',
       ) as Extract<Envelope, { type: 'response'; ok: true }>;
@@ -266,7 +274,7 @@ describe('Host — subscription lifecycle', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       t.inject({
         type: 'subscribe',
         id: 's1',
@@ -275,7 +283,7 @@ describe('Host — subscription lifecycle', () => {
         filterJson: JSON.stringify({ role: 'user' }),
         optionsJson: JSON.stringify({ sort: { n: 'asc' }, limit: 2 }),
       });
-      await new Promise((r) => setTimeout(r, 30));
+      await waitForResponse(t, 's1');
       const ack = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 's1',
       ) as Extract<Envelope, { type: 'response'; ok: true }>;
@@ -300,7 +308,7 @@ describe('Host — subscription lifecycle', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       t.inject({
         type: 'subscribe',
         id: 's1',
@@ -308,13 +316,21 @@ describe('Host — subscription lifecycle', () => {
         collection: 'users',
         filterJson: JSON.stringify({}),
       });
-      await new Promise((r) => setTimeout(r, 30));
+      await waitForResponse(t, 's1');
 
       // Snapshot the sent count BEFORE close — after close we expect no growth.
       const sentBeforeClose = t.sent.length;
       t.triggerClose();
+      // Wait until an independent main-side live query has seen the insert;
+      // a subscription that survived the close would have emitted by then.
+      const probe = ctx.db.users.live();
+      await probe.ready();
       await ctx.db.users.insert({ role: 'admin' });
-      await new Promise((r) => setTimeout(r, 100));
+      await eventually(() => {
+        expect(probe.value).toHaveLength(1);
+      });
+      await quietPeriod();
+      probe.dispose();
       // No new subscribe-emit envelopes after close.
       expect(t.sent.length).toBe(sentBeforeClose);
     } finally {
@@ -330,7 +346,7 @@ describe('Host — error robustness', () => {
       const t = makeServerTransport();
       ctx.host.acceptClient(t, sender);
       t.inject({ type: 'hello', clientId: 'c1', descriptor: 'this-is-not-json' });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForResponse(t, 'hello');
       const resp = t.sent.find(
         (e) => e.type === 'response' && (e as { ok: boolean }).ok === false,
       ) as Extract<Envelope, { type: 'response'; ok: false }> | undefined;
@@ -356,7 +372,7 @@ describe('Host — error robustness', () => {
         clientId: 'c1',
         descriptor: canonicalize(JSON.parse(toDescriptor(schema as never))),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       t.inject({
         type: 'query',
         id: 'qX',
@@ -364,7 +380,7 @@ describe('Host — error robustness', () => {
         op: 'find',
         argsJson: JSON.stringify({}),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForResponse(t, 'qX');
       const resp = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 'qX',
       ) as Extract<Envelope, { type: 'response'; ok: false }> | undefined;
@@ -384,12 +400,13 @@ describe('Host — error robustness', () => {
       ctx.host.acceptClient(t, sender);
       const descriptor = canonicalize(JSON.parse(toDescriptor(schema as never)));
       t.inject({ type: 'hello', clientId: 'c1', descriptor });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
       const firstAcks = t.sent.filter((e) => e.type === 'hello-ack');
       expect(firstAcks.length).toBe(1);
 
       t.inject({ type: 'hello', clientId: 'c1-again', descriptor });
-      await new Promise((r) => setTimeout(r, 10));
+      // Once a later request is answered, the duplicate hello has been handled.
+      await roundTrip(t);
       const totalAcks = t.sent.filter((e) => e.type === 'hello-ack');
       expect(totalAcks.length).toBe(1);
     } finally {

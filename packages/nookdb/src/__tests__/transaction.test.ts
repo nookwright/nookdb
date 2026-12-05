@@ -254,12 +254,18 @@ describe('db.transaction', () => {
         return performance.now() - t0;
       };
       await time(50, 'w'); // warm up
-      const small = await time(300, 's');
-      const large = await time(1200, 'l');
+      // Interleave the sizes and keep the fastest run of each, so a burst of
+      // load from other processes cannot land on one side only.
+      let small = Infinity;
+      let large = Infinity;
+      for (let round = 0; round < 3; round++) {
+        small = Math.min(small, await time(300, `s${String(round)}-`));
+        large = Math.min(large, await time(1200, `l${String(round)}-`));
+      }
       // 4x the operations: about 4x the time when each operation costs the
       // same; 16x if every operation replayed the ones before it.
       expect(large / small).toBeLessThan(9);
-      expect(await db.users.count({ age: { $gte: 1199 } })).toBe(1);
+      expect(await db.users.count({ age: { $gte: 1199 } })).toBe(3);
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });

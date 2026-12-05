@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +16,7 @@ import { Host, type ServerTransport, type SenderInfo } from '../main/host.js';
 import { PermissiveAuthorizer } from '../shared/authorizer.js';
 import { connectNook, NookTimeoutError, type RemoteDatabase } from '../renderer/index.js';
 import type { Envelope, Transport } from '../shared/wire.js';
+import { eventually, quietPeriod } from './helpers/wait.js';
 
 const sender: SenderInfo = { frameUrl: 'app://x/i.html', origin: null, webContentsId: 1 };
 
@@ -124,8 +125,9 @@ describe('renderer insertMany', () => {
         { name: 'B', team: 'x' },
         { name: 'C', team: 'x' },
       ]);
-      await vi.waitFor(() => expect(seen.at(-1)).toBe(3));
-      await new Promise((r) => setTimeout(r, 50));
+      await eventually(() => expect(seen.at(-1)).toBe(3));
+      // The batch has been seen; a split change would show up in this window.
+      await quietPeriod(50);
       off();
       lq.dispose();
       expect(seen).toEqual([0, 3]);
@@ -273,7 +275,7 @@ describe('connectNook robustness', () => {
     const { client, server } = makePortPair();
     host.acceptClient(server, sender);
     try {
-      const remote = await connectNook({ schema: peopleSchema, transport: client, timeoutMs: 40 });
+      const remote = await connectNook({ schema: peopleSchema, transport: client, timeoutMs: 500 });
       await expect(remote.people.count()).rejects.toBeInstanceOf(NookTimeoutError);
     } finally {
       await host.close();
@@ -302,10 +304,11 @@ describe('connectNook robustness', () => {
         (e) => errors.push(e),
       );
       const pending = remote.people.count();
-      await new Promise((r) => setTimeout(r, 10));
+      // Close only once the count is parked in the authorizer.
+      await eventually(() => expect(release).toBeDefined());
       await host.close();
       await expect(pending).rejects.toBeInstanceOf(NookClosedError);
-      await vi.waitFor(() => expect(errors).toHaveLength(1));
+      await eventually(() => expect(errors).toHaveLength(1));
       expect(errors[0]).toBeInstanceOf(NookClosedError);
       await expect(remote.people.find()).rejects.toBeInstanceOf(NookClosedError);
     } finally {

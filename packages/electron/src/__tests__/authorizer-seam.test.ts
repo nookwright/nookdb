@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +20,7 @@ import {
 // stubbed transport, so they come from the local shared path.
 import type { Envelope } from '../shared/wire.js';
 import { canonicalize } from '../shared/canonical.js';
+import { eventually, waitForHelloAck, waitForResponse } from './helpers/wait.js';
 
 const schema = {
   users: s
@@ -87,7 +88,7 @@ describe('pluggable authorizer through the public exports', () => {
       const t = makeServer();
       host.acceptClient(t, sender);
       t.inject({ type: 'hello', clientId: 'c1', descriptor });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
 
       // Deny path: insert on users.
       t.inject({
@@ -97,7 +98,7 @@ describe('pluggable authorizer through the public exports', () => {
         op: 'insert',
         argsJson: JSON.stringify({ role: 'admin' }),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForResponse(t, 'q-insert');
       const denyResp = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 'q-insert',
       ) as Extract<Envelope, { type: 'response'; ok: false }> | undefined;
@@ -120,7 +121,7 @@ describe('pluggable authorizer through the public exports', () => {
         op: 'find',
         argsJson: JSON.stringify({}),
       });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForResponse(t, 'q-find');
       const allowResp = t.sent.find(
         (e) => e.type === 'response' && (e as { id: string }).id === 'q-find',
       ) as Extract<Envelope, { type: 'response'; ok: true }> | undefined;
@@ -137,7 +138,7 @@ describe('pluggable authorizer through the public exports', () => {
       const t = makeServer();
       host.acceptClient(t, sender);
       t.inject({ type: 'hello', clientId: 'c1', descriptor });
-      await new Promise((r) => setTimeout(r, 10));
+      await waitForHelloAck(t);
 
       // Insert (mutates state) then 4 read ops.
       t.inject({
@@ -158,7 +159,7 @@ describe('pluggable authorizer through the public exports', () => {
       }
       // All 5 should have ok:true responses.
       for (const id of ['q-insert', 'q-find', 'q-findOne', 'q-count', 'q-delete']) {
-        await vi.waitFor(() => {
+        await eventually(() => {
           const resp = t.sent.find((e) => e.type === 'response' && (e as { id: string }).id === id);
           expect(resp).toBeDefined();
           expect((resp as { ok: boolean }).ok).toBe(true);

@@ -5,6 +5,7 @@ import { electronPortTransport, type PortWindow } from '../renderer/port.js';
 import { exposeNookBridge, type IpcRendererLike } from '../preload/index.js';
 import { PORT_MESSAGE, PORT_REQUEST } from '../shared/channel.js';
 import type { Envelope } from '../shared/wire.js';
+import { eventually } from './helpers/wait.js';
 
 interface Posted {
   data: unknown;
@@ -113,7 +114,7 @@ describe('electronPortTransport (renderer port pickup)', () => {
     const closed = vi.fn();
     transport.onclose(closed);
     port2.close();
-    await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(closed).toHaveBeenCalledTimes(1));
   });
 });
 
