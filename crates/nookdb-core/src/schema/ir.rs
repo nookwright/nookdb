@@ -20,7 +20,9 @@ pub enum FieldType {
     Enum,
     /// ISO-8601 date/datetime.
     Date,
-    /// Homogeneous list of `inner`-typed items (S2d).
+    /// Homogeneous list of `inner`-typed items. This is the type-only view;
+    /// the item's full descriptor (constraints included) lives in
+    /// [`FieldIr::items`].
     Array(Box<Self>),
 }
 
@@ -44,14 +46,23 @@ pub struct FieldIr {
     pub max: Option<f64>,
     /// Require integer values when `true` (only meaningful for `Number`).
     pub int: bool,
-    /// Require RFC 5321 email syntax when `true` (only meaningful for `String`).
+    /// Require a minimal email shape when `true` (only meaningful for
+    /// `String`): the value must contain an `@`. This is a sanity check, not
+    /// full address validation.
     pub email: bool,
     /// Optional regex pattern that string values must match (only meaningful
     /// for `String`/`Id`). The pattern source is fed into `schema_hash` so that
     /// two schemas differing only in regex produce distinct digests.
     pub regex: Option<String>,
+    /// `regex` compiled once at [`SchemaIr::compile`] time.
+    pub compiled_regex: Option<regex::Regex>,
     /// Allowed variants for `Enum` fields.
     pub variants: Vec<String>,
+    /// Full descriptor of each item when `ty` is [`FieldType::Array`]
+    /// (`None` otherwise). Item values are validated against this descriptor's
+    /// own constraints, recursively for nested arrays. The item's `name` is
+    /// not meaningful and its `optional` flag is ignored.
+    pub items: Option<Box<Self>>,
 }
 
 /// Compiled representation of a secondary index.
@@ -117,7 +128,7 @@ struct RawField {
     regex: Option<String>,
     #[serde(default)]
     variants: Vec<String>,
-    /// Recursive descriptor for `array` item type (S2d).
+    /// Recursive descriptor for the item type of an `array` field.
     items: Option<Box<Self>>,
 }
 
@@ -196,8 +207,10 @@ impl SchemaIr {
 
     /// Returns a release-portable, order-independent SHA-256 digest of this schema.
     ///
-    /// Used by the M4 multi-process handshake (bytewise comparison) and the M5a
-    /// backup header (raw 32-byte slot). The digest is derived from a
+    /// Used by the multi-process handshake (bytewise comparison) and the
+    /// backup header (raw 32-byte slot). Array item descriptors are included,
+    /// so changing an item constraint changes the digest; schemas without
+    /// array fields hash exactly as before item descriptors were tracked. The digest is derived from a
     /// [`BTreeMap`] (sorted key order) over a length-prefixed canonical byte
     /// stream and is consistent for the same logical schema regardless of
     /// caller-side JSON ordering.
@@ -239,6 +252,50 @@ impl SchemaIr {
             }
         }
 
+        /// Feeds the constraint set of a field (everything except its name
+        /// and type marker) in the canonical order.
+        fn feed_constraints<D: Digest>(h: &mut D, f: &FieldIr) {
+            h.update([u8::from(f.optional)]);
+            h.update([u8::from(f.nullable)]);
+            h.update([u8::from(f.int)]);
+            h.update([u8::from(f.email)]);
+
+            // min: presence marker + LE bytes when present
+            h.update([u8::from(f.min.is_some())]);
+            if let Some(m) = f.min {
+                h.update(m.to_le_bytes());
+            }
+            h.update([u8::from(f.max.is_some())]);
+            if let Some(m) = f.max {
+                h.update(m.to_le_bytes());
+            }
+
+            // regex: presence marker + length-prefixed bytes
+            h.update([u8::from(f.regex.is_some())]);
+            if let Some(re) = &f.regex {
+                feed(h, re.as_bytes());
+            }
+
+            // variants: length-prefixed (declared order is significant)
+            let variants_len =
+                u64::try_from(f.variants.len()).expect("schema component length fits in u64");
+            h.update(variants_len.to_le_bytes());
+            for v in &f.variants {
+                feed(h, v.as_bytes());
+            }
+        }
+
+        /// Feeds an array item descriptor: a marker byte, then the item's
+        /// constraints, then its own items (nested arrays). Only array fields
+        /// reach this, so digests of schemas without arrays are unaffected.
+        fn feed_items<D: Digest>(h: &mut D, items: &FieldIr) {
+            h.update([0x20u8]);
+            feed_constraints(h, items);
+            if let Some(inner) = &items.items {
+                feed_items(h, inner);
+            }
+        }
+
         let mut h = Sha256::new();
 
         for (cn, c) in &self.collections {
@@ -252,33 +309,9 @@ impl SchemaIr {
             for f in &c.fields {
                 feed(&mut h, f.name.as_bytes());
                 feed_field_type(&mut h, &f.ty);
-                h.update([u8::from(f.optional)]);
-                h.update([u8::from(f.nullable)]);
-                h.update([u8::from(f.int)]);
-                h.update([u8::from(f.email)]);
-
-                // min: presence marker + LE bytes when present
-                h.update([u8::from(f.min.is_some())]);
-                if let Some(m) = f.min {
-                    h.update(m.to_le_bytes());
-                }
-                h.update([u8::from(f.max.is_some())]);
-                if let Some(m) = f.max {
-                    h.update(m.to_le_bytes());
-                }
-
-                // regex: presence marker + length-prefixed bytes
-                h.update([u8::from(f.regex.is_some())]);
-                if let Some(re) = &f.regex {
-                    feed(&mut h, re.as_bytes());
-                }
-
-                // variants: length-prefixed (declared order is significant)
-                let variants_len =
-                    u64::try_from(f.variants.len()).expect("schema component length fits in u64");
-                h.update(variants_len.to_le_bytes());
-                for v in &f.variants {
-                    feed(&mut h, v.as_bytes());
+                feed_constraints(&mut h, f);
+                if let Some(items) = &f.items {
+                    feed_items(&mut h, items);
                 }
             }
 
@@ -297,23 +330,49 @@ impl SchemaIr {
     // ── private helpers ───────────────────────────────────────────────────────
 
     fn compile_fields(cname: &str, raw_fields: &[RawField]) -> Result<Vec<FieldIr>, NookError> {
-        let mut fields = Vec::with_capacity(raw_fields.len());
-        for f in raw_fields {
-            let ty = Self::parse_field_type_recursive(f, cname)?;
-            fields.push(FieldIr {
-                name: f.name.clone(),
-                ty,
-                optional: f.optional,
-                nullable: f.nullable,
-                min: f.min,
-                max: f.max,
-                int: f.int,
-                email: f.email,
-                regex: f.regex.clone(),
-                variants: f.variants.clone(),
-            });
-        }
-        Ok(fields)
+        raw_fields
+            .iter()
+            .map(|f| Self::compile_field(cname, f, &f.name))
+            .collect()
+    }
+
+    /// Compiles one raw field (or array item descriptor) into a [`FieldIr`],
+    /// recursing into `items`. `label` names the field in error messages
+    /// (array items inherit the outer field's name with an `[]` suffix).
+    fn compile_field(cname: &str, f: &RawField, label: &str) -> Result<FieldIr, NookError> {
+        let ty = Self::parse_field_type_recursive(f, cname)?;
+        let compiled_regex = f
+            .regex
+            .as_deref()
+            .map(regex::Regex::new)
+            .transpose()
+            .map_err(|e| NookError::Schema {
+                msg: format!(
+                    "field {label:?} in collection {cname:?} has invalid regex pattern: {e}"
+                ),
+            })?;
+        let items = match (&ty, f.items.as_deref()) {
+            (FieldType::Array(_), Some(raw_items)) => Some(Box::new(Self::compile_field(
+                cname,
+                raw_items,
+                &format!("{label}[]"),
+            )?)),
+            _ => None,
+        };
+        Ok(FieldIr {
+            name: f.name.clone(),
+            ty,
+            optional: f.optional,
+            nullable: f.nullable,
+            min: f.min,
+            max: f.max,
+            int: f.int,
+            email: f.email,
+            regex: f.regex.clone(),
+            compiled_regex,
+            variants: f.variants.clone(),
+            items,
+        })
     }
 
     fn parse_field_type_recursive(raw: &RawField, cname: &str) -> Result<FieldType, NookError> {
@@ -629,6 +688,96 @@ mod tests {
         match &tags_field.ty {
             FieldType::Array(inner) => assert!(matches!(**inner, FieldType::String)),
             other => panic!("expected Array(String), got {other:?}"),
+        }
+    }
+
+    fn to_hex(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        bytes.iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    }
+
+    #[test]
+    fn schema_hash_of_non_array_schema_is_pinned() {
+        // Backup headers and the multi-process handshake persist/compare this
+        // digest across releases, so the encoding of schemas without array
+        // fields must never change. If this fails, the hash format drifted.
+        let d = r#"{"users":{"idField":"id","fields":[
+          {"name":"id","type":"id"},
+          {"name":"email","type":"string","email":true,"min":3,"max":320},
+          {"name":"slug","type":"string","regex":"^[a-z]+$","optional":true},
+          {"name":"role","type":"enum","variants":["admin","user"]},
+          {"name":"age","type":"number","int":true,"min":0,"nullable":true},
+          {"name":"active","type":"boolean"},
+          {"name":"born","type":"date"}],
+          "indexes":[{"field":"email","unique":true},{"field":"role","unique":false}]}}"#;
+        let h = SchemaIr::compile(d).unwrap().schema_hash();
+        assert_eq!(
+            to_hex(&h),
+            "98ba8a96d15ea5720a94822b991f7eb7b1fdc01aabb936b36693d7dfd3258a5e"
+        );
+    }
+
+    #[test]
+    fn schema_hash_diverges_on_array_item_constraint_only_diff() {
+        fn h(items: &str) -> [u8; 32] {
+            SchemaIr::compile(&format!(
+                r#"{{"c":{{"idField":"id","fields":[{{"name":"id","type":"id"}},
+                  {{"name":"tags","type":"array","items":{items}}}],"indexes":[]}}}}"#
+            ))
+            .unwrap()
+            .schema_hash()
+        }
+        let base = h(r#"{"type":"enum","variants":["a","b"]}"#);
+        assert_ne!(base, h(r#"{"type":"enum","variants":["a","c"]}"#));
+        assert_ne!(
+            base,
+            h(r#"{"type":"enum","variants":["a","b"],"nullable":true}"#)
+        );
+        let s = h(r#"{"type":"string"}"#);
+        assert_ne!(s, h(r#"{"type":"string","min":1}"#));
+        assert_ne!(s, h(r#"{"type":"string","max":1}"#));
+        assert_ne!(s, h(r#"{"type":"string","regex":"^a"}"#));
+        assert_ne!(s, h(r#"{"type":"string","email":true}"#));
+        assert_ne!(
+            h(r#"{"type":"number"}"#),
+            h(r#"{"type":"number","int":true}"#)
+        );
+        // Nested: an inner item constraint must also change the digest.
+        assert_ne!(
+            h(r#"{"type":"array","items":{"type":"string"}}"#),
+            h(r#"{"type":"array","items":{"type":"string","min":1}}"#),
+        );
+    }
+
+    #[test]
+    fn array_items_keep_their_full_field_ir() {
+        let ir = SchemaIr::compile(
+            r#"{"c":{"idField":"id","fields":[{"name":"id","type":"id"},
+              {"name":"tags","type":"array","items":{"name":"__item__","type":"enum","variants":["a","b"],"nullable":true}}],
+              "indexes":[]}}"#,
+        )
+        .unwrap();
+        let f = ir.collection("c").unwrap().field("tags").unwrap();
+        let items = f.items.as_deref().expect("array field carries its item IR");
+        assert_eq!(items.ty, FieldType::Enum);
+        assert_eq!(items.variants, vec!["a".to_string(), "b".to_string()]);
+        assert!(items.nullable);
+    }
+
+    #[test]
+    fn invalid_regex_fails_schema_compile() {
+        for d in [
+            r#"{"c":{"idField":"id","fields":[{"name":"id","type":"id"},
+                {"name":"x","type":"string","regex":"("}],"indexes":[]}}"#,
+            r#"{"c":{"idField":"id","fields":[{"name":"id","type":"id"},
+                {"name":"x","type":"array","items":{"type":"string","regex":"["}}],"indexes":[]}}"#,
+        ] {
+            let e = SchemaIr::compile(d).unwrap_err();
+            assert_eq!(e.kind(), crate::error::NookErrorKind::Schema);
+            assert!(e.to_string().contains("regex"), "got: {e}");
         }
     }
 

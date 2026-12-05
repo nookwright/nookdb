@@ -163,6 +163,10 @@ fn apply(
             continue; // unreachable: `declared` comes from `schema`
         };
         report.skipped_documents += build_collection(tx, collection, ir, &fields)?;
+        // Queries on this collection may now take a different (index) path
+        // with different results than before the build — e.g. right after a
+        // restore emptied the index table — so observers must recompute.
+        tx.record_reset(collection);
         for (field, unique) in fields {
             tx.index_put(&built_key(collection, field), &[u8::from(unique)])?;
             report

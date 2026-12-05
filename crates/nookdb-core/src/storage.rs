@@ -1,9 +1,12 @@
 //! Read and write transaction handles wrapping redb transactions.
 
+use std::collections::BTreeSet;
+
 use redb::{ReadableTable, Table, TableDefinition};
 
 use crate::codec::{
-    collection_prefix_lower, collection_prefix_upper, encode_key, strip_collection_prefix,
+    collection_of_composite, collection_prefix_lower, collection_prefix_upper, encode_key,
+    strip_collection_prefix,
 };
 use crate::database::{map_redb_storage_error, map_redb_table_error};
 use crate::error::NookError;
@@ -221,6 +224,16 @@ impl<'tx> WriteTx<'tx> {
         std::mem::take(&mut self.touched)
     }
 
+    /// Records that every document of `collection` may have changed in this
+    /// transaction, so observers recompute anything derived from it.
+    pub(crate) fn record_reset(&mut self, collection: &str) {
+        self.touched.push(DocChange {
+            collection: collection.to_string(),
+            op: ChangeOp::Reset,
+            doc_id: Vec::new(),
+        });
+    }
+
     /// Inserts or overwrites `(collection, key) -> value`.
     ///
     /// # Errors
@@ -349,15 +362,28 @@ impl<'tx> WriteTx<'tx> {
 
     /// Removes every row from the `entries` table AND the index table.
     ///
-    /// Used by backup restore when `allow_overwrite=true`.
+    /// Used by backup restore when `allow_overwrite=true`. Every collection
+    /// that held a document is recorded as reset, so observers see the
+    /// removal.
     ///
     /// # Errors
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
     pub(crate) fn clear_entries(&mut self) -> Result<(), NookError> {
+        let mut cleared: BTreeSet<String> = BTreeSet::new();
         self.table
-            .retain(|_, _| false)
+            .retain(|k, _| {
+                if let Some(c) = collection_of_composite(k) {
+                    if !cleared.contains(c) {
+                        cleared.insert(c.to_string());
+                    }
+                }
+                false
+            })
             .map_err(map_redb_storage_error)?;
+        for c in &cleared {
+            self.record_reset(c);
+        }
         self.clear_index_table()
     }
 

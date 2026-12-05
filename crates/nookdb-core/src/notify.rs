@@ -13,18 +13,21 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-/// What happened to one document in a committed transaction.
+/// What happened to one document (or a whole collection) in a committed
+/// transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeOp {
     Insert,
     Delete,
-    // NOTE(M3 spec §8): `Update` is a documented future extension point;
-    // M2 has no update path, so it is intentionally absent in M3.
+    /// Any document of the collection may have changed (bulk replace, e.g.
+    /// a backup restore or an index rebuild). `doc_id` is empty; observers
+    /// should treat the whole collection as changed.
+    Reset,
 }
 
-/// One committed document change. `doc_id` is the raw key bytes (the
-/// notifier sits at the M1 bytes boundary); M3 reactive correctness
-/// uses only [`CommitEvent::touched_collections`].
+/// One committed change. `doc_id` is the raw key bytes (the notifier sits
+/// at the bytes boundary), or empty for [`ChangeOp::Reset`]. Reactive
+/// correctness uses only [`CommitEvent::touched_collections`].
 #[derive(Debug, Clone)]
 pub struct DocChange {
     pub collection: String,

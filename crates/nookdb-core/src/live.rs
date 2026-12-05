@@ -5,10 +5,10 @@
 //! `std::sync`, zero `unsafe`). `on_commit` only marks matching subs
 //! dirty + wakes the worker (it runs on the committing thread and must
 //! return fast). The worker drains+dedupes the dirty set, recomputes
-//! each via the authoritative M2 `Collection::find`, and emits a JSON
+//! each via the authoritative `Collection::find`, and emits a JSON
 //! envelope through `EmitSink`. Coalescing is the natural consequence
 //! of draining the dirty set before recompute + the fresh MVCC read
-//! always observing the latest committed state (spec §2/§3).
+//! always observing the latest committed state.
 use std::collections::{BTreeSet, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -47,6 +47,10 @@ struct LiveSub {
     options: crate::query::QueryOptions,
     sink: Arc<dyn EmitSink>,
     dirty: bool,
+    /// `false` while `register` is still computing the initial snapshot.
+    /// The worker leaves such a sub alone (its dirty flag is kept), so no
+    /// recompute is emitted ahead of the initial snapshot.
+    ready: bool,
 }
 
 struct LiveShared {
@@ -58,6 +62,10 @@ struct LiveShared {
     cv: Condvar,
     shutdown: AtomicBool,
     next_id: AtomicU64,
+    /// Test-only seam: runs once right after `register` has computed the
+    /// initial snapshot, to deterministically land a commit in that window.
+    #[cfg(test)]
+    after_initial_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl LiveShared {
@@ -123,6 +131,8 @@ impl LiveEngine {
             cv: Condvar::new(),
             shutdown: AtomicBool::new(false),
             next_id: AtomicU64::new(0),
+            #[cfg(test)]
+            after_initial_snapshot: Mutex::new(None),
         });
         let obs = db.add_observer(Arc::new(ReactiveObserver {
             shared: Arc::downgrade(&shared),
@@ -141,6 +151,14 @@ impl LiveEngine {
     /// Registers a live query. Returns its id and the **synchronously
     /// computed** initial snapshot envelope (so `.value` is populated
     /// without waiting for the first commit).
+    ///
+    /// The subscription is inserted into the registry *before* the initial
+    /// snapshot is computed, so a commit that lands while the snapshot is
+    /// being computed marks it dirty instead of being missed. A commit is
+    /// visible to reads before its observers run, so any commit whose
+    /// notification preceded the insert is already in the snapshot. The
+    /// sub stays "not ready" until the snapshot exists; if it was marked
+    /// dirty meanwhile, the worker is woken to emit a fresh recompute.
     #[must_use]
     pub fn register(
         &self,
@@ -149,8 +167,8 @@ impl LiveEngine {
         options: crate::query::QueryOptions,
         sink: Arc<dyn EmitSink>,
     ) -> (SubId, String) {
-        let initial = recompute_envelope(&self.shared, collection, &filter, &options);
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let (snapshot_filter, snapshot_options) = (filter.clone(), options.clone());
         if let Ok(mut subs) = self.shared.subs.lock() {
             subs.insert(
                 id,
@@ -160,10 +178,37 @@ impl LiveEngine {
                     options,
                     sink,
                     dirty: false,
+                    ready: false,
                 },
             );
         }
+        let initial = recompute_envelope(
+            &self.shared,
+            collection,
+            &snapshot_filter,
+            &snapshot_options,
+        );
+        #[cfg(test)]
+        self.run_after_initial_snapshot_hook();
+        let mut wake = false;
+        if let Ok(mut subs) = self.shared.subs.lock() {
+            if let Some(sub) = subs.get_mut(&id) {
+                sub.ready = true;
+                wake = sub.dirty;
+            }
+        }
+        if wake {
+            self.shared.wake_worker();
+        }
         (SubId(id), initial)
+    }
+
+    #[cfg(test)]
+    fn run_after_initial_snapshot_hook(&self) {
+        let hook = self.shared.after_initial_snapshot.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     /// Cancels a subscription; no further emissions for it.
@@ -184,7 +229,7 @@ impl Drop for LiveEngine {
     }
 }
 
-/// Runs `Collection::find` (the authoritative M2 path) against a fresh
+/// Runs `Collection::find` (the authoritative query path) against a fresh
 /// MVCC read and serialises the envelope. Any error becomes an
 /// `{"ok":false,"error":"[kind] message"}` envelope (the `[kind]`
 /// convention shared with the NAPI error mapping).
@@ -248,7 +293,7 @@ fn worker_loop(shared: &LiveShared) {
                 continue;
             };
             subs.iter_mut()
-                .filter(|(_, s)| s.dirty)
+                .filter(|(_, s)| s.dirty && s.ready)
                 .map(|(id, s)| {
                     s.dirty = false;
                     (
@@ -360,6 +405,95 @@ mod tests {
         wait_until(|| !sink.0.lock().unwrap().is_empty());
         let last = sink.0.lock().unwrap().last().unwrap().clone();
         assert!(last.contains("\"ok\":true") && last.contains("\"2\""));
+    }
+
+    #[test]
+    fn a_commit_landing_while_register_computes_the_snapshot_is_not_lost() {
+        let (_d, db, ir) = setup();
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        *engine.shared.after_initial_snapshot.lock().unwrap() = Some(Box::new(move || {
+            insert(&db, &ir, &serde_json::json!({"id":"late","role":"admin"}));
+        }));
+        let sink = Arc::new(VecSink::default());
+        let (_sub, initial) = engine.register(
+            "u",
+            serde_json::json!({"role":"admin"}),
+            crate::query::QueryOptions::default(),
+            sink.clone(),
+        );
+        assert!(
+            !initial.contains("\"late\""),
+            "the hook commits after the initial snapshot was taken"
+        );
+        // Without any further commit, the subscription must still converge
+        // on the state that includes the racing write.
+        wait_until(|| {
+            sink.0
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|s| s.contains("\"late\""))
+        });
+    }
+
+    fn ids_of_last(sink: &VecSink) -> Option<Vec<String>> {
+        let last = sink.0.lock().unwrap().last().cloned()?;
+        let v: serde_json::Value = serde_json::from_str(&last).ok()?;
+        let mut ids: Vec<String> = v["value"]
+            .as_array()?
+            .iter()
+            .map(|d| d["id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        Some(ids)
+    }
+
+    #[test]
+    fn live_queries_refresh_after_restore() {
+        let (d, db, ir) = setup();
+        // Backup source: two admins.
+        let src = Database::open(d.path().join("src.db")).unwrap();
+        insert(&src, &ir, &serde_json::json!({"id":"r1","role":"admin"}));
+        insert(&src, &ir, &serde_json::json!({"id":"r2","role":"admin"}));
+        crate::index::sync_indexes(&src, &ir).unwrap();
+        let snap = d.path().join("snap.nbkp");
+        crate::backup::backup_to_path(&src, &snap, None).unwrap();
+
+        // Target: one pre-existing doc that the overwrite removes.
+        crate::index::sync_indexes(&db, &ir).unwrap();
+        insert(&db, &ir, &serde_json::json!({"id":"old","role":"admin"}));
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let all = Arc::new(VecSink::default());
+        let admins = Arc::new(VecSink::default());
+        let (_a, _) = engine.register(
+            "u",
+            serde_json::json!({}),
+            crate::query::QueryOptions::default(),
+            all.clone(),
+        );
+        // `role` is indexed: this query goes through the index, which the
+        // restore empties and the index sync then rebuilds.
+        let (_b, _) = engine.register(
+            "u",
+            serde_json::json!({"role":"admin"}),
+            crate::query::QueryOptions::default(),
+            admins.clone(),
+        );
+
+        crate::backup::restore_from_path(
+            &db,
+            &snap,
+            crate::backup::RestoreOptions {
+                allow_overwrite: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::index::sync_indexes(&db, &ir).unwrap();
+
+        let want = Some(vec!["r1".to_string(), "r2".to_string()]);
+        wait_until(|| ids_of_last(&all) == want);
+        wait_until(|| ids_of_last(&admins) == want);
     }
 
     #[test]

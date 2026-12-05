@@ -75,6 +75,18 @@ pub fn strip_collection_prefix<'a>(composite: &'a [u8], collection: &str) -> Opt
     Some(&composite[prefix_len..])
 }
 
+/// Returns the collection name of a composite key (the bytes before the
+/// first separator), or `None` if the key has no separator, an empty
+/// collection part, or a non-UTF-8 collection part.
+#[must_use]
+pub fn collection_of_composite(composite: &[u8]) -> Option<&str> {
+    let end = composite.iter().position(|&b| b == SEPARATOR)?;
+    if end == 0 {
+        return None;
+    }
+    std::str::from_utf8(&composite[..end]).ok()
+}
+
 fn validate_collection(collection: &str) -> Result<(), NookError> {
     if collection.is_empty() {
         return Err(NookError::InvalidArg {
@@ -142,6 +154,15 @@ mod tests {
         let composite = b"users\0alice";
         let user_key = strip_collection_prefix(composite, "users").unwrap();
         assert_eq!(user_key, b"alice");
+    }
+
+    #[test]
+    fn collection_of_composite_extracts_the_collection_part() {
+        assert_eq!(collection_of_composite(b"users\0alice"), Some("users"));
+        assert_eq!(collection_of_composite(b"users\0"), Some("users"));
+        assert_eq!(collection_of_composite(b"usersalice"), None);
+        assert_eq!(collection_of_composite(b"\0alice"), None);
+        assert_eq!(collection_of_composite(b"\xff\0a"), None);
     }
 
     #[test]

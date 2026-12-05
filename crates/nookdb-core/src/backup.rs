@@ -4,9 +4,16 @@
 //! restore replays into a single redb write transaction. The Rust core
 //! is schema-agnostic — the schema hash, when known to the caller, is
 //! recorded in the backup header.
-//!
 
-// Public surface filled in by subsequent tasks.
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Write as _};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::codec::collection_of_composite;
+use crate::database::Database;
+use crate::error::NookError;
 
 const MAGIC: &[u8; 8] = b"NOOKBKUP";
 const FORMAT_VER: u16 = 1;
@@ -14,6 +21,13 @@ const FORMAT_VER: u16 = 1;
 /// The redb major.minor marker recorded in the header. Informational; the
 /// logical backup format does not depend on redb internals.
 const REDB_MARKER: u32 = 0x0200_0000;
+
+/// Largest key or value a backup frame may declare (256 MiB).
+///
+/// A length field is read before the checksum can be verified, so a crafted
+/// or corrupt file could otherwise force an allocation of up to 4 GiB per
+/// frame. Writers refuse to produce larger frames for the same reason.
+pub const MAX_FRAME_LEN: usize = 256 * 1024 * 1024;
 
 /// Backup header. All multi-byte integers are big-endian.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,11 +60,11 @@ impl BackupHeader {
         Ok(())
     }
 
-    pub(crate) fn read_from<R: std::io::Read>(r: &mut R) -> Result<Self, crate::error::NookError> {
+    pub(crate) fn read_from<R: std::io::Read>(r: &mut R) -> Result<Self, NookError> {
         let mut magic = [0u8; 8];
         read_exact_or_truncated(r, &mut magic)?;
         if &magic != MAGIC {
-            return Err(crate::error::NookError::Corruption {
+            return Err(NookError::Corruption {
                 msg: "invalid backup magic".into(),
             });
         }
@@ -58,7 +72,7 @@ impl BackupHeader {
         read_exact_or_truncated(r, &mut fv)?;
         let format_ver = u16::from_be_bytes(fv);
         if format_ver != FORMAT_VER {
-            return Err(crate::error::NookError::Corruption {
+            return Err(NookError::Corruption {
                 msg: format!("unsupported backup format version {format_ver}"),
             });
         }
@@ -73,7 +87,7 @@ impl BackupHeader {
             0 => None,
             1 => Some(sh),
             other => {
-                return Err(crate::error::NookError::Corruption {
+                return Err(NookError::Corruption {
                     msg: format!("invalid schema_present byte {other}"),
                 });
             }
@@ -94,37 +108,50 @@ impl BackupHeader {
     }
 }
 
-fn read_exact_or_truncated<R: std::io::Read>(
-    r: &mut R,
-    buf: &mut [u8],
-) -> Result<(), crate::error::NookError> {
+fn read_exact_or_truncated<R: std::io::Read>(r: &mut R, buf: &mut [u8]) -> Result<(), NookError> {
     r.read_exact(buf).map_err(|e| match e.kind() {
-        std::io::ErrorKind::UnexpectedEof => crate::error::NookError::Corruption {
+        std::io::ErrorKind::UnexpectedEof => NookError::Corruption {
             msg: "truncated backup stream".into(),
         },
-        _ => crate::error::NookError::Storage(e),
+        _ => NookError::Storage(e),
+    })
+}
+
+/// Encodes a frame length, refusing anything above [`MAX_FRAME_LEN`] (which
+/// restore would reject).
+fn frame_len(len: usize, what: &str) -> std::io::Result<[u8; 4]> {
+    if len > MAX_FRAME_LEN {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "{what} of {len} bytes exceeds the backup frame limit of {MAX_FRAME_LEN} bytes"
+            ),
+        ));
+    }
+    u32::try_from(len).map(u32::to_be_bytes).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{what} of {len} bytes does not fit a backup frame"),
+        )
     })
 }
 
 /// Writes one entry: `key_len u32 BE | key | value_len u32 BE | value`.
 /// `key.len()` must be > 0 — a zero-length key is reserved for the sentinel.
+///
+/// # Errors
+///
+/// `InvalidInput` if the key or value exceeds [`MAX_FRAME_LEN`]; otherwise
+/// any error from `w`.
 pub(crate) fn write_entry<W: std::io::Write>(
     w: &mut W,
     key: &[u8],
     value: &[u8],
 ) -> std::io::Result<()> {
     debug_assert!(!key.is_empty(), "entry key must be non-empty");
-    w.write_all(
-        &u32::try_from(key.len())
-            .expect("key too large for backup frame")
-            .to_be_bytes(),
-    )?;
+    w.write_all(&frame_len(key.len(), "key")?)?;
     w.write_all(key)?;
-    w.write_all(
-        &u32::try_from(value.len())
-            .expect("value too large for backup frame")
-            .to_be_bytes(),
-    )?;
+    w.write_all(&frame_len(value.len(), "value")?)?;
     w.write_all(value)?;
     Ok(())
 }
@@ -142,20 +169,30 @@ pub(crate) enum ReadEntry {
     Sentinel,
 }
 
-pub(crate) fn read_entry<R: std::io::Read>(
-    r: &mut R,
-) -> Result<ReadEntry, crate::error::NookError> {
-    let mut kl = [0u8; 4];
-    read_exact_or_truncated(r, &mut kl)?;
-    let key_len = u32::from_be_bytes(kl) as usize;
+/// Reads a frame length and checks it against [`MAX_FRAME_LEN`] before
+/// anything is allocated for the frame body.
+fn read_frame_len<R: std::io::Read>(r: &mut R, what: &str) -> Result<usize, NookError> {
+    let mut buf = [0u8; 4];
+    read_exact_or_truncated(r, &mut buf)?;
+    let declared = u32::from_be_bytes(buf);
+    match usize::try_from(declared) {
+        Ok(len) if len <= MAX_FRAME_LEN => Ok(len),
+        _ => Err(NookError::Corruption {
+            msg: format!(
+                "backup {what} length {declared} exceeds the frame limit of {MAX_FRAME_LEN} bytes"
+            ),
+        }),
+    }
+}
+
+pub(crate) fn read_entry<R: std::io::Read>(r: &mut R) -> Result<ReadEntry, NookError> {
+    let key_len = read_frame_len(r, "key")?;
     if key_len == 0 {
         return Ok(ReadEntry::Sentinel);
     }
     let mut key = vec![0u8; key_len];
     read_exact_or_truncated(r, &mut key)?;
-    let mut vl = [0u8; 4];
-    read_exact_or_truncated(r, &mut vl)?;
-    let value_len = u32::from_be_bytes(vl) as usize;
+    let value_len = read_frame_len(r, "value")?;
     let mut value = vec![0u8; value_len];
     read_exact_or_truncated(r, &mut value)?;
     Ok(ReadEntry::Entry { key, value })
@@ -208,21 +245,21 @@ impl<R: std::io::Read> CrcReader<R> {
             crc: crc32fast::Hasher::new(),
         }
     }
-    pub(crate) fn finish_and_verify(mut self) -> Result<(), crate::error::NookError> {
+    pub(crate) fn finish_and_verify(mut self) -> Result<(), NookError> {
         let mut footer = [0u8; 4];
         // Read the footer DIRECTLY from inner (do NOT update CRC with the footer itself).
         self.inner
             .read_exact(&mut footer)
             .map_err(|e| match e.kind() {
-                std::io::ErrorKind::UnexpectedEof => crate::error::NookError::Corruption {
+                std::io::ErrorKind::UnexpectedEof => NookError::Corruption {
                     msg: "truncated backup stream".into(),
                 },
-                _ => crate::error::NookError::from(e),
+                _ => NookError::from(e),
             })?;
         let expected = u32::from_be_bytes(footer);
         let actual = self.crc.finalize();
         if expected != actual {
-            return Err(crate::error::NookError::Corruption {
+            return Err(NookError::Corruption {
                 msg: "backup checksum mismatch".into(),
             });
         }
@@ -237,12 +274,6 @@ impl<R: std::io::Read> std::io::Read for CrcReader<R> {
         Ok(n)
     }
 }
-
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use crate::database::Database;
-use crate::error::NookError;
 
 /// Statistics returned by a successful [`write_backup`] call.
 #[derive(Debug, Clone, Copy, Default)]
@@ -297,7 +328,7 @@ pub fn write_backup<W: std::io::Write>(
         created_ms,
         schema_hash,
         redb_marker: REDB_MARKER,
-        entry_count_hint: entries.len() as u64,
+        entry_count_hint: u64::try_from(entries.len()).unwrap_or(u64::MAX),
     };
     header.write_to(&mut crc).map_err(NookError::from)?;
     for (k, v) in &entries {
@@ -307,8 +338,8 @@ pub fn write_backup<W: std::io::Write>(
     crc.finish().map_err(NookError::from)?;
 
     Ok(BackupStats {
-        entry_count: entries.len() as u64,
-        bytes_written: counting.count as u64,
+        entry_count: u64::try_from(entries.len()).unwrap_or(u64::MAX),
+        bytes_written: u64::try_from(counting.count).unwrap_or(u64::MAX),
     })
 }
 
@@ -333,6 +364,17 @@ impl<W: std::io::Write> std::io::Write for CountingWriter<'_, W> {
 /// Validates magic, format version, and CRC32 footer. Schema-hash and
 /// overwrite checks are applied before any data is written; the redb
 /// write transaction is atomic (rolled back on any failure).
+///
+/// The schema-hash check runs only when both the backup header and
+/// `opts.current_schema_hash` carry a hash (and `skip_schema_check` is
+/// off). A backup written without a schema hash, or a restore into a
+/// database without a registered schema, is accepted without a schema
+/// comparison.
+///
+/// The commit dispatches a [`crate::ChangeOp::Reset`] change for every
+/// collection whose contents the restore replaced (collections in the
+/// backup plus, when overwriting, collections that were cleared), so live
+/// queries on those collections recompute.
 ///
 /// # Errors
 ///
@@ -380,8 +422,15 @@ pub fn read_backup<R: std::io::Read>(
             // are indexed; drop them so the next `sync_indexes` rebuilds.
             tx.clear_index_table()?;
         }
+        let mut restored: BTreeSet<&str> = BTreeSet::new();
         for (k, v) in &entries {
             tx.put_raw(k, v)?;
+            if let Some(c) = collection_of_composite(k) {
+                restored.insert(c);
+            }
+        }
+        for c in restored {
+            tx.record_reset(c);
         }
         Ok(())
     })?;
@@ -407,14 +456,13 @@ impl<R: std::io::Read> std::io::Read for CountingReader<'_, R> {
     }
 }
 
-use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write as _};
-
 /// Writes a backup to `path` atomically: first to `<path>.tmp`, then
-/// fsync, then rename.
+/// fsync, then rename, then (where the platform supports it) fsync of the
+/// parent directory so the rename itself is durable.
 ///
 /// On success the original `path` contains the complete backup and no
-/// leftover `.tmp` file remains.
+/// leftover `.tmp` file remains. On failure the `.tmp` file is removed and
+/// any previous file at `path` is left untouched.
 ///
 /// # Errors
 ///
@@ -429,19 +477,58 @@ pub fn backup_to_path(
         || "tmp".to_string(),
         |e| format!("{}.tmp", e.to_string_lossy()),
     ));
-    let stats = {
-        let file = File::create(&tmp_path).map_err(NookError::from)?;
-        let mut bw = BufWriter::new(file);
-        let stats = write_backup(db, &mut bw, schema_hash)?;
-        let mut file = bw
-            .into_inner()
-            .map_err(|e| NookError::from(std::io::Error::other(format!("flush tmp: {e}"))))?;
-        file.flush().map_err(NookError::from)?;
-        file.sync_all().map_err(NookError::from)?;
-        stats
+    let file = File::create(&tmp_path).map_err(NookError::from)?;
+    let written = write_tmp_file(db, file, schema_hash).and_then(|stats| {
+        fs::rename(&tmp_path, path)
+            .map(|()| stats)
+            .map_err(NookError::from)
+    });
+    let stats = match written {
+        Ok(stats) => stats,
+        Err(e) => {
+            // Best effort: the original error is the one worth reporting.
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
+        }
     };
-    fs::rename(&tmp_path, path).map_err(NookError::from)?;
+    sync_parent_dir(path)?;
     Ok(stats)
+}
+
+/// Streams the backup into `file`, then flushes and fsyncs it.
+fn write_tmp_file(
+    db: &Database,
+    file: File,
+    schema_hash: Option<[u8; 32]>,
+) -> Result<BackupStats, NookError> {
+    let mut bw = BufWriter::new(file);
+    let stats = write_backup(db, &mut bw, schema_hash)?;
+    let mut file = bw
+        .into_inner()
+        .map_err(|e| NookError::from(std::io::Error::other(format!("flush tmp: {e}"))))?;
+    file.flush().map_err(NookError::from)?;
+    file.sync_all().map_err(NookError::from)?;
+    Ok(stats)
+}
+
+/// Fsyncs the directory containing `path` so a completed rename survives a
+/// crash. Windows cannot open a directory as a file for syncing; there the
+/// rename's durability is left to the filesystem.
+#[cfg(not(windows))]
+fn sync_parent_dir(path: &Path) -> Result<(), NookError> {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .map_err(NookError::from)
+}
+
+#[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)]
+const fn sync_parent_dir(_path: &Path) -> Result<(), NookError> {
+    Ok(())
 }
 
 /// Reads a backup file at `path` and restores it into `db` per `opts`.
@@ -578,6 +665,36 @@ mod tests {
     }
 
     #[test]
+    fn oversized_key_or_value_length_is_rejected_before_allocating() {
+        let too_big = u32::try_from(MAX_FRAME_LEN + 1).unwrap().to_be_bytes();
+        // Oversized key length: rejected straight after the length field.
+        let err = read_entry(&mut too_big.as_slice()).unwrap_err();
+        assert!(
+            matches!(&err, NookError::Corruption { msg } if msg.contains("key length")),
+            "{err:?}"
+        );
+        // Valid key, oversized value length.
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1u32.to_be_bytes());
+        buf.push(b'k');
+        buf.extend_from_slice(&u32::MAX.to_be_bytes());
+        let err = read_entry(&mut buf.as_slice()).unwrap_err();
+        assert!(
+            matches!(&err, NookError::Corruption { msg } if msg.contains("value length")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn frame_at_the_limit_is_accepted_by_the_length_check() {
+        let at_limit = u32::try_from(MAX_FRAME_LEN).unwrap().to_be_bytes();
+        assert_eq!(
+            read_frame_len(&mut at_limit.as_slice(), "key").unwrap(),
+            MAX_FRAME_LEN
+        );
+    }
+
+    #[test]
     fn entry_empty_value_roundtrip() {
         let mut buf = Vec::new();
         write_entry(&mut buf, b"k", b"").unwrap();
@@ -658,7 +775,7 @@ mod tests {
                     created_ms: 1,
                     schema_hash: None,
                     redb_marker: REDB_MARKER,
-                    entry_count_hint: entries.len() as u64,
+                    entry_count_hint: u64::try_from(entries.len()).unwrap(),
                 }.write_to(&mut w).unwrap();
                 for (k, v) in &entries {
                     write_entry(&mut w, k, v).unwrap();

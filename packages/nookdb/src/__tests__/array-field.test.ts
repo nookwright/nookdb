@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { open } from '../index.js';
+import { NookSchemaError } from '../errors.js';
 import { s, toDescriptor } from '../schema/s.js';
 
 const schema = {
@@ -60,6 +61,29 @@ describe('s.array', () => {
     }
   });
 
+  it('validates each item against the item constraints (s.array(s.enum(...)))', async () => {
+    const enumSchema = {
+      posts: s.collection({
+        id: s.id(),
+        tags: s.array(s.enum(['a', 'b'])),
+      }),
+    };
+    const { path, dir } = freshDb();
+    const db = await open(path, { schema: enumSchema });
+    try {
+      await db.posts.insert({ tags: ['a', 'b', 'a'] });
+      expect(await db.posts.find()).toHaveLength(1);
+      await expect(db.posts.insert({ tags: ['a', 'z' as 'a'] })).rejects.toThrow(
+        NookSchemaError,
+      );
+      await expect(db.posts.insert({ tags: ['a', 'z' as 'a'] })).rejects.toThrow(/tags\[1\]/);
+      expect(await db.posts.find()).toHaveLength(1);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('infers tags: string[] at the TS type level', () => {
     type NoteDoc = typeof schema.notes.$type;
     expectTypeOf<NoteDoc['tags']>().toEqualTypeOf<string[]>();
@@ -67,9 +91,7 @@ describe('s.array', () => {
 
   it('emits the descriptor with nested items', () => {
     // Type the parsed shape so the `.find` callback below is not on `any`
-    // (matches the ESLint flat-config rules for this package; see also the
-    // pre-existing pattern in string-chains.test.ts which the M5c cleanup
-    // pass will tighten).
+    // (matches the ESLint flat-config rules for this package).
     interface DescField {
       name: string;
       type: string;

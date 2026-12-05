@@ -5,7 +5,7 @@ use crate::error::NookError;
 use crate::schema::ir::{CollectionIr, FieldIr, FieldType};
 
 /// Validates `doc` against `c`. The Rust core is the sole authority
-/// (PRD §3); TS has already applied id/defaults before this runs.
+/// for document validation; TS has already applied id/defaults before this runs.
 ///
 /// # Errors
 /// Returns `NookError::Schema` on any type mismatch, constraint
@@ -47,23 +47,18 @@ pub fn validate_document(c: &CollectionIr, doc: &Value) -> Result<(), NookError>
 }
 
 fn check_field(f: &FieldIr, v: &Value) -> Result<(), NookError> {
-    check_value(&f.ty, f, v, &f.name)
+    check_value(f, v, &f.name)
 }
 
-/// Recursive value checker. Carries the original [`FieldIr`] for constraint
-/// access (min/max/email/regex/variants) and a slash/index-tagged `path`
-/// for human-readable error messages on nested values.
-///
-/// Per-item constraints on inner array types are out of scope for M5c: the
-/// `s.array(s.string())` surface attaches `min/.max/.regex/.email` only to
-/// the outer field, so the inner recursion intentionally reuses the same
-/// `FieldIr` constraint slots (they are no-ops on the inner type for the
-/// shapes the JS surface can produce — `s.array(s.string().min(1))` is not
-/// yet on the TS API).
-fn check_value(ty: &FieldType, f: &FieldIr, v: &Value, path: &str) -> Result<(), NookError> {
+/// Recursive value checker. `f` supplies both the type and the constraints
+/// (min/max/int/email/regex/variants) for `v`; for arrays each item is
+/// checked against the item descriptor `f.items`, so item constraints are
+/// independent of the outer field's. `path` is an index-tagged name used in
+/// error messages (e.g. `tags[2]`, `matrix[1][0]`).
+fn check_value(f: &FieldIr, v: &Value, path: &str) -> Result<(), NookError> {
     let bad = |m: String| NookError::Schema { msg: m };
 
-    match ty {
+    match &f.ty {
         FieldType::Id | FieldType::String => {
             let s = v
                 .as_str()
@@ -75,7 +70,7 @@ fn check_value(ty: &FieldType, f: &FieldIr, v: &Value, path: &str) -> Result<(),
             // are clamped to u32::MAX, which will correctly fail any sane max bound.
             //
             // CONTRACT: length is measured in Unicode scalar values (Rust `char`s).
-            // This is the authoritative definition (PRD §3 — the Rust core is the sole
+            // This is the authoritative definition (the Rust core is the sole
             // validation authority). It may differ from a JS schema author's UTF-16
             // `String.length` (and from grapheme-cluster intuition) for astral/combining
             // characters; the Rust scalar count is canonical by fiat, not a bug.
@@ -88,9 +83,7 @@ fn check_value(ty: &FieldType, f: &FieldIr, v: &Value, path: &str) -> Result<(),
             if f.email && !s.contains('@') {
                 return Err(bad(format!("field {path:?} must be an email")));
             }
-            if let Some(re_src) = &f.regex {
-                let re = regex::Regex::new(re_src)
-                    .map_err(|e| bad(format!("field {path:?} has invalid regex pattern: {e}")))?;
+            if let Some(re) = &f.compiled_regex {
                 if !re.is_match(s) {
                     return Err(bad(format!("field {path:?} does not match pattern")));
                 }
@@ -102,7 +95,7 @@ fn check_value(ty: &FieldType, f: &FieldIr, v: &Value, path: &str) -> Result<(),
                 .ok_or_else(|| bad(format!("field {path:?} must be a number")))?;
             // For |n| >= 2^53, f64 cannot represent a fractional part, so `fract()` is
             // always 0.0 and such values pass the integer check. This is inherent to
-            // JSON's f64 number model (serde_json default features) and out of M2 scope;
+            // JSON's f64 number model (serde_json default features) and out of scope here;
             // `max` is the intended guard for out-of-range magnitudes. NaN/Infinity are
             // unreachable here — serde_json rejects them at parse time.
             if f.int && n.fract() != 0.0 {
@@ -131,12 +124,23 @@ fn check_value(ty: &FieldType, f: &FieldIr, v: &Value, path: &str) -> Result<(),
                 return Err(bad(format!("field {path:?} must be an ISO date string")));
             }
         }
-        FieldType::Array(item_ty) => {
+        FieldType::Array(_) => {
             let arr = v
                 .as_array()
                 .ok_or_else(|| bad(format!("field {path:?} must be an array")))?;
-            for (i, item) in arr.iter().enumerate() {
-                check_value(item_ty, f, item, &format!("{path}[{i}]"))?;
+            // `items` is always set for array fields compiled by `SchemaIr`.
+            let Some(item) = f.items.as_deref() else {
+                return Err(bad(format!("field {path:?} has no item descriptor")));
+            };
+            for (i, value) in arr.iter().enumerate() {
+                let item_path = format!("{path}[{i}]");
+                if value.is_null() {
+                    if !item.nullable {
+                        return Err(bad(format!("field {item_path:?} is not nullable")));
+                    }
+                    continue;
+                }
+                check_value(item, value, &item_path)?;
             }
         }
     }
@@ -249,5 +253,79 @@ mod tests {
         let c = ir.collection("c").unwrap();
         validate_document(c, &json!({"id":"x","matrix":[[1.0, 2.0],[3.0]]})).unwrap();
         assert!(validate_document(c, &json!({"id":"x","matrix":[["not-a-number"]]})).is_err());
+    }
+    fn one_field(field_json: &str) -> SchemaIr {
+        SchemaIr::compile(&format!(
+            r#"{{"c":{{"idField":"id","fields":[{{"name":"id","type":"id"}},{field_json}],"indexes":[]}}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn array_of_enum_validates_each_item_against_item_variants() {
+        let ir = one_field(
+            r#"{"name":"tags","type":"array","items":{"name":"__item__","type":"enum","variants":["a","b"]}}"#,
+        );
+        let c = ir.collection("c").unwrap();
+        validate_document(c, &json!({"id":"x","tags":["a","b","a"]})).unwrap();
+        let e = validate_document(c, &json!({"id":"x","tags":["a","z"]})).unwrap_err();
+        assert!(e.to_string().contains("tags[1]"), "got: {e}");
+    }
+
+    #[test]
+    fn array_item_string_length_is_checked_per_item_not_on_outer_bounds() {
+        // Item min/max bound the length of each string in the array.
+        let ir = one_field(
+            r#"{"name":"tags","type":"array","items":{"type":"string","min":2,"max":3}}"#,
+        );
+        let c = ir.collection("c").unwrap();
+        validate_document(c, &json!({"id":"x","tags":["ab","abc"]})).unwrap();
+        let e = validate_document(c, &json!({"id":"x","tags":["ab","a"]})).unwrap_err();
+        assert!(e.to_string().contains("tags[1]"), "got: {e}");
+        assert!(validate_document(c, &json!({"id":"x","tags":["abcd"]})).is_err());
+    }
+
+    #[test]
+    fn array_item_int_regex_and_nullable_are_enforced() {
+        let ir = one_field(r#"{"name":"n","type":"array","items":{"type":"number","int":true}}"#);
+        let c = ir.collection("c").unwrap();
+        validate_document(c, &json!({"id":"x","n":[1,2]})).unwrap();
+        assert!(validate_document(c, &json!({"id":"x","n":[1.5]})).is_err());
+        assert!(validate_document(c, &json!({"id":"x","n":[null]})).is_err());
+
+        let ir =
+            one_field(r#"{"name":"n","type":"array","items":{"type":"number","nullable":true}}"#);
+        let c = ir.collection("c").unwrap();
+        validate_document(c, &json!({"id":"x","n":[1, null]})).unwrap();
+
+        let ir = one_field(
+            r#"{"name":"s","type":"array","items":{"type":"string","regex":"^[a-z]+$"}}"#,
+        );
+        let c = ir.collection("c").unwrap();
+        validate_document(c, &json!({"id":"x","s":["ok"]})).unwrap();
+        let e = validate_document(c, &json!({"id":"x","s":["ok","NO"]})).unwrap_err();
+        assert!(e.to_string().contains("s[1]"), "got: {e}");
+    }
+
+    #[test]
+    fn outer_constraints_are_not_applied_to_items() {
+        // An outer regex/variants on the array field itself must not leak
+        // onto the items (the items carry their own descriptor).
+        let ir = one_field(
+            r#"{"name":"tags","type":"array","variants":["zzz"],"items":{"type":"enum","variants":["a"]}}"#,
+        );
+        let c = ir.collection("c").unwrap();
+        validate_document(c, &json!({"id":"x","tags":["a"]})).unwrap();
+    }
+
+    #[test]
+    fn nested_array_item_constraints_apply_at_each_level() {
+        let ir = one_field(
+            r#"{"name":"m","type":"array","items":{"type":"array","items":{"type":"enum","variants":["x","y"]}}}"#,
+        );
+        let c = ir.collection("c").unwrap();
+        validate_document(c, &json!({"id":"x","m":[["x"],["y","x"],[]]})).unwrap();
+        let e = validate_document(c, &json!({"id":"x","m":[["x"],["y","q"]]})).unwrap_err();
+        assert!(e.to_string().contains("m[1][1]"), "got: {e}");
     }
 }
