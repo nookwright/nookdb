@@ -14,14 +14,26 @@
 export { s, toDescriptor } from './schema/s.js';
 export type { AnyBuilder, DocOf } from './schema/s.js';
 export { assertCollectionNamesAllowed, RESERVED_COLLECTION_NAMES } from './database.js';
-export type { SchemaDatabase, SchemaShape, TxCollection, TxProxy } from './database.js';
-export { idFieldOf } from './collection.js';
+export type {
+  Migration,
+  MigrationStatus,
+  SchemaDatabase,
+  SchemaShape,
+  TxCollection,
+  TxProxy,
+} from './database.js';
+export { idFieldOf, serializeUpdate } from './collection.js';
 export type {
   Collection,
   CollectionBuilderLike,
   InsertDoc,
   QueryOptions,
   SortKey,
+  UpdateOperator,
+  UpdateOperators,
+  UpdateOps,
+  UpdatePatch,
+  UpsertResult,
 } from './collection.js';
 export { LiveQuery } from './live.js';
 export type { LiveNative } from './live.js';

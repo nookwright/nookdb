@@ -11,7 +11,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { open, type SchemaShape } from 'nookdb';
+import { open, type Migration, type SchemaShape } from 'nookdb';
 import { Host, type ServerTransport } from './host.js';
 import {
   allowCollections,
@@ -34,6 +34,12 @@ export interface OpenHostOptions<TSchema extends SchemaShape> {
    * `Authorizer`, or `new PermissiveAuthorizer()` to allow everything.
    */
   authorizer?: Authorizer;
+  /**
+   * Migrations to run when the database opens, as for `open(path,
+   * { schema, migrations })`. If one fails, `openHost` rejects with
+   * `NookMigrationError`.
+   */
+  migrations?: readonly Migration<TSchema>[];
 }
 
 export interface HostHandle {
@@ -158,7 +164,10 @@ export async function openHost<TSchema extends SchemaShape>(
   path: string,
   options: OpenHostOptions<TSchema>,
 ): Promise<HostHandle> {
-  const db = await open(path, { schema: options.schema });
+  const db = await open(path, {
+    schema: options.schema,
+    ...(options.migrations === undefined ? {} : { migrations: options.migrations }),
+  });
   let authorizer = options.authorizer;
   if (authorizer === undefined) {
     console.warn(

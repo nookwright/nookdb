@@ -1,6 +1,6 @@
 ---
 title: Queries
-description: find, findOne, count, update, delete, filter operators, sort, limit and offset.
+description: find, findOne, count, insert, update, upsert, delete, filter and update operators, sort, limit and offset.
 ---
 
 After [opening a database with a schema](/quick-start/), every collection exposes a typed query API.
@@ -13,13 +13,14 @@ await db.users.find({ role: 'admin' });                 // the ones that match
 await db.users.findOne({ email: 'ali@example.com' });   // first match, or null
 await db.users.count({ role: 'admin' });                // number
 await db.users.insert({ email: 'ali@example.com' });    // id and defaults filled in
-await db.users.update({ role: 'user' }, { role: 'admin' }); // returns how many changed
+await db.users.update({ role: 'user' }, { role: 'admin' }); // returns how many matched
+await db.users.upsert({ id: 'u1', email: 'ali@example.com' }); // 'inserted' or 'replaced'
 await db.users.delete({ role: 'user' });                // returns how many were removed
 ```
 
-Each method's result type is inferred from the schema: `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, `insert()` returns nothing, and `count()`, `update()` and `delete()` return a `number`.
+Each method's result type is inferred from the schema: `find()` returns `Doc[]`, `findOne()` returns `Doc | null`, `insert()` returns nothing, `upsert()` returns `'inserted' | 'replaced'`, and `count()`, `update()` and `delete()` return a `number`.
 
-`insert()` rejects a document that does not fit the schema, including one with a field the schema does not declare, with a `NookSchemaError`. Inserting a document whose id already exists rejects with a `NookConflictError`; use `update()` to change a stored document.
+`insert()` rejects a document that does not fit the schema, including one with a field the schema does not declare, with a `NookSchemaError`. Inserting a document whose id already exists rejects with a `NookConflictError`; use `update()` or `upsert()` to change a stored document.
 
 ## Filters
 
@@ -77,12 +78,49 @@ Use the array form when you sort by several fields and one of their names looks 
 ## Update
 
 ```ts
-const changed = await db.users.update({ role: 'user' }, { role: 'admin' });
+const matched = await db.users.update({ role: 'user' }, { role: 'admin' });
 ```
 
-`update` applies a shallow patch, `{ ...doc, ...patch }`, to **every** document that matches the filter and returns how many it changed. The whole update is one transaction: if any patched document fails validation, none of them change.
+`update(filter, ops)` changes **every** document that matches the filter and returns how many matched. The whole update is one write transaction in the core: each changed document is validated against the schema and its indexes are updated, and if any document fails (invalid result, unique conflict), none of them change.
 
-The patch cannot change a document's id; that throws a `NookSchemaError`. There are no `$set` / `$inc` style operators.
+`ops` is either a plain patch or an object of operators:
+
+```ts
+await db.users.update({ id }, { role: 'admin' });                 // plain patch = $set
+await db.users.update({ id }, { $set: { role: 'admin' } });       // set fields
+await db.users.update({ id }, { $unset: { nickname: true } });    // remove optional fields
+await db.users.update({ id }, { $inc: { logins: 1 } });           // add to number fields
+await db.posts.update({ id }, { $push: { tags: 'rust' } });       // append to array fields
+await db.posts.update({ id }, { $push: { tags: { $each: ['a', 'b'] } } });
+await db.posts.update({ id }, { $pull: { tags: 'draft' } });      // remove every equal element
+await db.users.update({ id }, { $set: { role: 'admin' }, $inc: { logins: 1 } }); // several at once
+```
+
+| Operator | Fields it accepts | Effect |
+| --- | --- | --- |
+| `$set` | any | Sets each field to the given value. |
+| `$unset` | optional fields | Removes each field (`{ field: true }`). |
+| `$inc` | number fields | Adds the amount; a missing field counts as 0. |
+| `$push` | array fields | Appends one element, or every element of `{ $each: [...] }`; creates the array when missing. |
+| `$pull` | array fields | Removes every element equal to the given value. |
+
+The types follow the schema: `$inc` only accepts number fields, `$push` and `$pull` only array fields with their element type, `$unset` only optional fields. In a plain patch, setting an optional field to `undefined` removes it.
+
+Rules:
+
+- Use either a plain patch or operators. An object that mixes both, an unknown operator, or a field named twice rejects with `NookInvalidArgError`.
+- Field names are top-level schema fields. Dotted paths such as `'address.city'` are rejected with `NookInvalidArgError`: the schema has no nested object fields, so set the whole field instead.
+- The id field cannot change: `$set` may repeat a document's id, but a different value, or any other operator on the id, rejects with `NookSchemaError`.
+- A document the update leaves exactly as it was is counted but not rewritten, so it triggers no live-query update.
+
+## Upsert
+
+```ts
+const result = await db.users.upsert({ id: 'u1', email: 'ali@example.com', role: 'admin' });
+// 'inserted' the first time, 'replaced' after that
+```
+
+`upsert(doc)` inserts the document if no document has its id, and otherwise replaces the stored document **as a whole** (fields missing from `doc` are gone afterwards). Defaults are filled first, so a document without an id always gets a fresh one and is inserted. It is validated and indexed like `insert`, in one write transaction, and rejects with `NookConflictError` on a unique-index conflict.
 
 ## Transactions
 
@@ -95,7 +133,7 @@ await db.transaction(async (tx) => {
 }); // commits when the callback returns, rolls back if it throws
 ```
 
-Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update` and `delete`. The read methods take the same filter and `sort` / `limit` / `offset` options as outside a transaction, and they see the transaction's own writes made so far; `delete` returns the number of documents it removed. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
+Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update`, `upsert` and `delete`. The read methods take the same filter and `sort` / `limit` / `offset` options as outside a transaction, and they see the transaction's own writes made so far; `delete` and `update` return how many documents they removed or matched, and `upsert` whether it inserted or replaced, all as seen by the transaction. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
 
 `db.transaction` works where the database was opened with `open()`. It is not available through the [Electron bridge](/guides/electron-bridge/#what-a-renderer-cannot-do-yet) yet.
 

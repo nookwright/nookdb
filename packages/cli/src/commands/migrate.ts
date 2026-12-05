@@ -1,10 +1,18 @@
-import { open } from 'nookdb';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { open, type Migration, type SchemaShape } from 'nookdb';
 import type { Command } from 'commander';
 import { printLine } from '../render.js';
 
 export interface MigrateCmdCtx {
   stdout: NodeJS.WritableStream;
   stderr: NodeJS.WritableStream;
+}
+
+/** What a `--migrations <module>` file provides. */
+interface MigrationsModule {
+  schema: SchemaShape | undefined;
+  migrations: readonly Migration<SchemaShape>[];
 }
 
 function parseVersions(raw: string): number[] {
@@ -19,39 +27,116 @@ function parseVersions(raw: string): number[] {
   return out;
 }
 
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null;
+}
+
+/**
+ * Imports a migrations module: an ES module (or CommonJS file) exporting
+ * `migrations` (an array of `{ version, name?, up }`) and, for `run`, the
+ * `schema` the database is opened with. Both may also sit on the default
+ * export. Relative paths resolve against the current directory.
+ */
+async function loadMigrationsModule(file: string): Promise<MigrationsModule> {
+  const url = pathToFileURL(resolve(file)).href;
+  let mod: unknown;
+  try {
+    mod = await import(url);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`[invalid_arg] cannot load migrations module ${file}: ${reason}`);
+  }
+  let source: Record<string, unknown> = isRecord(mod) ? mod : {};
+  if (source.migrations === undefined && isRecord(source.default)) {
+    source = source.default;
+  }
+  if (!Array.isArray(source.migrations)) {
+    throw new Error(`[invalid_arg] ${file} must export \`migrations\` (an array)`);
+  }
+  return {
+    schema: isRecord(source.schema) ? (source.schema as SchemaShape) : undefined,
+    migrations: source.migrations as Migration<SchemaShape>[],
+  };
+}
+
 export function registerMigrateCommand(program: Command, ctx: MigrateCmdCtx): void {
-  const cmd = program.command('migrate').description('Manage the migration version ledger');
+  const out = { stdout: ctx.stdout, stderr: ctx.stderr };
+  const cmd = program
+    .command('migrate')
+    .description('Run migrations and inspect the migration ledger');
 
   cmd
     .command('status <db>')
-    .description('Show applied / pending migration ledger')
-    .action(async (db: string) => {
+    .description('Show the applied migration versions (and pending ones, given a module)')
+    .option('--migrations <module>', 'migrations module; also lists its pending versions')
+    .action(async (db: string, opts: { migrations?: string }) => {
+      const mod =
+        opts.migrations === undefined ? undefined : await loadMigrationsModule(opts.migrations);
       const handle = await open(db);
       try {
         const status = await handle.migrateStatus();
-        printLine({ stdout: ctx.stdout, stderr: ctx.stderr }, `current_version: ${status.currentVersion}`);
+        printLine(out, `current_version: ${status.currentVersion}`);
         const applied = await handle.migrateListApplied();
-        printLine({ stdout: ctx.stdout, stderr: ctx.stderr }, `applied:         [${applied.join(', ')}]`);
+        printLine(out, `applied:         [${applied.join(', ')}]`);
+        if (mod !== undefined) {
+          const versions = mod.migrations.map((m) => m.version).sort((a, b) => a - b);
+          const pending = await handle.migrateListPending(versions);
+          printLine(out, `pending:         [${pending.join(', ')}]`);
+        }
       } finally {
         handle.close();
       }
     });
 
-  cmd
-    .command('up <db>')
-    .description('Apply versions to the ledger (forward-only)')
-    .requiredOption('--versions <list>', 'comma-separated version numbers (e.g. 1,2,3)')
-    .action(async (db: string, opts: { versions: string }) => {
+  const runCmd = cmd
+    .command('run <db>')
+    .alias('up')
+    .description(
+      'Run the pending migrations of a module (--migrations), or record versions as applied without running code (--versions)',
+    )
+    .option('--migrations <module>', 'migrations module exporting `schema` and `migrations`')
+    .option('--versions <list>', 'comma-separated versions to record as applied (e.g. 1,2,3)');
+  runCmd.action(async (db: string, opts: { migrations?: string; versions?: string }) => {
+    if ((opts.migrations === undefined) === (opts.versions === undefined)) {
+      runCmd.error('error: pass exactly one of --migrations <module> or --versions <list>', {
+        code: 'commander.usage',
+        exitCode: 2,
+      });
+    }
+    if (opts.versions !== undefined) {
       const versions = parseVersions(opts.versions);
       const handle = await open(db);
       try {
         await handle.migrateRun(versions);
-        printLine(
-          { stdout: ctx.stdout, stderr: ctx.stderr },
-          `Migration ledger updated: ${versions.length} version(s) recorded.`,
-        );
+        printLine(out, `Migration ledger updated: ${versions.length} version(s) recorded.`);
       } finally {
         handle.close();
       }
-    });
+      return;
+    }
+    const file = opts.migrations ?? '';
+    const mod = await loadMigrationsModule(file);
+    if (mod.schema === undefined) {
+      throw new Error(`[invalid_arg] ${file} must export \`schema\` to run migrations`);
+    }
+    const before = await open(db);
+    let applied: number[];
+    try {
+      applied = await before.migrateListApplied();
+    } finally {
+      before.close();
+    }
+    const handle = await open(db, { schema: mod.schema, migrations: mod.migrations });
+    try {
+      const ran = (await handle.migrateListApplied()).filter((v) => !applied.includes(v));
+      printLine(
+        out,
+        ran.length === 0
+          ? 'No pending migrations.'
+          : `Ran ${ran.length} migration(s): ${ran.join(', ')}`,
+      );
+    } finally {
+      handle.close();
+    }
+  });
 }

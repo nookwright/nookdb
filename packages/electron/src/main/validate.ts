@@ -17,6 +17,8 @@ const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'findOne',
   'count',
   'delete',
+  'update',
+  'upsert',
 ]);
 
 export type ParsedRequest =
@@ -26,8 +28,10 @@ export type ParsedRequest =
       id: string;
       collection: string;
       op: QueryOp;
-      /** The document for `insert`, the filter for every other op. */
+      /** The document for `insert` / `upsert`, the filter for every other op. */
       payload: Record<string, unknown>;
+      /** The update operators (or plain patch) for `update`; otherwise undefined. */
+      update: Record<string, unknown> | undefined;
       options: QueryOptions | undefined;
     }
   | {
@@ -96,10 +100,26 @@ export function parseRequest(raw: unknown): ParsedRequest {
         const collection = str(raw, 'collection');
         const op = str(raw, 'op');
         if (!QUERY_OPS.has(op)) throw new Invalid(`unknown op '${op}'`);
+        if (op === 'update') {
+          const args = objectJson(raw, 'argsJson', 'the update arguments');
+          const filter = args.filter;
+          const update = args.ops;
+          if (!isRecord(filter)) throw new Invalid("the update's filter must be an object");
+          if (!isRecord(update)) throw new Invalid("the update's ops must be an object");
+          return {
+            kind: 'query',
+            id: reqId,
+            collection,
+            op,
+            payload: filter,
+            update,
+            options: optionsJson(raw),
+          };
+        }
         const payload = objectJson(
           raw,
           'argsJson',
-          op === 'insert' ? 'the document' : 'the filter',
+          op === 'insert' || op === 'upsert' ? 'the document' : 'the filter',
         );
         return {
           kind: 'query',
@@ -107,6 +127,7 @@ export function parseRequest(raw: unknown): ParsedRequest {
           collection,
           op: op as QueryOp,
           payload,
+          update: undefined,
           options: optionsJson(raw),
         };
       }

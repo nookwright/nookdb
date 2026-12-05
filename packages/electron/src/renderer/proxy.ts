@@ -1,10 +1,9 @@
 import {
   assertCollectionNamesAllowed,
-  idFieldOf,
   LiveQuery,
   type LiveNative,
-  mapNativeError,
   RESERVED_COLLECTION_NAMES,
+  serializeUpdate,
 } from 'nookdb/schema';
 import type {
   Collection,
@@ -12,6 +11,8 @@ import type {
   InsertDoc,
   QueryOptions,
   SchemaShape,
+  UpdateOps,
+  UpsertResult,
 } from 'nookdb/schema';
 
 import { rpc } from '../shared/rpc.js';
@@ -65,15 +66,16 @@ export function assertRemoteCollectionNamesAllowed(schema: SchemaShape): void {
  * app code (`db.users.find(...)`, `db.users.live(...).subscribe(...)`)
  * is byte-identical to its main-process form.
  *
- * Default-filling (UUID v7 + `.default()`) is currently NOT applied here
- * — `nookdb` does not export `applyDefaults`. The Rust core is the
- * authoritative validator and rejects missing required fields cleanly.
+ * Default-filling (UUID v7 + `.default()`) happens in the main process:
+ * the host runs `insert` / `upsert` through the main-process collection,
+ * which fills them before the Rust core validates the document.
  */
 export function makeRemoteCollection<TDoc>(
   dispatcher: RpcDispatcher,
   live: LiveNative,
   collName: string,
-  builder: CollectionBuilderLike<TDoc>,
+  // Only its type is used: it fixes `TDoc` for the returned collection.
+  _builder: CollectionBuilderLike<TDoc>,
 ): Collection<TDoc> {
   return {
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
@@ -91,43 +93,13 @@ export function makeRemoteCollection<TDoc>(
     async delete(filter: Record<string, unknown> = {}): Promise<number> {
       return rpc<number>(dispatcher, 'delete', collName, JSON.stringify(filter));
     },
-    async update(
-      filter: Record<string, unknown>,
-      patch: Partial<TDoc>,
-    ): Promise<number> {
-      // Renderer-side find + per-match delete+insert over the wire. Each
-      // delete and insert is atomic in the main process, but across
-      // several matched docs there is no atomicity guarantee: another
-      // renderer can observe intermediate state.
-      const idField = idFieldOf(builder);
-      const patchRecord = patch as Record<string, unknown>;
-      const matches = await rpc<Record<string, unknown>[]>(
-        dispatcher,
-        'find',
-        collName,
-        JSON.stringify(filter),
-      );
-      let count = 0;
-      for (const doc of matches) {
-        const idValue = doc[idField];
-        if (idValue === undefined || idValue === null) {
-          throw mapNativeError(
-            new Error(`[schema] matched document has no value for id field '${idField}'`),
-          );
-        }
-        if (idField in patchRecord && patchRecord[idField] !== idValue) {
-          throw mapNativeError(
-            new Error(
-              `[schema] cannot change id field '${idField}' in update (matched ${idField}=${String(idValue)})`,
-            ),
-          );
-        }
-        const merged = { ...doc, ...patchRecord };
-        await rpc<number>(dispatcher, 'delete', collName, JSON.stringify({ [idField]: idValue }));
-        await rpc<void>(dispatcher, 'insert', collName, JSON.stringify(merged));
-        count += 1;
-      }
-      return count;
+    async update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number> {
+      // One request: the main process applies it in a single transaction.
+      const argsJson = `{"filter":${JSON.stringify(filter)},"ops":${serializeUpdate(ops)}}`;
+      return rpc<number>(dispatcher, 'update', collName, argsJson);
+    },
+    async upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult> {
+      return rpc<UpsertResult>(dispatcher, 'upsert', collName, JSON.stringify(doc));
     },
     live(filter: Record<string, unknown> = {}, options?: QueryOptions): LiveQuery<TDoc> {
       return new LiveQuery<TDoc>(live, collName, filter, serialize(options));

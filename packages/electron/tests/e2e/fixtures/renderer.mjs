@@ -36,6 +36,18 @@ window.__nook = {
       return describe(err);
     }
   },
+  async updateAndUpsert() {
+    try {
+      await db.users.insert({ id: 'p1', role: 'user' });
+      const updated = await db.users.update({ id: 'p1' }, { $set: { role: 'admin' } });
+      const first = await db.users.upsert({ id: 'p2', role: 'admin' });
+      const second = await db.users.upsert({ id: 'p2', role: 'user' });
+      const rows = await db.users.find({}, { sort: { id: 'asc' } });
+      return { ok: true, updated, first, second, rows };
+    } catch (err) {
+      return describe(err);
+    }
+  },
   async findAdmins() {
     return db.users.find({ role: 'admin' });
   },

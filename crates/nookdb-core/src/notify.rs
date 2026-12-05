@@ -14,11 +14,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 /// What happened to one document (or a whole collection) in a committed
-/// transaction.
+/// transaction. New variants may be added in minor releases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChangeOp {
     Insert,
     Delete,
+    /// An existing document was rewritten in place (an `update` or the
+    /// replace branch of an `upsert`). `doc_id` is unchanged.
+    Update,
     /// Any document of the collection may have changed (bulk replace, e.g.
     /// a backup restore or an index rebuild). `doc_id` is empty; observers
     /// should treat the whole collection as changed.

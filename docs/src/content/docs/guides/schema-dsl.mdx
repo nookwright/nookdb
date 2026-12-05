@@ -32,7 +32,7 @@ const schema = {
 - `s.date()` — a date. Chain `.nullable()`, `.optional()`, `.default(...)`. Read [Dates](#dates) before you use one.
 - `s.enum([...] as const)` — string literal union. The literal types flow through to `$type`, not just `string`. Chain `.default(...)`.
 - `s.array(itemBuilder)` — homogeneous array of any primitive builder (string / number / boolean / date / enum / nested array).
-- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`. A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
+- `s.collection({...})` — wraps a field record into a collection. Chain `.index('field')` and `.uniqueIndex('field')`. A collection cannot be named after a database method (`close`, `transaction`, `backup`, `restore`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `migrateListPending`, `listCollectionNames`); `open()` rejects such a schema with a `NookSchemaError`.
 
 Every write is validated against the schema. A value that breaks a constraint, and any field the schema does not declare, is rejected with a `NookSchemaError`.
 
@@ -86,9 +86,9 @@ A document enters the index the next time it is written, so rewriting each one (
 
 - **A new optional field or a new collection** just works.
 - **A new required field** is missing from documents written before it existed. Reads return them as they are.
-- **A removed field** stays in the stored documents and still comes back on reads. Updating such a document fails with a `NookSchemaError` (unknown field) until you write it without that field.
+- **A removed field** stays in the stored documents and still comes back on reads. Updating such a document fails with a `NookSchemaError` (unknown field) until the field is gone: `update({}, { $unset: { oldField: true } } as never)` removes it (`$unset` accepts a field the schema no longer declares; the cast is needed because the field is not in the document type).
 
-The [migration ledger](/guides/migrations/) records which version numbers you have applied; it does not transform data. Do the rewrite in your own code and record the version when it is done.
+To rewrite stored documents when the schema changes, write a [migration](/guides/migrations/): it runs once per database, when `open` is called, in its own transaction.
 
 ## Type inference
 

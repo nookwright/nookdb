@@ -18,7 +18,7 @@
 
 import type { QueryOptions } from 'nookdb/schema';
 
-export type QueryOp = 'insert' | 'find' | 'findOne' | 'count' | 'delete';
+export type QueryOp = 'insert' | 'find' | 'findOne' | 'count' | 'delete' | 'update' | 'upsert';
 
 export type BridgeOpKind = QueryOp | 'subscribe';
 
@@ -26,27 +26,33 @@ export type BridgeOpKind = QueryOp | 'subscribe';
  * One renderer operation, as the host's `Authorizer` sees it. Every field
  * is already parsed and validated; nothing is a raw JSON string.
  *
- * | kind        | filter | doc | options    |
- * | ----------- | ------ | --- | ---------- |
- * | `insert`    |        | yes |            |
- * | `find`      | yes    |     | when given |
- * | `findOne`   | yes    |     | when given |
- * | `count`     | yes    |     | when given |
- * | `delete`    | yes    |     |            |
- * | `subscribe` | yes    |     | when given |
+ * | kind        | filter | doc | update | options    |
+ * | ----------- | ------ | --- | ------ | ---------- |
+ * | `insert`    |        | yes |        |            |
+ * | `upsert`    |        | yes |        |            |
+ * | `find`      | yes    |     |        | when given |
+ * | `findOne`   | yes    |     |        | when given |
+ * | `count`     | yes    |     |        | when given |
+ * | `delete`    | yes    |     |        |            |
+ * | `update`    | yes    |     | yes    |            |
+ * | `subscribe` | yes    |     |        | when given |
  *
- * A renderer `update(filter, patch)` reaches the host as a `find` followed
- * by one `delete` and one `insert` per matched document, so each step is
- * authorized on its own. Treat the objects as read-only: they are the
- * same objects the host goes on to execute.
+ * A renderer `update(filter, ops)` and `upsert(doc)` each reach the host as
+ * one operation and run atomically in the main process. Treat the objects
+ * as read-only: they are the same objects the host goes on to execute.
  */
 export interface BridgeOp {
   collection: string;
   kind: BridgeOpKind;
-  /** The query filter (`{}` matches everything). Absent for `insert`. */
+  /** The query filter (`{}` matches everything). Absent for `insert` and `upsert`. */
   filter?: Record<string, unknown>;
-  /** The document to insert. Present for `insert` only. */
+  /** The document to insert or upsert. Present for `insert` and `upsert` only. */
   doc?: Record<string, unknown>;
+  /**
+   * The update for `update`: operators (`{ $set: {...}, $inc: {...} }`) or
+   * a plain patch (shorthand for `$set`). Present for `update` only.
+   */
+  update?: Record<string, unknown>;
   /** Sort / limit / offset, when the renderer passed any. */
   options?: QueryOptions;
 }
@@ -65,6 +71,11 @@ export type Envelope =
       id: string;
       collection: string;
       op: QueryOp;
+      /**
+       * JSON object: the document for `insert` / `upsert`,
+       * `{ "filter": {...}, "ops": {...} }` for `update`, the filter for
+       * every other op.
+       */
       argsJson: string;
       optionsJson?: string | undefined;
     }

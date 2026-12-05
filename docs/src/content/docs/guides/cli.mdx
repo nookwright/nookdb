@@ -42,22 +42,47 @@ Options:
 - `--skip-schema-check` — skip the backup↔DB schema_hash validation.
 - `--create` — create `<db>` if it does not exist.
 
-### `nookdb migrate status <db>`
+### `nookdb migrate status <db> [--migrations <module>]`
 
 ```bash
-nookdb migrate status ./app.db
-# current_version: 3
-# applied:         [1, 2, 3]
+nookdb migrate status ./app.db --migrations ./migrations.mjs
+# current_version: 2
+# applied:         [1, 2]
+# pending:         [3]
 ```
 
-### `nookdb migrate up <db> --versions n,m,...`
+Without `--migrations` it prints only the applied versions.
+
+### `nookdb migrate run <db> --migrations <module>`
+
+Runs the pending migrations of a migrations module, exactly as `open(path, { schema, migrations })` does in the app, and prints the versions it ran. `up` is an alias of `run`.
 
 ```bash
-nookdb migrate up ./app.db --versions 1,2,3
+nookdb migrate run ./app.db --migrations ./migrations.mjs
+# Ran 1 migration(s): 3
+```
+
+The module exports `schema` and `migrations`, as named exports or on its default export. Relative paths resolve against the current directory. See [Migrations](/guides/migrations/) for the format.
+
+```js
+// migrations.mjs
+import { schema } from './schema.mjs';
+export { schema };
+export const migrations = [
+  { version: 1, up: async (tx) => { /* … */ } },
+];
+```
+
+If a migration fails, the command exits with `1` and names its version; migrations that ran before it stay applied.
+
+### `nookdb migrate run <db> --versions n,m,...`
+
+```bash
+nookdb migrate run ./app.db --versions 1,2,3
 # Migration ledger updated: 3 version(s) recorded.
 ```
 
-Forward-only. Already-applied versions are silently skipped.
+Records the versions as applied without running any code, for example to mark a database whose data already matches. Already-recorded versions are skipped. Pass either `--migrations` or `--versions`, not both.
 
 ### `nookdb inspect <db>`
 

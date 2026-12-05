@@ -18,10 +18,13 @@ export interface SenderInfo {
 /**
  * Per-operation access check for the @nookdb/electron bridge.
  *
- * The host calls `authorize(sender, op)` before every `insert`, `find`,
- * `findOne`, `count`, `delete` and `subscribe` a renderer sends, after the
- * request has been parsed and validated. `op` carries parsed objects (see
- * {@link BridgeOp}): `filter`, `doc` and `options`, never JSON strings.
+ * The host calls `authorize(sender, op)` before every `insert`, `upsert`,
+ * `find`, `findOne`, `count`, `delete`, `update` and `subscribe` a renderer
+ * sends, after the request has been parsed and validated. `op` carries
+ * parsed objects (see {@link BridgeOp}): `filter`, `doc`, `update` and
+ * `options`, never JSON strings. An `update` arrives as one operation with
+ * its `filter` and its `update` operators; an `upsert` carries the whole
+ * replacement document in `doc`.
  * Return (or resolve) `true` to allow; `false` makes the renderer's call
  * reject with `NookForbiddenError`. A thrown error is reported to the
  * renderer as a failed call. Cancelling a subscription is not authorized

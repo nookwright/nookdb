@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { open } from '../index.js';
 import { s } from '../schema/s.js';
 import { NookSchemaError } from '../errors.js';
-import { applyUpdateLoop, idFieldOf, type TxProxyForUpdate } from '../collection.js';
+import { idFieldOf } from '../collection.js';
 
 const schema = {
   people: s.collection({
@@ -83,22 +83,6 @@ describe('collections whose id field is not named `id`', () => {
       db.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('applyUpdateLoop refuses to delete when a matched doc has no id value', async () => {
-    const deletes: Record<string, unknown>[] = [];
-    const tx: TxProxyForUpdate<{ uid?: string; name: string }> = {
-      find: () => Promise.resolve([{ name: 'ghost' }]),
-      delete: (filter) => {
-        deletes.push(filter ?? {});
-        return Promise.resolve(1);
-      },
-      insert: () => Promise.resolve(),
-    };
-    await expect(applyUpdateLoop(tx, {}, { name: 'x' }, 'uid')).rejects.toBeInstanceOf(
-      NookSchemaError,
-    );
-    expect(deletes).toEqual([]);
   });
 
   it('infers the custom id field in the document type', () => {

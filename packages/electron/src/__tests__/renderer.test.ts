@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   NookClosedError,
+  NookConflictError,
   NookInvalidArgError,
   NookSchemaError,
   open,
@@ -113,6 +114,54 @@ describe('renderer update with a custom id field', () => {
         name: 'Ada',
         team: 'red',
       });
+    });
+  });
+});
+
+const countersSchema = {
+  counters: s
+    .collection({
+      id: s.id(),
+      name: s.string(),
+      n: s.number().int(),
+      tags: s.array(s.string()).optional(),
+    })
+    .uniqueIndex('name'),
+};
+
+describe('renderer update and upsert', () => {
+  it('sends update operators to the host as one request', async () => {
+    await withBridge(countersSchema, async (remote) => {
+      await remote.counters.insert({ id: 'a', name: 'a', n: 1 });
+      await remote.counters.insert({ id: 'b', name: 'b', n: 5 });
+      expect(await remote.counters.update({}, { $inc: { n: 1 }, $push: { tags: 'x' } })).toBe(2);
+      expect(await remote.counters.update({ id: 'a' }, { tags: undefined })).toBe(1);
+      expect(await remote.counters.find({}, { sort: { id: 'asc' } })).toEqual([
+        { id: 'a', name: 'a', n: 2 },
+        { id: 'b', name: 'b', n: 6, tags: ['x'] },
+      ]);
+    });
+  });
+
+  it('an update that conflicts on any document changes none of them', async () => {
+    await withBridge(countersSchema, async (remote) => {
+      await remote.counters.insert({ id: 'a', name: 'a', n: 1 });
+      await remote.counters.insert({ id: 'b', name: 'b', n: 1 });
+      await expect(remote.counters.update({}, { name: 'same' })).rejects.toBeInstanceOf(
+        NookConflictError,
+      );
+      expect((await remote.counters.find({}, { sort: { id: 'asc' } })).map((c) => c.name)).toEqual([
+        'a',
+        'b',
+      ]);
+    });
+  });
+
+  it('upsert inserts, then replaces', async () => {
+    await withBridge(countersSchema, async (remote) => {
+      expect(await remote.counters.upsert({ id: 'a', name: 'a', n: 1, tags: ['t'] })).toBe('inserted');
+      expect(await remote.counters.upsert({ id: 'a', name: 'a2', n: 2 })).toBe('replaced');
+      expect(await remote.counters.find()).toEqual([{ id: 'a', name: 'a2', n: 2 }]);
     });
   });
 });

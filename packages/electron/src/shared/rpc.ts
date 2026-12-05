@@ -1,5 +1,5 @@
 import { NookClosedError } from 'nookdb/schema';
-import type { Envelope, SerializedError, Transport } from './wire.js';
+import type { Envelope, QueryOp, SerializedError, Transport } from './wire.js';
 import { mapBridgeError, NookTimeoutError } from './errors.js';
 
 let nextId = 1;
@@ -217,7 +217,7 @@ export class RpcDispatcher {
  */
 export async function rpc<T>(
   d: RpcDispatcher,
-  op: 'insert' | 'find' | 'findOne' | 'count' | 'delete',
+  op: QueryOp,
   collection: string,
   argsJson: string,
   optionsJson?: string,

@@ -12,6 +12,9 @@ use crate::schema::ir::{CollectionIr, SchemaIr};
 use crate::schema::validate::validate_document;
 use crate::storage::{Entry, ReadTx, WriteTx};
 
+mod replace;
+pub use replace::UpsertOutcome;
+
 /// Field operators accepted inside a filter condition object.
 const SUPPORTED_OPERATORS: [&str; 8] = [
     "$ne", "$in", "$nin", "$gt", "$gte", "$lt", "$lte", "$exists",

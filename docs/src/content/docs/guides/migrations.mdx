@@ -1,41 +1,113 @@
 ---
 title: Migrations
-description: The version ledger, migrate status / up, and what's deferred.
+description: Change stored data as your schema evolves — migrations that run on open, the version ledger, and the CLI.
 ---
 
-nookdb's migration runner is a small version-tracking ledger. It records which integer versions have been applied; the full migration DSL (up/down/backfill) is deferred to a later release.
+A migration is a numbered piece of code that changes stored documents: fill a new field, rename a value, split a collection. You pass the list to `open`, and nookdb runs the ones the database has not run yet before it hands you the handle.
 
-## Programmatic API
+## Writing migrations
 
 ```ts
-import { open } from 'nookdb';
-const db = await open('./app.db', { schema });
+import { open, s, type Migration } from 'nookdb';
 
-const status = await db.migrateStatus();
-// { currentVersion: 0, appliedCount: 0 }
+const schema = {
+  users: s.collection({
+    id: s.id(),
+    email: s.string().email(),
+    role: s.enum(['admin', 'user'] as const).optional(),
+    logins: s.number().int().optional(),
+  }),
+};
 
-await db.migrateRun([1, 2, 3]);
-const applied = await db.migrateListApplied();
-// [1, 2, 3]
+const migrations: Migration<typeof schema>[] = [
+  {
+    version: 1,
+    name: 'default-role',
+    up: async (tx) => {
+      await tx.users.update({ role: { $exists: false } }, { $set: { role: 'user' } });
+    },
+  },
+  {
+    version: 2,
+    name: 'count-logins',
+    up: async (tx) => {
+      await tx.users.update({}, { $set: { logins: 0 } });
+    },
+  },
+];
+
+const db = await open('./app.db', { schema, migrations });
 ```
 
-`migrateRun` is idempotent — applying a version that is already recorded is a no-op. Versions are persisted in a dedicated `_meta` collection in the same DB file.
+- `version` is a positive integer, unique within the list. The order in the array does not matter: pending migrations run in ascending version order.
+- `name` is optional and only used in error messages.
+- `up(tx)` receives the same typed proxy as [`db.transaction`](/guides/queries/#transactions): `tx.users.find`, `findOne`, `count`, `insert`, `update`, `upsert` and `delete`. Reads see the migration's own writes.
+
+`open` opens the database with the schema, so a migration sees documents through the current schema. Write migrations that only use fields the schema still declares, and make a field `.optional()` while documents without it still exist.
+
+## How they run
+
+When the database opens, nookdb compares the list with the ledger of applied versions stored in the file:
+
+1. Versions already applied are skipped. Applied versions that are no longer in your list are ignored, so you can delete old migrations from the code once every install has run them.
+2. Each pending migration runs **in its own write transaction, together with its ledger record**. Its writes and the record that it ran commit at the same moment, or not at all.
+3. If `up` throws, or its writes fail at commit (a document that does not fit the schema, a unique conflict), that migration is rolled back completely. `open` closes the file and rejects with a `NookMigrationError` such as `migration 2 (count-logins) failed: …`, with the original error as `cause`. Migrations that completed before it stay applied, so after you fix the failing one the next `open` continues from there.
+
+Opening again with the same list runs nothing. Adding a migration with a higher version runs only that one.
+
+### Rules checked before anything runs
+
+`open` rejects with `NookMigrationError`, without creating or changing the file, when:
+
+- `migrations` is not an array, or an entry is not an object;
+- a `version` is not an integer from 1 to 2³²−1, or appears twice;
+- `up` is not a function, or `name` is not a string.
+
+It also rejects, after opening and before running anything, a pending version lower than the highest applied one: if version 5 has run, a new migration must be 6 or higher. Otherwise two installs could run the same migrations in different orders.
+
+## Inspecting the ledger
+
+```ts
+const status = await db.migrateStatus();
+// { currentVersion: 2, appliedCount: 2, pending: [] }
+
+await db.migrateListApplied();          // [1, 2]
+await db.migrateListPending();          // versions from the list passed to open that have not run
+await db.migrateListPending([1, 2, 3]); // [3]
+```
+
+`pending` is empty after a successful `open`: every pending migration has run by then.
+
+### Recording versions without running code
+
+```ts
+await db.migrateRun([1, 2]);
+```
+
+`migrateRun` marks versions as applied without running anything. Use it to baseline a database whose data already matches, for example one created before you started using migrations. Already-recorded versions are skipped, and the read-merge-write happens in one transaction, so concurrent calls cannot lose each other's versions. The ledger lives in an internal `_meta` collection in the same file.
 
 ## CLI
 
-```bash
-nookdb migrate status ./app.db
-# current_version: 0
-# applied:         []
+The CLI loads a module that exports `schema` and `migrations` (named exports, or on its default export):
 
-nookdb migrate up ./app.db --versions 1,2,3
-# Migration ledger updated: 3 version(s) recorded.
+```bash
+nookdb migrate status ./app.db --migrations ./migrations.mjs
+# current_version: 1
+# applied:         [1]
+# pending:         [2]
+
+nookdb migrate run ./app.db --migrations ./migrations.mjs
+# Ran 1 migration(s): 2
+
+nookdb migrate run ./app.db --versions 1,2   # record only, like migrateRun
 ```
 
-## Concurrency
+See the [CLI reference](/guides/cli/).
 
-`migrateRun` reads-merges-writes the ledger inside a single redb write transaction. Two concurrent `migrateRun` calls cannot lost-update each other.
+## In Electron
 
-## What's deferred
+`openHost(path, { schema, authorizer, migrations })` in `@nookdb/electron/main` runs migrations the same way before any window connects. Renderers cannot run migrations.
 
-The DSL form (`defineMigration({ version, up, down })` with backfill helpers) is not in this release. The Runner today is the version-tracker the full DSL will attach to without crate changes.
+## Down migrations
+
+There are no `down` steps. To undo a change, write a new migration with a higher version that reverses it, or restore a [backup](/guides/backup-restore/) taken before the upgrade.

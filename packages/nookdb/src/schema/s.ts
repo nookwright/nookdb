@@ -60,6 +60,12 @@ interface FieldState {
   regex?: string;
   variants?: string[];
   defaultVal?: unknown;
+  /**
+   * Item builder of an `array` field. Kept in the state (not only on the
+   * `ArrayBuilder` instance) so it survives `.optional()` / `.nullable()` /
+   * `.default()`, which return a plain `FieldBuilder`.
+   */
+  itemBuilder?: FieldBuilder<unknown, boolean, boolean>;
 }
 
 // ── Shared chainable builder methods ─────────────────────────────────────────
@@ -211,7 +217,7 @@ class ArrayBuilder<TItem extends FieldBuilder<unknown, boolean, boolean>>
   readonly _itemBuilder: TItem;
 
   constructor(itemBuilder: TItem) {
-    super({ type: 'array' });
+    super({ type: 'array', itemBuilder });
     this._itemBuilder = itemBuilder;
   }
 }
@@ -401,11 +407,8 @@ function emitFieldDescriptor(
   if (st.max !== undefined) raw.max = st.max;
   if (st.regex !== undefined) raw.regex = st.regex;
   if (st.variants !== undefined && st.variants.length > 0) raw.variants = st.variants;
-  if (st.type === 'array' && builder instanceof ArrayBuilder) {
-    raw.items = emitFieldDescriptor(
-      '__item__',
-      builder._itemBuilder as FieldBuilder<unknown, boolean, boolean>,
-    );
+  if (st.type === 'array' && st.itemBuilder !== undefined) {
+    raw.items = emitFieldDescriptor('__item__', st.itemBuilder);
   }
   return raw;
 }

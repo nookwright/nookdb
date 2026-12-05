@@ -102,6 +102,8 @@ interface CollectionHandle {
   findOne(filter: Record<string, unknown>, options?: QueryOptions): Promise<unknown>;
   count(filter: Record<string, unknown>, options?: QueryOptions): Promise<number>;
   delete(filter: Record<string, unknown>): Promise<number>;
+  update(filter: Record<string, unknown>, ops: Record<string, unknown>): Promise<number>;
+  upsert(doc: unknown): Promise<string>;
   live(filter: Record<string, unknown>, options?: QueryOptions): LiveQueryHandle;
 }
 
@@ -113,15 +115,23 @@ interface LiveQueryHandle {
   dispose(): void;
 }
 
+/** Ops whose payload is a document rather than a filter. */
+const DOC_OPS: ReadonlySet<BridgeOp['kind']> = new Set(['insert', 'upsert']);
+/** Ops that take sort / limit / offset. */
+const OPTION_OPS: ReadonlySet<BridgeOp['kind']> = new Set(['find', 'findOne', 'count', 'subscribe']);
+
 function bridgeOp(
   collection: string,
   kind: BridgeOp['kind'],
   payload: Record<string, unknown>,
   options: QueryOptions | undefined,
+  update?: Record<string, unknown>,
 ): BridgeOp {
-  const op: BridgeOp =
-    kind === 'insert' ? { collection, kind, doc: payload } : { collection, kind, filter: payload };
-  if (options !== undefined && kind !== 'insert' && kind !== 'delete') op.options = options;
+  const op: BridgeOp = DOC_OPS.has(kind)
+    ? { collection, kind, doc: payload }
+    : { collection, kind, filter: payload };
+  if (kind === 'update' && update !== undefined) op.update = update;
+  if (options !== undefined && OPTION_OPS.has(kind)) op.options = options;
   return op;
 }
 
@@ -260,7 +270,7 @@ export class Host<TSchema extends SchemaShape> {
   ): Promise<void> {
     try {
       const coll = this.#getCollection(req.collection);
-      const op = bridgeOp(req.collection, req.op, req.payload, req.options);
+      const op = bridgeOp(req.collection, req.op, req.payload, req.options, req.update);
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
           kind: 'forbidden',
@@ -268,7 +278,7 @@ export class Host<TSchema extends SchemaShape> {
         });
         return;
       }
-      const value = await this.#dispatch(coll, req.op, req.payload, req.options);
+      const value = await this.#dispatch(coll, req.op, req.payload, req.options, req.update);
       if (state.closed) return;
       state.transport.postMessage({ type: 'response', id: req.id, ok: true, value });
     } catch (err) {
@@ -375,6 +385,7 @@ export class Host<TSchema extends SchemaShape> {
     op: QueryOp,
     payload: Record<string, unknown>,
     options: QueryOptions | undefined,
+    update: Record<string, unknown> | undefined,
   ): Promise<unknown> {
     switch (op) {
       case 'insert':
@@ -388,6 +399,10 @@ export class Host<TSchema extends SchemaShape> {
         return coll.count(payload, options);
       case 'delete':
         return coll.delete(payload);
+      case 'update':
+        return coll.update(payload, update ?? {});
+      case 'upsert':
+        return coll.upsert(payload);
     }
   }
 

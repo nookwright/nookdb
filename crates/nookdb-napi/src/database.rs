@@ -9,7 +9,7 @@ use napi::bindgen_prelude::Buffer;
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi::Status;
 use napi_derive::napi;
-use nookdb_core::collection::Collection;
+use nookdb_core::collection::{Collection, UpsertOutcome};
 use nookdb_core::index::sync_indexes;
 use nookdb_core::live::{LiveEngine, SubId};
 use nookdb_core::migrate::{is_reserved_collection, Runner};
@@ -131,6 +131,40 @@ enum PendingOp {
         collection: String,
         filter_json: String,
     },
+    /// `tx.update(collection, filterJson, opsJson)` — operator update of
+    /// every match.
+    Update {
+        collection: String,
+        filter_json: String,
+        ops_json: String,
+    },
+    /// `tx.upsert(collection, docJson)` — insert or full replace.
+    Upsert {
+        collection: String,
+        doc_json: String,
+    },
+    /// Records a migration version in the ledger, committed together with
+    /// the transaction's other ops.
+    RecordMigration { version: u32 },
+}
+
+/// The result of the last op replayed by `replay_ops`.
+enum OpOutcome {
+    /// An op without a result (insert, ledger record), or no op at all.
+    None,
+    /// Documents removed or updated.
+    Count(usize),
+    /// What an upsert did.
+    Upsert(UpsertOutcome),
+}
+
+impl OpOutcome {
+    const fn count(&self) -> usize {
+        match self {
+            Self::Count(n) => *n,
+            Self::None | Self::Upsert(_) => 0,
+        }
+    }
 }
 
 /// One `(key, value)` pair returned from `listCollection`.
@@ -291,11 +325,7 @@ impl JsDatabase {
     #[napi]
     pub async fn insert(&self, collection: String, doc_json: String) -> napi::Result<()> {
         let (db, schema) = self.get_db_and_schema()?;
-        let doc: serde_json::Value = serde_json::from_str(&doc_json).map_err(|e| {
-            map_nook_error(NookError::Schema {
-                msg: format!("invalid document JSON: {e}"),
-            })
-        })?;
+        let doc = parse_doc(&doc_json).map_err(map_nook_error)?;
         tokio::task::spawn_blocking(move || {
             let c = Collection::new(&db, &schema, &collection)?;
             c.insert(&doc)
@@ -395,8 +425,53 @@ impl JsDatabase {
         Ok(clamp_count(n))
     }
 
+    /// Applies the update operators in `ops_json` (`$set`, `$unset`, `$inc`,
+    /// `$push`, `$pull`; a plain object means `$set`) to every document in
+    /// `collection` matching `filter_json`, atomically. Returns the number
+    /// of matching documents.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi]
+    pub async fn update(
+        &self,
+        collection: String,
+        filter_json: String,
+        ops_json: String,
+    ) -> napi::Result<u32> {
+        let (db, schema) = self.get_db_and_schema()?;
+        let filter = parse_filter(&filter_json)?;
+        let ops = parse_ops(&ops_json).map_err(map_nook_error)?;
+        let n = tokio::task::spawn_blocking(move || {
+            let c = Collection::new(&db, &schema, &collection)?;
+            c.update(&filter, &ops)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        Ok(clamp_count(n))
+    }
+
+    /// Inserts `doc_json` into `collection`, or replaces the stored
+    /// document with the same id. Returns `"inserted"` or `"replaced"`.
+    ///
+    /// Requires the database to have been opened via `openWithSchema`.
+    #[napi]
+    pub async fn upsert(&self, collection: String, doc_json: String) -> napi::Result<String> {
+        let (db, schema) = self.get_db_and_schema()?;
+        let doc = parse_doc(&doc_json).map_err(map_nook_error)?;
+        let outcome = tokio::task::spawn_blocking(move || {
+            let c = Collection::new(&db, &schema, &collection)?;
+            c.upsert(&doc)
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
+        Ok(outcome.as_str().to_string())
+    }
+
     /// Begins a buffered write transaction and returns a monotonic
-    /// `i64` handle. Subsequent `txInsert`/`txDeleteMany` ops are
+    /// `i64` handle. Subsequent `txInsert`/`txDeleteMany`/`txUpdate`/
+    /// `txUpsert`/`txRecordMigration` ops are
     /// buffered against this handle; `commitWriteTxn` replays them
     /// atomically inside a single `Database::write` closure.
     /// `rollbackWriteTxn` discards the buffer without writing.
@@ -494,36 +569,104 @@ impl JsDatabase {
             collection,
             filter_json,
         };
-        // Push and copy under one lock so the replayed buffer ends with
-        // exactly this op; the guard is released before any await.
-        let Some((db, schema, ops)) = self.with_open_txs(|_, txs| {
-            let state = txs.get_mut(&tx_handle).ok_or_else(unknown_tx_error)?;
-            state.ops.push(op.clone());
-            if !count.unwrap_or(true) {
-                return Ok(None);
-            }
-            Ok(Some((
-                state.db_arc.clone(),
-                state.schema.clone(),
-                state.ops.clone(),
-            )))
-        })?
-        else {
+        let Some((db, schema, ops)) = self.buffer_op(tx_handle, &op, count.unwrap_or(true))? else {
             return Ok(0);
         };
-        let pushed_len = ops.len();
-        let result = tokio::task::spawn_blocking(move || {
-            db.write_discard(|tx| replay_ops(&db, &schema, tx, &ops))
-        })
-        .await
-        .map_err(map_join_error)?;
-        match result {
-            Ok(n) => Ok(i64::try_from(n).unwrap_or(i64::MAX)),
-            Err(e) => {
-                self.unbuffer_last_op(tx_handle, pushed_len, &op);
-                Err(map_nook_error(e))
-            }
+        let outcome = self
+            .replay_speculatively(tx_handle, &op, db, schema, ops)
+            .await?;
+        Ok(i64::try_from(outcome.count()).unwrap_or(i64::MAX))
+    }
+
+    /// Buffers an `update` op against the in-flight write txn `txHandle`
+    /// and returns how many documents it matches, as seen by the
+    /// transaction so far (the buffered ops are replayed in a write
+    /// transaction that is then discarded). `count = false` skips the
+    /// replay and returns `0`, like `txDeleteMany`.
+    ///
+    /// If computing the count fails, the op is removed from the buffer
+    /// again before the error is returned.
+    ///
+    /// # Errors
+    ///
+    /// As `txDeleteMany`, plus the update's own `[invalid_arg]` /
+    /// `[schema]` / `[conflict]` errors.
+    #[napi(js_name = "txUpdate")]
+    pub async fn tx_update(
+        &self,
+        tx_handle: i64,
+        collection: String,
+        filter_json: String,
+        ops_json: String,
+        count: Option<bool>,
+    ) -> napi::Result<i64> {
+        let op = PendingOp::Update {
+            collection,
+            filter_json,
+            ops_json,
+        };
+        let Some((db, schema, ops)) = self.buffer_op(tx_handle, &op, count.unwrap_or(true))? else {
+            return Ok(0);
+        };
+        let outcome = self
+            .replay_speculatively(tx_handle, &op, db, schema, ops)
+            .await?;
+        Ok(i64::try_from(outcome.count()).unwrap_or(i64::MAX))
+    }
+
+    /// Buffers an `upsert` op against the in-flight write txn `txHandle`
+    /// and returns `"inserted"` or `"replaced"` as seen by the transaction
+    /// so far (a document written earlier in the transaction counts as
+    /// existing). The buffered ops are replayed in a write transaction that
+    /// is then discarded; on failure the op is removed from the buffer
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// As `txDeleteMany`, plus the upsert's own validation and
+    /// `[conflict]` errors.
+    #[napi(js_name = "txUpsert")]
+    pub async fn tx_upsert(
+        &self,
+        tx_handle: i64,
+        collection: String,
+        doc_json: String,
+    ) -> napi::Result<String> {
+        let op = PendingOp::Upsert {
+            collection,
+            doc_json,
+        };
+        let Some((db, schema, ops)) = self.buffer_op(tx_handle, &op, true)? else {
+            return Ok(UpsertOutcome::Inserted.as_str().to_string());
+        };
+        match self
+            .replay_speculatively(tx_handle, &op, db, schema, ops)
+            .await?
+        {
+            OpOutcome::Upsert(o) => Ok(o.as_str().to_string()),
+            OpOutcome::None | OpOutcome::Count(_) => Err(map_nook_error(NookError::Transaction {
+                msg: "upsert replay produced no outcome".to_string(),
+            })),
         }
+    }
+
+    /// Buffers a migration-ledger record for `version` against the
+    /// in-flight write txn `txHandle`. At commit it is written in the same
+    /// write transaction as the other buffered ops, so a migration's
+    /// writes and its ledger entry land (or roll back) together. The
+    /// commit fails with `[migration]` if `version` is already applied.
+    ///
+    /// # Errors
+    ///
+    /// Returns `[transaction]` with `unknown tx handle` if the handle is
+    /// unknown.
+    #[napi(js_name = "txRecordMigration")]
+    // Async signature kept for JS-surface uniformity; the body is a pure
+    // in-memory buffer push (no awaits).
+    #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
+    pub async fn tx_record_migration(&self, tx_handle: i64, version: u32) -> napi::Result<()> {
+        self.buffer_op(tx_handle, &PendingOp::RecordMigration { version }, false)
+            .map(|_| ())
     }
 
     /// Returns every document in `collection` matching `filter_json`,
@@ -702,6 +845,30 @@ impl JsDatabase {
     pub async fn migrate_run(&self, versions: Vec<u32>) -> napi::Result<()> {
         let db = self.get_db()?;
         tokio::task::spawn_blocking(move || Runner::new(&db).run(&versions))
+            .await
+            .map_err(map_join_error)?
+            .map_err(map_nook_error)
+    }
+
+    /// Checks the migration versions `versions` against the ledger and
+    /// returns the pending ones in ascending order (the order to run them
+    /// in). Fails with `[migration]` on a duplicate or zero version, or a
+    /// pending version below the highest applied one.
+    #[napi(js_name = "migratePlan")]
+    pub async fn migrate_plan(&self, versions: Vec<u32>) -> napi::Result<Vec<u32>> {
+        let db = self.get_db()?;
+        tokio::task::spawn_blocking(move || Runner::new(&db).plan(&versions))
+            .await
+            .map_err(map_join_error)?
+            .map_err(map_nook_error)
+    }
+
+    /// Returns the versions in `versions` that are not applied yet, in the
+    /// given order.
+    #[napi(js_name = "migrateListPending")]
+    pub async fn migrate_list_pending(&self, versions: Vec<u32>) -> napi::Result<Vec<u32>> {
+        let db = self.get_db()?;
+        tokio::task::spawn_blocking(move || Runner::new(&db).list_pending(&versions))
             .await
             .map_err(map_join_error)?
             .map_err(map_nook_error)
@@ -950,6 +1117,54 @@ impl JsDatabase {
         Ok(())
     }
 
+    /// Appends `op` to the buffer of `tx_handle`. With `snapshot`, also
+    /// returns what a speculative replay needs (copied under the same lock,
+    /// so the copied buffer ends with exactly this op).
+    #[allow(clippy::type_complexity)]
+    fn buffer_op(
+        &self,
+        tx_handle: i64,
+        op: &PendingOp,
+        snapshot: bool,
+    ) -> napi::Result<Option<(Arc<CoreDatabase>, Arc<SchemaIr>, Vec<PendingOp>)>> {
+        self.with_open_txs(|_, txs| {
+            let state = txs.get_mut(&tx_handle).ok_or_else(unknown_tx_error)?;
+            state.ops.push(op.clone());
+            if !snapshot {
+                return Ok(None);
+            }
+            Ok(Some((
+                state.db_arc.clone(),
+                state.schema.clone(),
+                state.ops.clone(),
+            )))
+        })
+    }
+
+    /// Replays `ops` (the buffer of `tx_handle`, ending with `op`) in a
+    /// write transaction that is discarded, and returns the outcome of the
+    /// last op. On failure `op` is taken off the buffer again, so a caller
+    /// that catches the error can still commit the rest.
+    async fn replay_speculatively(
+        &self,
+        tx_handle: i64,
+        op: &PendingOp,
+        db: Arc<CoreDatabase>,
+        schema: Arc<SchemaIr>,
+        ops: Vec<PendingOp>,
+    ) -> napi::Result<OpOutcome> {
+        let pushed_len = ops.len();
+        let result = tokio::task::spawn_blocking(move || {
+            db.write_discard(|tx| replay_ops(&db, &schema, tx, &ops))
+        })
+        .await
+        .map_err(map_join_error)?;
+        result.map_err(|e| {
+            self.unbuffer_last_op(tx_handle, pushed_len, op);
+            map_nook_error(e)
+        })
+    }
+
     /// Removes `op` from the buffer of `tx_handle` if it is still the last
     /// op, at position `len - 1`. A no-op when the transaction has ended
     /// or more ops were buffered since.
@@ -1128,29 +1343,25 @@ fn unknown_tx_error() -> napi::Error {
 }
 
 /// Applies buffered transaction `ops`, in order, to the write
-/// transaction `tx`. Returns the number of documents removed by the last
-/// op (0 when it is an insert, or when there are no ops).
+/// transaction `tx`. Returns the outcome of the last op
+/// ([`OpOutcome::None`] when there are no ops).
 fn replay_ops(
     db: &CoreDatabase,
     schema: &SchemaIr,
     tx: &mut nookdb_core::WriteTx<'_>,
     ops: &[PendingOp],
-) -> Result<usize, NookError> {
-    let mut last = 0;
+) -> Result<OpOutcome, NookError> {
+    let mut last = OpOutcome::None;
     for op in ops {
+        // Parse + validate + write inside the txn so a bad op aborts the
+        // whole replay.
         last = match op {
             PendingOp::Insert {
                 collection,
                 doc_json,
             } => {
-                // Parse + validate + write inside the txn so a bad doc
-                // aborts the whole replay.
-                let doc: serde_json::Value =
-                    serde_json::from_str(doc_json).map_err(|e| NookError::Schema {
-                        msg: format!("invalid document JSON: {e}"),
-                    })?;
-                Collection::new(db, schema, collection)?.insert_in_tx(tx, &doc)?;
-                0
+                Collection::new(db, schema, collection)?.insert_in_tx(tx, &parse_doc(doc_json)?)?;
+                OpOutcome::None
             }
             PendingOp::DeleteMany {
                 collection,
@@ -1160,11 +1371,52 @@ fn replay_ops(
                     serde_json::from_str(filter_json).map_err(|e| NookError::Schema {
                         msg: format!("invalid filter JSON: {e}"),
                     })?;
-                Collection::new(db, schema, collection)?.delete_in_tx(tx, &filter)?
+                OpOutcome::Count(
+                    Collection::new(db, schema, collection)?.delete_in_tx(tx, &filter)?,
+                )
+            }
+            PendingOp::Update {
+                collection,
+                filter_json,
+                ops_json,
+            } => {
+                let filter: serde_json::Value =
+                    serde_json::from_str(filter_json).map_err(|e| NookError::Schema {
+                        msg: format!("invalid filter JSON: {e}"),
+                    })?;
+                let update = parse_ops(ops_json)?;
+                OpOutcome::Count(
+                    Collection::new(db, schema, collection)?.update_in_tx(tx, &filter, &update)?,
+                )
+            }
+            PendingOp::Upsert {
+                collection,
+                doc_json,
+            } => OpOutcome::Upsert(
+                Collection::new(db, schema, collection)?.upsert_in_tx(tx, &parse_doc(doc_json)?)?,
+            ),
+            PendingOp::RecordMigration { version } => {
+                Runner::record_in_tx(tx, *version)?;
+                OpOutcome::None
             }
         };
     }
     Ok(last)
+}
+
+/// Parses a document JSON string; a parse failure is a `[schema]` error.
+fn parse_doc(doc_json: &str) -> Result<serde_json::Value, NookError> {
+    serde_json::from_str(doc_json).map_err(|e| NookError::Schema {
+        msg: format!("invalid document JSON: {e}"),
+    })
+}
+
+/// Parses an update-operators JSON string; a parse failure is an
+/// `[invalid_arg]` error.
+fn parse_ops(ops_json: &str) -> Result<serde_json::Value, NookError> {
+    serde_json::from_str(ops_json).map_err(|e| NookError::InvalidArg {
+        msg: format!("invalid update JSON: {e}"),
+    })
 }
 
 /// Parses a filter JSON string, mapping a parse failure to a `[schema]`

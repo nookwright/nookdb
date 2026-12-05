@@ -234,6 +234,26 @@ impl<'tx> WriteTx<'tx> {
         });
     }
 
+    /// Records that the document `key` of `collection` was rewritten in
+    /// place. A rewrite is stored as a delete followed by an insert of the
+    /// same key; when those two records are the most recent ones they are
+    /// folded into a single [`ChangeOp::Update`].
+    pub(crate) fn record_update(&mut self, collection: &str, key: &[u8]) {
+        let is_rewrite = |c: &DocChange, op: ChangeOp| {
+            c.op == op && c.collection == collection && c.doc_id == key
+        };
+        if let [.., del, ins] = self.touched.as_slice() {
+            if is_rewrite(del, ChangeOp::Delete) && is_rewrite(ins, ChangeOp::Insert) {
+                self.touched.truncate(self.touched.len() - 2);
+            }
+        }
+        self.touched.push(DocChange {
+            collection: collection.to_string(),
+            op: ChangeOp::Update,
+            doc_id: key.to_vec(),
+        });
+    }
+
     /// Inserts or overwrites `(collection, key) -> value`.
     ///
     /// # Errors

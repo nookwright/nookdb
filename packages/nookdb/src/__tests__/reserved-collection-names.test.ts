@@ -15,6 +15,7 @@ describe('collection names that clash with database members', () => {
         'close',
         'listCollectionNames',
         'migrateListApplied',
+        'migrateListPending',
         'migrateRun',
         'migrateStatus',
         'restore',

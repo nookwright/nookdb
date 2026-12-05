@@ -20,8 +20,9 @@ npx @nookdb/cli inspect ./app.db
 | --- | --- |
 | `nookdb backup <db> <out.nbkp>` | Create a consistent snapshot. |
 | `nookdb restore <snapshot> <db> [--allow-overwrite]` | Restore from a snapshot. |
-| `nookdb migrate status <db>` | Show applied vs pending migrations. |
-| `nookdb migrate up <db> [--versions 1,2,3]` | Apply pending migrations. |
+| `nookdb migrate status <db> [--migrations <module>]` | Show the applied versions; with a migrations module, also the pending ones. |
+| `nookdb migrate run <db> --migrations <module>` | Run the module's pending migrations (`up` is an alias). |
+| `nookdb migrate run <db> --versions 1,2,3` | Record versions as applied without running code. |
 | `nookdb inspect <db>` | Print schema, collection counts, index summary. |
 
 Exit codes: `0` success, `1` runtime failure, `2` usage error (missing argument, unknown command).

@@ -19,6 +19,7 @@ pub mod notify;
 pub mod query;
 pub mod schema;
 pub mod storage;
+pub mod update;
 
 pub use database::Database;
 pub use error::{NookError, NookErrorKind};

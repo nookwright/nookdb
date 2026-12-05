@@ -1,14 +1,20 @@
-import { mapNativeError, NookError, NookSchemaError, NookTransactionError } from './errors.js';
 import {
-  applyUpdateLoop,
-  idFieldOf,
+  mapNativeError,
+  NookError,
+  NookMigrationError,
+  NookSchemaError,
+  NookTransactionError,
+} from './errors.js';
+import {
   makeCollection,
   serializeOptions,
+  serializeUpdate,
   type Collection,
   type CollectionBuilderLike,
   type NativeSchemaDatabase,
   type QueryOptions,
-  type TxProxyForUpdate,
+  type UpdateOps,
+  type UpsertResult,
 } from './collection.js';
 import { applyDefaults } from './schema/defaults.js';
 import type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
@@ -31,6 +37,7 @@ export interface NativeDatabase {
   migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }>;
   migrateRun(versions: number[]): Promise<void>;
   migrateListApplied(): Promise<number[]>;
+  migrateListPending(versions: number[]): Promise<number[]>;
   listCollectionNames(): Promise<string[]>;
   close(): void;
 }
@@ -127,6 +134,15 @@ export class Database {
     }
   }
 
+  /** Returns the versions in `versions` that the ledger has not recorded, in the given order. */
+  async migrateListPending(versions: number[]): Promise<number[]> {
+    try {
+      return await this.inner.migrateListPending(versions);
+    } catch (err) {
+      throw mapNativeError(err);
+    }
+  }
+
   async listCollectionNames(): Promise<string[]> {
     try {
       return await this.inner.listCollectionNames();
@@ -168,10 +184,11 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
 
 /**
  * The collection proxy presented inside a `db.transaction(async (tx) => …)`
- * callback. Same surface as the top-level {@link Collection} (insert /
- * find / findOne / count / delete / update) but every op is bound to the
- * enclosing write transaction; reads see the transaction's own
- * uncommitted writes.
+ * callback (and to a migration's `up`). Same surface as the top-level
+ * {@link Collection} (insert / find / findOne / count / delete / update /
+ * upsert) but every op is bound to the enclosing write transaction; reads,
+ * and the results of `delete` / `update` / `upsert`, see the transaction's
+ * own uncommitted writes.
  */
 export interface TxCollection<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
@@ -179,7 +196,8 @@ export interface TxCollection<TDoc> {
   findOne(filter?: Record<string, unknown>, options?: QueryOptions): Promise<TDoc | null>;
   count(filter?: Record<string, unknown>, options?: QueryOptions): Promise<number>;
   delete(filter?: Record<string, unknown>): Promise<number>;
-  update(filter: Record<string, unknown>, patch: Partial<TDoc>): Promise<number>;
+  update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number>;
+  upsert(doc: Partial<TDoc>): Promise<UpsertResult>;
 }
 
 /**
@@ -191,6 +209,35 @@ export interface TxCollection<TDoc> {
 export type TxProxy<TSchema extends SchemaShape> = {
   readonly [K in keyof TSchema]: TxCollection<TSchema[K]['$type']>;
 };
+
+/**
+ * One user-defined migration, passed to `open(path, { schema, migrations })`.
+ *
+ * Pending migrations (versions the database has not recorded) run when the
+ * database opens, in ascending `version` order. Each runs in its own write
+ * transaction together with its ledger record: if `up` throws (or its
+ * writes fail at commit), that migration leaves no trace and `open`
+ * rejects with {@link NookMigrationError}; migrations that completed
+ * before it stay applied.
+ */
+export interface Migration<TSchema extends SchemaShape> {
+  /** Positive integer, unique within the list. New migrations need a version above every applied one. */
+  version: number;
+  /** Optional label, used in error messages. */
+  name?: string;
+  /** The migration body. `tx` is the same proxy `db.transaction` passes to its callback. */
+  up(tx: TxProxy<TSchema>): Promise<unknown>;
+}
+
+/** Snapshot of the migration ledger. */
+export interface MigrationStatus {
+  /** The highest applied version, or 0. */
+  currentVersion: number;
+  /** How many versions are recorded as applied. */
+  appliedCount: number;
+  /** Versions from the `migrations` passed to `open` that are not applied, in ascending order. */
+  pending: number[];
+}
 
 /**
  * The handle returned by `open(path, { schema })`.
@@ -211,15 +258,26 @@ export type SchemaDatabase<TSchema extends SchemaShape> = {
   close(): void;
   backup(destPath: string): Promise<BackupStats>;
   restore(srcPath: string, opts?: RestoreOptions): Promise<RestoreStats>;
-  migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }>;
+  /** The migration ledger, with the pending versions of the `migrations` passed to `open`. */
+  migrateStatus(): Promise<MigrationStatus>;
+  /**
+   * Records `versions` as applied without running any code (for example to
+   * baseline a database whose data already matches). Already-recorded
+   * versions are skipped.
+   */
   migrateRun(versions: number[]): Promise<void>;
   migrateListApplied(): Promise<number[]>;
+  /**
+   * Returns the versions not applied yet, in the given order. Defaults to
+   * the versions of the `migrations` passed to `open`.
+   */
+  migrateListPending(versions?: number[]): Promise<number[]>;
   listCollectionNames(): Promise<string[]>;
   /**
    * Runs `cb` inside a single atomic write transaction. Every
-   * `tx.collection.insert` / `tx.collection.delete` / `tx.collection.update`
-   * issued from the callback is buffered and committed together when `cb`
-   * returns; any throw inside `cb` rolls the entire transaction back.
+   * `tx.collection.insert` / `delete` / `update` / `upsert` issued from
+   * the callback is buffered and committed together when `cb` returns; any
+   * throw inside `cb` rolls the entire transaction back.
    *
    * Nested transactions are not supported — calling `transaction` from
    * within an already-running `transaction` callback throws
@@ -248,6 +306,7 @@ export const RESERVED_COLLECTION_NAMES = [
   'migrateStatus',
   'migrateRun',
   'migrateListApplied',
+  'migrateListPending',
   'listCollectionNames',
   'transaction',
 ] as const satisfies readonly SchemaDatabaseMember[];
@@ -286,17 +345,173 @@ export function assertCollectionNamesAllowed(
 const inWriteTxnFlags = new WeakMap<NativeSchemaDatabase, boolean>();
 
 /**
+ * Runs `cb` in one buffered write transaction on `native`: commits when it
+ * resolves, rolls back when it throws. `cb` also receives the raw
+ * transaction handle so internal callers can buffer extra ops (the
+ * migration ledger record) into the same transaction.
+ *
+ * Rejects nested use on the same `native` with {@link NookTransactionError}.
+ */
+async function runTransaction<TSchema extends SchemaShape, T>(
+  native: NativeSchemaDatabase,
+  schema: TSchema,
+  cb: (tx: TxProxy<TSchema>, txHandle: number) => Promise<T>,
+): Promise<T> {
+  if (inWriteTxnFlags.get(native) === true) {
+    throw new NookTransactionError('nested transactions are not supported');
+  }
+  inWriteTxnFlags.set(native, true);
+
+  let txHandle: number;
+  try {
+    txHandle = await native.beginWriteTxn();
+  } catch (err) {
+    // `beginWriteTxn` failed before any state changed on the Rust
+    // side — release the flag here so a subsequent `transaction`
+    // call on this `native` can proceed.
+    inWriteTxnFlags.delete(native);
+    throw mapNativeError(err);
+  }
+
+  const tx = makeTxProxy<TSchema>(native, txHandle, schema);
+
+  try {
+    const result = await cb(tx, txHandle);
+    await native.commitWriteTxn(txHandle);
+    return result;
+  } catch (err) {
+    // The user's `cb` (or `commitWriteTxn`) threw. Roll back the
+    // buffered ops, but swallow any rollback error so the
+    // user-visible error is the original cause — not a secondary
+    // "[transaction] unknown tx handle" if the buffer was already
+    // dropped by commit-time validation.
+    try {
+      await native.rollbackWriteTxn(txHandle);
+    } catch {
+      // Intentionally swallowed: surface the ORIGINAL error.
+    }
+    // Re-throw policy:
+    //
+    // Most inner paths are already typed: `makeTxCollection`'s per-op try/catches
+    // route NAPI errors through `mapNativeError`, so cb-internal failures are
+    // already `NookError` subclasses when they hit this catch. But `commitWriteTxn`
+    // (the line above) calls into NAPI raw — replay-time failures (e.g., buffered
+    // insert that only fails schema validation at commit-replay) arrive here
+    // untyped. So we map only `Error` instances that are NOT already `NookError`,
+    // preserving subclass identity for everything else (and propagating user-thrown
+    // non-`Error` values unchanged).
+    throw err instanceof NookError ? err : (err instanceof Error ? mapNativeError(err) : err);
+  } finally {
+    inWriteTxnFlags.delete(native);
+  }
+}
+
+/** Largest migration version the ledger can store (`u32`). */
+const MAX_MIGRATION_VERSION = 0xffff_ffff;
+
+/**
+ * Checks the shape of a `migrations` list before anything is opened.
+ *
+ * @throws {NookMigrationError} when the list is not an array, an entry is
+ *   not an object, a `version` is not an integer in 1..2^32-1 or repeats,
+ *   `up` is not a function, or `name` is not a string.
+ */
+export function validateMigrations(migrations: unknown): void {
+  if (!Array.isArray(migrations)) {
+    throw new NookMigrationError('migrations must be an array');
+  }
+  const seen = new Set<number>();
+  for (const [i, m] of (migrations as unknown[]).entries()) {
+    if (typeof m !== 'object' || m === null) {
+      throw new NookMigrationError(`migrations[${String(i)}] must be an object`);
+    }
+    const { version, name, up } = m as { version?: unknown; name?: unknown; up?: unknown };
+    if (
+      typeof version !== 'number' ||
+      !Number.isInteger(version) ||
+      version < 1 ||
+      version > MAX_MIGRATION_VERSION
+    ) {
+      throw new NookMigrationError(
+        `migrations[${String(i)}].version must be an integer from 1 to ${String(MAX_MIGRATION_VERSION)}, got ${String(version)}`,
+      );
+    }
+    if (seen.has(version)) {
+      throw new NookMigrationError(`migration version ${String(version)} appears more than once`);
+    }
+    seen.add(version);
+    if (typeof up !== 'function') {
+      throw new NookMigrationError(`migration ${String(version)} has no up() function`);
+    }
+    if (name !== undefined && typeof name !== 'string') {
+      throw new NookMigrationError(`migration ${String(version)} has a non-string name`);
+    }
+  }
+}
+
+/**
+ * Runs the pending `migrations` (already checked by
+ * {@link validateMigrations}) in ascending version order, each in its own
+ * write transaction together with its ledger record. Resolves to the
+ * versions that ran.
+ *
+ * @throws {NookMigrationError} when the list does not fit the ledger (a
+ *   pending version below an applied one), or naming the version (and
+ *   name) of the migration that failed, with the original error as `cause`.
+ */
+export async function runMigrations<TSchema extends SchemaShape>(
+  native: NativeSchemaDatabase,
+  schema: TSchema,
+  migrations: readonly Migration<TSchema>[],
+): Promise<number[]> {
+  if (migrations.length === 0) return [];
+  let pending: number[];
+  try {
+    pending = await native.migratePlan(migrations.map((m) => m.version));
+  } catch (err) {
+    throw mapNativeError(err);
+  }
+  const byVersion = new Map(migrations.map((m) => [m.version, m]));
+  for (const version of pending) {
+    const migration = byVersion.get(version);
+    if (migration === undefined) continue;
+    try {
+      await runTransaction(native, schema, async (tx, txHandle) => {
+        await migration.up(tx);
+        try {
+          await native.txRecordMigration(txHandle, version);
+        } catch (err) {
+          throw mapNativeError(err);
+        }
+      });
+    } catch (err) {
+      const label =
+        migration.name === undefined
+          ? String(version)
+          : `${String(version)} (${migration.name})`;
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new NookMigrationError(`migration ${label} failed: ${reason}`, { cause: err });
+    }
+  }
+  return pending;
+}
+
+/**
  * Builds the typed {@link SchemaDatabase} handle from an already-opened
  * schema-aware native database plus the original schema object.
  *
  * One {@link makeCollection} proxy is created per declared collection;
  * `close()` is forwarded to the native handle through the same
  * `try/catch → mapNativeError` pattern as {@link Database.close}.
+ * `migrationVersions` are the versions of the `migrations` passed to
+ * `open`, reported as pending by `migrateStatus` until applied.
  */
 export function makeSchemaDatabase<TSchema extends SchemaShape>(
   native: NativeSchemaDatabase,
   schema: TSchema,
+  migrationVersions: readonly number[] = [],
 ): SchemaDatabase<TSchema> {
+  const registered = [...migrationVersions].sort((a, b) => a - b);
   const handle: Record<string, unknown> = {
     close(): void {
       try {
@@ -319,9 +534,11 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
         throw mapNativeError(err);
       }
     },
-    async migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }> {
+    async migrateStatus(): Promise<MigrationStatus> {
       try {
-        return await native.migrateStatus();
+        const status = await native.migrateStatus();
+        const pending = await native.migrateListPending(registered);
+        return { currentVersion: status.currentVersion, appliedCount: status.appliedCount, pending };
       } catch (err) {
         throw mapNativeError(err);
       }
@@ -340,6 +557,13 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
         throw mapNativeError(err);
       }
     },
+    async migrateListPending(versions: number[] = registered): Promise<number[]> {
+      try {
+        return await native.migrateListPending(versions);
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+    },
     async listCollectionNames(): Promise<string[]> {
       try {
         return await native.listCollectionNames();
@@ -348,53 +572,7 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
       }
     },
     async transaction<T>(cb: (tx: TxProxy<TSchema>) => Promise<T>): Promise<T> {
-      if (inWriteTxnFlags.get(native) === true) {
-        throw new NookTransactionError('nested transactions are not supported');
-      }
-      inWriteTxnFlags.set(native, true);
-
-      let txHandle: number;
-      try {
-        txHandle = await native.beginWriteTxn();
-      } catch (err) {
-        // `beginWriteTxn` failed before any state changed on the Rust
-        // side — release the flag here so a subsequent `transaction`
-        // call on this `native` can proceed.
-        inWriteTxnFlags.delete(native);
-        throw mapNativeError(err);
-      }
-
-      const tx = makeTxProxy<TSchema>(native, txHandle, schema);
-
-      try {
-        const result = await cb(tx);
-        await native.commitWriteTxn(txHandle);
-        return result;
-      } catch (err) {
-        // The user's `cb` (or `commitWriteTxn`) threw. Roll back the
-        // buffered ops, but swallow any rollback error so the
-        // user-visible error is the original cause — not a secondary
-        // "[transaction] unknown tx handle" if the buffer was already
-        // dropped by commit-time validation.
-        try {
-          await native.rollbackWriteTxn(txHandle);
-        } catch {
-          // Intentionally swallowed: surface the ORIGINAL error.
-        }
-        // Re-throw policy:
-        //
-        // Most inner paths are already typed: `makeTxCollection`'s per-op try/catches
-        // route NAPI errors through `mapNativeError`, so cb-internal failures are
-        // already `NookError` subclasses when they hit this catch. But `commitWriteTxn`
-        // (the line above) calls into NAPI raw — replay-time failures (e.g., buffered
-        // insert that only fails schema validation at commit-replay) arrive here
-        // untyped. So we map only `Error` instances that are NOT already `NookError`,
-        // preserving subclass identity for everything else (and propagating user-thrown
-        // non-`Error` values unchanged).
-        throw err instanceof NookError ? err : (err instanceof Error ? mapNativeError(err) : err);
-      } finally {
-        inWriteTxnFlags.delete(native);
-      }
+      return runTransaction(native, schema, (tx) => cb(tx));
     },
   };
 
@@ -402,32 +580,7 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
   // method can never be silently overwritten by a collection.
   assertCollectionNamesAllowed(schema, Object.keys(handle));
   for (const [collName, builder] of Object.entries(schema)) {
-    handle[collName] = makeCollection(
-      native,
-      collName,
-      builder,
-      // Wrap `handle.transaction(cb)` so `Collection.update` can run its
-      // delete-and-insert loop inside one atomic write. `handle.transaction`
-      // is read AT CALL TIME (not capture time), so this closure is safe
-      // even though `handle` is still under construction here — by the time
-      // `update` actually invokes us, the full `transaction` method has been
-      // assigned. Each collection's adapter narrows the schema-wide `TxProxy`
-      // to its own `tx[collName]` (cast through `unknown` because that proxy
-      // surface is structurally a superset of `TxProxyForUpdate<unknown>`).
-      async <T>(cb: (tx: TxProxyForUpdate<unknown>) => Promise<T>): Promise<T> => {
-        return (handle as unknown as SchemaDatabase<TSchema>).transaction(
-          async (tx) =>
-            // `tx[collName]` is guaranteed present: `collName` originates from
-            // the same `Object.entries(schema)` iteration that built the
-            // `TxProxy` keys in `makeTxProxy`. The non-null assertion is the
-            // ESLint-preferred form (lint rule
-            // `@typescript-eslint/non-nullable-type-assertion-style`).
-            cb(
-              (tx as unknown as Record<string, TxProxyForUpdate<unknown>>)[collName]!,
-            ),
-        );
-      },
-    );
+    handle[collName] = makeCollection(native, collName, builder);
   }
 
   return handle as SchemaDatabase<TSchema>;
@@ -458,8 +611,7 @@ function makeTxProxy<TSchema extends SchemaShape>(
  * proxy), except that every native call routes through the `tx*`
  * primitives bound to `txHandle`: writes are buffered on the Rust side
  * and committed atomically by `db.transaction`, and reads see those
- * buffered writes. `update(filter, patch)` shares its implementation
- * with the top-level `Collection.update` (see `applyUpdateLoop`).
+ * buffered writes.
  */
 function makeTxCollection<TDoc>(
   native: NativeSchemaDatabase,
@@ -526,16 +678,25 @@ function makeTxCollection<TDoc>(
         throw mapNativeError(err);
       }
     },
-    async update(
-      filter: Record<string, unknown>,
-      patch: Partial<TDoc>,
-    ): Promise<number> {
-      // Delegates to the shared `applyUpdateLoop`. `this` is the in-flight
-      // `TxCollection<TDoc>`, structurally assignable to
-      // `TxProxyForUpdate<TDoc>` (it carries insert / find / delete).
-      // The single-implementation guarantee keeps the id-guard and
-      // merge semantics in lock-step with `Collection.update`.
-      return applyUpdateLoop<TDoc>(this, filter, patch, idFieldOf(builder));
+    async update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number> {
+      try {
+        return await native.txUpdate(
+          txHandle,
+          collName,
+          JSON.stringify(filter),
+          serializeUpdate(ops),
+        );
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+    },
+    async upsert(doc: Partial<TDoc>): Promise<UpsertResult> {
+      const filled = applyDefaults(builder, doc as Record<string, unknown>);
+      try {
+        return (await native.txUpsert(txHandle, collName, JSON.stringify(filled))) as UpsertResult;
+      } catch (err) {
+        throw mapNativeError(err);
+      }
     },
   };
 }

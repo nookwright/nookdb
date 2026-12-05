@@ -53,11 +53,11 @@ const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });
 ```
 
-`connectNook` returns a `RemoteDatabase`: the schema's collections (`insert`, `find`, `findOne`, `count`, `delete`, `update`, `live`) plus `close()` and `disconnect()`, which close the bridge. Database-level operations (`backup`, `restore`, migrations, `transaction`) are main-process only.
+`connectNook` returns a `RemoteDatabase`: the schema's collections (`insert`, `find`, `findOne`, `count`, `delete`, `update`, `upsert`, `live`) plus `close()` and `disconnect()`, which close the bridge. Database-level operations (`backup`, `restore`, migrations, `transaction`) are main-process only.
 
 The renderer entry imports nothing from Node.js; it depends only on `nookdb/schema`, the browser-safe part of `nookdb`. Build the shared schema with `import { s } from 'nookdb/schema'`.
 
-A schema handshake rejects a renderer whose schema differs from the main process's (`NookSchemaError`). Every renderer operation goes through an `Authorizer`, which gets `(sender, op)` with `op = { collection, kind, filter?, doc?, options? }` already parsed. **Without an `authorizer`, `openHost` refuses every operation** and warns once; pass `allowCollections([...])`, your own `Authorizer`, or `new PermissiveAuthorizer()` to allow everything.
+A schema handshake rejects a renderer whose schema differs from the main process's (`NookSchemaError`). Every renderer operation goes through an `Authorizer`, which gets `(sender, op)` with `op = { collection, kind, filter?, doc?, update?, options? }` already parsed (`update` and `upsert` arrive as one op each). **Without an `authorizer`, `openHost` refuses every operation** and warns once; pass `allowCollections([...])`, your own `Authorizer`, or `new PermissiveAuthorizer()` to allow everything.
 
 Calls time out after 30 s (`connectNook({ schema, timeoutMs })`) with `NookTimeoutError`; when the host closes, pending calls reject and live queries fail with `NookClosedError`.
 

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 
 import { open } from '../index.js';
 import { s } from '../schema/s.js';
-import { NookSchemaError, NookTransactionError } from '../errors.js';
+import { NookSchemaError } from '../errors.js';
 
 const schema = {
   users: s.collection({
@@ -119,33 +119,19 @@ describe('Collection.update', () => {
     }
   });
 
-  it('rejects concurrent updates on the same handle via the nested-tx guard', async () => {
-    // Nested transactions: each `update` opens a write-tx, and a
-    // second top-level `transaction`/`update` on the same native handle while
-    // one is in flight throws `NookTransactionError` synchronously (the
-    // `inWriteTxnFlags` guard). Sum of resolved counts is exactly 1: the
-    // first update sees the row as 'user' and flips it to 'admin'; the
-    // second is rejected before it can read or write. This locks the
-    // single-writer invariant against silent regression to
-    // implicit JS-side queueing.
+  it('runs concurrent updates on one handle one after the other', async () => {
+    // Each update is a single atomic write in the core, so two concurrent
+    // calls serialize: the first flips the row to 'admin', the second then
+    // finds nothing left to match.
     const { path, dir } = freshDb();
     const db = await open(path, { schema });
     try {
       await db.users.insert({ email: 'a@b.c', role: 'user' });
-      const results = await Promise.allSettled([
+      const counts = await Promise.all([
         db.users.update({ role: 'user' }, { role: 'admin' }),
         db.users.update({ role: 'user' }, { role: 'admin' }),
       ]);
-      const fulfilled = results.filter(
-        (r): r is PromiseFulfilledResult<number> => r.status === 'fulfilled',
-      );
-      const rejected = results.filter(
-        (r): r is PromiseRejectedResult => r.status === 'rejected',
-      );
-      expect(fulfilled).toHaveLength(1);
-      expect(rejected).toHaveLength(1);
-      expect(fulfilled[0]?.value).toBe(1);
-      expect(rejected[0]?.reason).toBeInstanceOf(NookTransactionError);
+      expect([...counts].sort()).toEqual([0, 1]);
       const all = await db.users.find();
       expect(all).toHaveLength(1);
       expect(all[0]?.role).toBe('admin');

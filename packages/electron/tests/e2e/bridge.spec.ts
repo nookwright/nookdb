@@ -8,6 +8,15 @@ declare global {
       connect(): Promise<{ ok: boolean; name?: string; message?: string }>;
       insertAdmin(id: string): Promise<{ ok: boolean; name?: string; message?: string }>;
       findAdmins(): Promise<Array<{ id: string; role: string }>>;
+      updateAndUpsert(): Promise<{
+        ok: boolean;
+        name?: string;
+        message?: string;
+        updated?: number;
+        first?: string;
+        second?: string;
+        rows?: Array<{ id: string; role: string }>;
+      }>;
       findResult(): Promise<{ ok: boolean; name?: string; value?: unknown[] }>;
       liveStart(): void;
       liveSnaps(): number[];
@@ -65,6 +74,31 @@ test('handshake success + CRUD + persistence', async () => {
     const admins = await win.evaluate(() => window.__nook.findAdmins());
     expect(admins.length).toBe(1);
     expect(admins[0]!.role).toBe('admin');
+  } finally {
+    await app.close();
+  }
+});
+
+// ─── Scenario 1b: update and upsert from the renderer ────────────────────────
+
+test('renderer update and upsert run in the main process', async () => {
+  const app = await launch('happy');
+  try {
+    const win = await app.firstWindow();
+    await waitForNook(win);
+
+    expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
+    const r = await win.evaluate(() => window.__nook.updateAndUpsert());
+    expect(r).toEqual({
+      ok: true,
+      updated: 1,
+      first: 'inserted',
+      second: 'replaced',
+      rows: [
+        { id: 'p1', role: 'admin' },
+        { id: 'p2', role: 'user' },
+      ],
+    });
   } finally {
     await app.close();
   }

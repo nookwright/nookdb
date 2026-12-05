@@ -4,6 +4,9 @@ import {
   Database,
   makeSchemaDatabase,
   RESERVED_COLLECTION_NAMES,
+  runMigrations,
+  validateMigrations,
+  type Migration,
   type NativeDatabase,
   type SchemaDatabase,
   type SchemaShape,
@@ -36,6 +39,13 @@ export interface OpenSchemaOptions<TSchema extends SchemaShape> {
    * compile and the fully-typed `db[collectionName]` proxies.
    */
   schema: TSchema;
+  /**
+   * User-defined migrations. Pending ones (versions the database has not
+   * recorded) run during `open`, in ascending version order, each in its
+   * own write transaction together with its ledger record. See
+   * {@link Migration}.
+   */
+  migrations?: readonly Migration<TSchema>[];
 }
 
 /**
@@ -52,6 +62,10 @@ export async function open(path: string): Promise<Database>;
  * is a fully-typed collection proxy whose document type derives from the
  * schema (no type duplication). The schema is compiled and
  * validated authoritatively by the Rust core.
+ *
+ * When `options.migrations` is given, pending migrations run before the
+ * handle is returned. If one fails, the database is closed again and the
+ * promise rejects with {@link NookMigrationError}.
  */
 export async function open<TSchema extends SchemaShape>(
   path: string,
@@ -70,23 +84,43 @@ export async function open<TSchema extends SchemaShape>(
     }
   }
 
-  // Before the native open, so a rejected schema leaves no file or lock behind.
+  // Before the native open, so a rejected schema or migration list leaves
+  // no file or lock behind.
   assertCollectionNamesAllowed(options.schema, RESERVED_COLLECTION_NAMES);
+  const migrations = options.migrations ?? [];
+  validateMigrations(migrations);
 
+  let native: NativeSchemaDatabase;
   try {
-    const native = await getBinding().Database.openWithSchema(
+    native = await getBinding().Database.openWithSchema(
       path,
       toDescriptor(options.schema as never),
     );
-    return makeSchemaDatabase(native, options.schema);
   } catch (err) {
     throw mapNativeError(err);
   }
+  try {
+    await runMigrations(native, options.schema, migrations);
+  } catch (err) {
+    try {
+      native.close();
+    } catch {
+      // Already closed; the migration error is what matters.
+    }
+    throw err;
+  }
+  return makeSchemaDatabase(
+    native,
+    options.schema,
+    migrations.map((m) => m.version),
+  );
 }
 
 export { assertCollectionNamesAllowed, Database, RESERVED_COLLECTION_NAMES } from './database.js';
 export type {
   DbEntry,
+  Migration,
+  MigrationStatus,
   NativeDatabase,
   SchemaDatabase,
   SchemaShape,
@@ -95,8 +129,20 @@ export type {
 } from './database.js';
 export type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
 export { backupToPath, restoreFromPath } from './backup.js';
-export type { Collection, CollectionBuilderLike, InsertDoc, NativeSchemaDatabase, QueryOptions, SortKey } from './collection.js';
-export { idFieldOf } from './collection.js';
+export type {
+  Collection,
+  CollectionBuilderLike,
+  InsertDoc,
+  NativeSchemaDatabase,
+  QueryOptions,
+  SortKey,
+  UpdateOperator,
+  UpdateOperators,
+  UpdateOps,
+  UpdatePatch,
+  UpsertResult,
+} from './collection.js';
+export { idFieldOf, serializeUpdate } from './collection.js';
 export { LiveQuery } from './live.js';
 export type { LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';

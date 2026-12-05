@@ -7,8 +7,8 @@ import type { PlatformDescriptor } from './loader.js';
 
 export class NookError extends Error {
   override readonly name: string = 'NookError';
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     // Restore the prototype chain after `super(message)` so `instanceof`
     // works in environments that transpile `class` to ES5 functions
     // (sub-ES2015 targets). On ES2022 emit this is a no-op but harmless.

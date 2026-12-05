@@ -108,4 +108,22 @@ describe('s.array', () => {
       items: { name: '__item__', type: 'string' },
     });
   });
+
+  it('keeps the item descriptor through .optional() / .nullable() / .default()', () => {
+    const chained = {
+      c: s.collection({
+        id: s.id(),
+        a: s.array(s.string()).optional(),
+        b: s.array(s.number()).nullable(),
+        d: s.array(s.string()).default([]),
+      }),
+    };
+    const desc = JSON.parse(toDescriptor(chained)) as Record<
+      string,
+      { fields: { name: string; items?: { type: string } }[] }
+    >;
+    const items = (name: string): string | undefined =>
+      desc.c?.fields.find((f) => f.name === name)?.items?.type;
+    expect([items('a'), items('b'), items('d')]).toEqual(['string', 'number', 'string']);
+  });
 });

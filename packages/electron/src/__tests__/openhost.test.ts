@@ -126,6 +126,24 @@ describe('allowCollections', () => {
   });
 });
 
+describe('openHost migrations', () => {
+  it('runs the given migrations before renderers connect', async () => {
+    const { port } = await hostWith({
+      schema,
+      authorizer: new PermissiveAuthorizer(),
+      migrations: [
+        { version: 1, up: async (tx) => tx.todos.insert({ id: 't1', title: 'from a migration' }) },
+      ],
+    });
+    port.send({ type: 'query', id: 'f', collection: 'todos', op: 'find', argsJson: '{}' });
+    await vi.waitFor(() => expect(port.responseFor('f')).toBeDefined());
+    expect(port.responseFor('f')).toMatchObject({
+      ok: true,
+      value: [{ id: 't1', title: 'from a migration' }],
+    });
+  });
+});
+
 describe('HostHandle.close', () => {
   it('says bye on every connected port and closes it', async () => {
     const { host, port } = await hostWith({ schema, authorizer: new PermissiveAuthorizer() });

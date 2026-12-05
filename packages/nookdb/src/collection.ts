@@ -17,6 +17,8 @@
  * - `.delete(filter?)`     → `native.deleteMany(coll, filterJson)`
  *   (the typed bulk delete; the bare `native.delete` is the raw
  *   bytes-keyspace delete and is intentionally NOT used here).
+ * - `.update(filter, ops)` → `native.update(coll, filterJson, opsJson)`
+ * - `.upsert(doc)`         → `native.upsert(coll, docJson)`
  *
  * Every native call is wrapped in the `try/catch → mapNativeError`
  * pattern used throughout `database.ts`, so a `[kind] message` Rust error
@@ -92,6 +94,87 @@ export function serializeOptions(options?: QueryOptions): string | undefined {
   return JSON.stringify(wire);
 }
 
+/** The update operators accepted by `update`. */
+export type UpdateOperator = '$set' | '$unset' | '$inc' | '$push' | '$pull';
+
+/** Keys of `T` whose (non-null) value type extends `V`. */
+type KeysMatching<T, V> = {
+  [K in keyof T]-?: NonNullable<T[K]> extends V ? K : never;
+}[keyof T];
+
+/** Keys of `T` declared optional (`.optional()` in the schema). */
+type OptionalKeysOf<T> = {
+  [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? K : never;
+}[keyof T];
+
+/** The element type of an array type. */
+type ElementOf<A> = A extends readonly (infer E)[] ? E : never;
+
+/**
+ * Operator form of an update. Each operator maps top-level fields to an
+ * operand:
+ *
+ * - `$set` — new values (any field; the id field may only repeat its
+ *   current value).
+ * - `$unset` — removes optional fields (`{ field: true }`).
+ * - `$inc` — adds to number fields (a missing field counts as 0).
+ * - `$push` — appends one element, or `{ $each: [...] }`, to array fields.
+ * - `$pull` — removes every element equal to the operand from array fields.
+ */
+export interface UpdateOperators<T> {
+  $set?: Partial<T>;
+  $unset?: { [K in OptionalKeysOf<T>]?: true };
+  $inc?: { [K in KeysMatching<T, number>]?: number };
+  $push?: {
+    [K in KeysMatching<T, readonly unknown[]>]?:
+      | ElementOf<NonNullable<T[K]>>
+      | { $each: ElementOf<NonNullable<T[K]>>[] };
+  };
+  $pull?: { [K in KeysMatching<T, readonly unknown[]>]?: ElementOf<NonNullable<T[K]>> };
+}
+
+/**
+ * Plain-object form of an update: shorthand for `$set`. Setting an optional
+ * field to `undefined` removes it (like `$unset`).
+ */
+export type UpdatePatch<T> = {
+  [K in keyof T]?: K extends OptionalKeysOf<T> ? T[K] | undefined : T[K];
+};
+
+/**
+ * The second argument of `update`: either operators ({@link UpdateOperators})
+ * or a plain patch ({@link UpdatePatch}), never both in one object.
+ */
+export type UpdateOps<T> =
+  | (UpdateOperators<T> & { [K in Exclude<keyof T, UpdateOperator>]?: never })
+  | (UpdatePatch<T> & { [K in UpdateOperator]?: never });
+
+/** What `upsert` did: inserted a new document or replaced an existing one. */
+export type UpsertResult = 'inserted' | 'replaced';
+
+/**
+ * Serializes an update to the wire `opsJson`. Operator objects pass
+ * through unchanged. A plain patch is sent as `$set`, except that keys
+ * whose value is `undefined` (which JSON would silently drop) become
+ * `$unset`. A patch mixing operators and plain keys is sent as-is and
+ * rejected by the core.
+ *
+ * @internal Shared with the transaction proxy and the Electron renderer.
+ */
+export function serializeUpdate(ops: object): string {
+  if (Array.isArray(ops) || Object.keys(ops).some((k) => k.startsWith('$'))) {
+    return JSON.stringify(ops);
+  }
+  const set: Record<string, unknown> = {};
+  const unset: Record<string, true> = {};
+  for (const [k, v] of Object.entries(ops)) {
+    if (v === undefined) unset[k] = true;
+    else set[k] = v;
+  }
+  if (Object.keys(unset).length === 0) return JSON.stringify(set);
+  return JSON.stringify({ $set: set, $unset: unset });
+}
+
 /**
  * The schema-aware subset of the native `Database` used by the typed
  * proxy. Declared here (rather than imported from the binding `.d.ts`)
@@ -104,12 +187,15 @@ export interface NativeSchemaDatabase extends LiveNative {
   findOne(collection: string, filterJson: string, optionsJson?: string): Promise<string | null>;
   count(collection: string, filterJson: string, optionsJson?: string): Promise<number>;
   deleteMany(collection: string, filterJson: string): Promise<number>;
+  update(collection: string, filterJson: string, opsJson: string): Promise<number>;
+  upsert(collection: string, docJson: string): Promise<string>;
   // Transaction primitives. The Rust side buffers `txInsert` /
-  // `txDeleteMany` ops against `txHandle` and replays them atomically
-  // inside one write transaction on `commitWriteTxn`; `rollbackWriteTxn`
-  // discards the buffer. Reads (`txFind` / `txFindOne` / `txCount`) and
-  // `txDeleteMany`'s returned count see the transaction's own buffered
-  // writes.
+  // `txDeleteMany` / `txUpdate` / `txUpsert` / `txRecordMigration` ops
+  // against `txHandle` and replays them atomically inside one write
+  // transaction on `commitWriteTxn`; `rollbackWriteTxn` discards the
+  // buffer. Reads (`txFind` / `txFindOne` / `txCount`) and the results of
+  // `txDeleteMany` / `txUpdate` / `txUpsert` see the transaction's own
+  // buffered writes.
   beginWriteTxn(): Promise<number>;
   commitWriteTxn(txHandle: number): Promise<void>;
   rollbackWriteTxn(txHandle: number): Promise<void>;
@@ -138,6 +224,15 @@ export interface NativeSchemaDatabase extends LiveNative {
     filterJson: string,
     count?: boolean,
   ): Promise<number>;
+  txUpdate(
+    txHandle: number,
+    collection: string,
+    filterJson: string,
+    opsJson: string,
+    count?: boolean,
+  ): Promise<number>;
+  txUpsert(txHandle: number, collection: string, docJson: string): Promise<string>;
+  txRecordMigration(txHandle: number, version: number): Promise<void>;
   backup(destPath: string): Promise<{ entryCount: number; bytesWritten: number }>;
   restore(
     srcPath: string,
@@ -146,6 +241,8 @@ export interface NativeSchemaDatabase extends LiveNative {
   migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }>;
   migrateRun(versions: number[]): Promise<void>;
   migrateListApplied(): Promise<number[]>;
+  migratePlan(versions: number[]): Promise<number[]>;
+  migrateListPending(versions: number[]): Promise<number[]>;
   listCollectionNames(): Promise<string[]>;
   close(): void;
 }
@@ -195,38 +292,28 @@ export interface Collection<TDoc> {
   /** Deletes every document matching `filter`, returning the count removed. */
   delete(filter?: Record<string, unknown>): Promise<number>;
   /**
-   * Drizzle-style shallow object merge. For each document matching
-   * `filter`, builds `{...doc, ...patch}` and replaces it. Wrapped in a
-   * single `db.transaction` so the entire update is atomic on success and
-   * fully rolled back on any per-doc validation failure.
+   * Updates every document matching `filter` with `ops` — operators
+   * (`$set`, `$unset`, `$inc`, `$push`, `$pull`) or a plain patch
+   * (shorthand for `$set`) — atomically in one write transaction, and
+   * returns how many documents matched.
    *
-   * **Constraint:** `patch` cannot change the document's id field (the
-   * `s.id()` field, whatever it is named); if a matched doc's id differs
-   * from the patch's value for that field (when present), throws
-   * {@link NookSchemaError} and the transaction rolls back. No Mongo
-   * `$set/$unset/$inc` operators — plain shallow `Object.assign` semantics.
+   * Each result is validated against the schema and indexes are kept in
+   * step; if any document fails (validation, unique conflict), nothing
+   * changes. The id field cannot be changed ({@link NookSchemaError}).
    */
-  update(filter: Record<string, unknown>, patch: Partial<TDoc>): Promise<number>;
+  update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number>;
+  /**
+   * Inserts `doc` if no document has its id, otherwise replaces the stored
+   * document with it as a whole. Defaults are filled first (so a document
+   * without an id is always inserted). Atomic; resolves to what happened.
+   */
+  upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult>;
   /**
    * Opens a reactive live query for this collection. The returned
    * {@link LiveQuery} fires its subscribers/async-iterator on every
    * committed write that touches a document matching `filter`.
    */
   live(filter?: Record<string, unknown>, options?: QueryOptions): LiveQuery<TDoc>;
-}
-
-/**
- * Lightweight tx-proxy subset that {@link makeCollection}'s `update`
- * implementation needs from a `tx[collName]` proxy. The full
- * `TxCollection<TDoc>` (from `database.ts`) is structurally assignable
- * to this interface, so `makeSchemaDatabase` can pass `tx[collName]`
- * directly without an extra adapter.
- */
-export interface TxProxyForUpdate<TDoc> {
-  insert(doc: Partial<TDoc>): Promise<void>;
-  find(filter?: Record<string, unknown>): Promise<TDoc[]>;
-  /** `opts.count: false` skips computing the removed count (returns 0). */
-  delete(filter?: Record<string, unknown>, opts?: { count?: boolean }): Promise<number>;
 }
 
 /**
@@ -245,78 +332,15 @@ export function idFieldOf(builder: Pick<CollectionBuilderLike<unknown>, '_fields
 }
 
 /**
- * Shared `update(filter, patch)` body for both the top-level
- * {@link Collection.update} and the transaction-scoped
- * `TxCollection.update` (in `database.ts`). The two call sites have
- * identical semantics: find matches, guard against id rewrites, then
- * `delete({ [idField]: value }) + insert(merged)` per match.
- *
- * `idField` is the collection's `s.id()` field name (see
- * {@link idFieldOf}); it is never assumed to be `id`.
- *
- * **Constraint:** `patch` cannot change a matched document's id field.
- * The guard uses `idField in patch` (not `patch[idField] !== undefined`)
- * so that an explicit `{ [idField]: undefined }` is still rejected —
- * silently dropping the id key on the merged doc would re-key the row to
- * a freshly applied default. A matched document without an id value is
- * also rejected rather than turned into an unkeyed delete filter (which
- * would match every document in the collection). Both throw a typed
- * `[schema]` {@link NookSchemaError}; the throw escapes the caller,
- * triggering rollback of any per-doc deletes already buffered.
- *
- * @internal — shared implementation detail; not part of the public API.
- */
-export async function applyUpdateLoop<TDoc>(
-  tx: TxProxyForUpdate<TDoc>,
-  filter: Record<string, unknown>,
-  patch: Partial<TDoc>,
-  idField: string,
-): Promise<number> {
-  const matches = await tx.find(filter);
-  const patchRecord = patch as Record<string, unknown>;
-  let count = 0;
-  for (const doc of matches) {
-    const docRecord = doc as Record<string, unknown>;
-    const idValue = docRecord[idField];
-    if (idValue === undefined || idValue === null) {
-      throw mapNativeError(
-        new Error(`[schema] matched document has no value for id field '${idField}'`),
-      );
-    }
-    if (idField in patchRecord && patchRecord[idField] !== idValue) {
-      throw mapNativeError(
-        new Error(
-          `[schema] cannot change id field '${idField}' in update (matched ${idField}=${String(idValue)})`,
-        ),
-      );
-    }
-    const merged = { ...docRecord, ...patchRecord };
-    await tx.delete({ [idField]: idValue }, { count: false });
-    await tx.insert(merged as Partial<TDoc>);
-    count += 1;
-  }
-  return count;
-}
-
-/**
  * Builds the typed proxy for one collection.
  *
  * @typeParam TDoc - the collection's inferred document type, recovered
  *   from `builder.$type` (so callers never restate the shape).
- *
- * `transactionFn` powers the top-level {@link Collection.update} as a
- * `db.transaction`-wrapped delete-and-insert loop. `makeSchemaDatabase`
- * passes in an adapter that calls `handle.transaction(cb)` with the
- * matching `tx[collName]` proxy — the `handle.transaction` reference
- * is resolved at call time so this still works while `handle` is being
- * built (`makeCollection` is invoked from inside `makeSchemaDatabase`'s
- * schema loop before `handle.transaction` is observed by anyone).
  */
 export function makeCollection<TDoc>(
   native: NativeSchemaDatabase,
   collName: string,
   builder: CollectionBuilderLike<TDoc>,
-  transactionFn: <T>(cb: (tx: TxProxyForUpdate<TDoc>) => Promise<T>) => Promise<T>,
 ): Collection<TDoc> {
   return {
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
@@ -377,16 +401,21 @@ export function makeCollection<TDoc>(
       }
     },
 
-    async update(
-      filter: Record<string, unknown>,
-      patch: Partial<TDoc>,
-    ): Promise<number> {
-      // Delegates to `applyUpdateLoop` so the top-level and
-      // tx-scoped `update` share one implementation (id-guard, merge,
-      // delete-then-insert loop). The throw inside the helper escapes
-      // `transactionFn`, triggering rollback of any per-doc deletes
-      // already buffered for this transaction.
-      return transactionFn((tx) => applyUpdateLoop<TDoc>(tx, filter, patch, idFieldOf(builder)));
+    async update(filter: Record<string, unknown>, ops: UpdateOps<TDoc>): Promise<number> {
+      try {
+        return await native.update(collName, JSON.stringify(filter), serializeUpdate(ops));
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+    },
+
+    async upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult> {
+      const filled = applyDefaults(builder, doc as Record<string, unknown>);
+      try {
+        return (await native.upsert(collName, JSON.stringify(filled))) as UpsertResult;
+      } catch (err) {
+        throw mapNativeError(err);
+      }
     },
 
     live(filter: Record<string, unknown> = {}, options?: QueryOptions): LiveQuery<TDoc> {
@@ -462,6 +491,20 @@ type _DeleteReturnsNumber = AssertTrue<
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type _InsertAcceptsDoc = AssertTrue<
   Equals<Parameters<(typeof _dxProbe)['users']['insert']>[0], Partial<_UsersDoc>>
+>;
+// `update` MUST take the typed operators and `upsert` MUST report its outcome.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _UpdateTakesOps = AssertTrue<
+  Equals<Parameters<(typeof _dxProbe)['users']['update']>[1], UpdateOps<_UsersDoc>>
+>;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _UpsertReturnsOutcome = AssertTrue<
+  Equals<Awaited<ReturnType<(typeof _dxProbe)['users']['upsert']>>, 'inserted' | 'replaced'>
+>;
+// `$inc` MUST only name number fields.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _IncKeysAreNumeric = AssertTrue<
+  Equals<keyof NonNullable<UpdateOperators<_UsersDoc>['$inc']>, 'age'>
 >;
 // `live()` MUST return `LiveQuery<_UsersDoc>` (NOT `LiveQuery<unknown>`).
 // eslint-disable-next-line @typescript-eslint/no-unused-vars

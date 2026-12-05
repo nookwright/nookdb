@@ -145,6 +145,14 @@ describe('Host — envelope validation', () => {
     ['filter is an array', { collection: 'users', op: 'find', argsJson: '[1]' }],
     ['filter is null', { collection: 'users', op: 'count', argsJson: 'null' }],
     ['doc is a string', { collection: 'users', op: 'insert', argsJson: '"x"' }],
+    ['upsert doc is an array', { collection: 'users', op: 'upsert', argsJson: '[]' }],
+    ['update args not an object', { collection: 'users', op: 'update', argsJson: '[]' }],
+    ['update without ops', { collection: 'users', op: 'update', argsJson: '{"filter":{}}' }],
+    ['update without filter', { collection: 'users', op: 'update', argsJson: '{"ops":{}}' }],
+    [
+      'update ops is an array',
+      { collection: 'users', op: 'update', argsJson: '{"filter":{},"ops":[]}' },
+    ],
     [
       'optionsJson not a string',
       { collection: 'users', op: 'find', argsJson: '{}', optionsJson: 3 },
@@ -253,6 +261,63 @@ describe('Host — authorizer arguments', () => {
       { collection: 'users', kind: 'delete', filter: { role: 'admin' } },
     ]);
     for (const id of ['i', 'f', 'o', 'c', 's', 'd']) expect(responseFor(t, id)?.ok).toBe(true);
+  });
+
+  it('receives update as one op with its filter and operators, and upsert with its doc', async () => {
+    const ops: BridgeOp[] = [];
+    const { t } = await connected({
+      authorize: (_s, op) => {
+        ops.push(op);
+        return true;
+      },
+    });
+    t.inject({
+      type: 'query',
+      id: 'u1',
+      collection: 'users',
+      op: 'upsert',
+      argsJson: '{"id":"a","role":"user","n":1}',
+    });
+    await tick();
+    t.inject({
+      type: 'query',
+      id: 'u2',
+      collection: 'users',
+      op: 'update',
+      argsJson: '{"filter":{"role":"user"},"ops":{"$inc":{"n":2}}}',
+      optionsJson: '{"limit":1}',
+    });
+    await tick();
+    expect(ops).toEqual([
+      { collection: 'users', kind: 'upsert', doc: { id: 'a', role: 'user', n: 1 } },
+      { collection: 'users', kind: 'update', filter: { role: 'user' }, update: { $inc: { n: 2 } } },
+    ]);
+    expect(responseFor(t, 'u1')).toMatchObject({ ok: true, value: 'inserted' });
+    expect(responseFor(t, 'u2')).toMatchObject({ ok: true, value: 1 });
+  });
+
+  it('a denied update never runs', async () => {
+    const { t } = await connected({ authorize: (_s, op) => op.kind !== 'update' });
+    t.inject({
+      type: 'query',
+      id: 'ins',
+      collection: 'users',
+      op: 'insert',
+      argsJson: '{"id":"a","role":"user"}',
+    });
+    await tick();
+    t.inject({
+      type: 'query',
+      id: 'upd',
+      collection: 'users',
+      op: 'update',
+      argsJson: '{"filter":{},"ops":{"role":"admin"}}',
+    });
+    await tick();
+    t.inject({ type: 'query', id: 'chk', collection: 'users', op: 'find', argsJson: '{}' });
+    await tick();
+    expect(errorKindFor(t, 'upd')).toBe('forbidden');
+    expect(responseFor(t, 'chk')).toMatchObject({ ok: true, value: [{ id: 'a', role: 'user' }] });
   });
 });
 

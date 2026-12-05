@@ -45,6 +45,8 @@ import type {
   Collection,                 // one collection on that handle
   QueryOptions, SortKey,      // sort / limit / offset
   TxProxy, TxCollection,      // what db.transaction(cb) passes to cb
+  UpdateOps, UpdateOperators, UpdatePatch, UpsertResult, // update / upsert arguments and result
+  Migration, MigrationStatus, // open(path, { schema, migrations })
   BackupStats, RestoreOptions, RestoreStats,
 } from 'nookdb';
 ```
@@ -63,15 +65,26 @@ class Database {
   backup(destPath: string): Promise<BackupStats>;
   restore(srcPath: string, opts?: RestoreOptions): Promise<RestoreStats>;
   migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }>;
-  migrateRun(versions: number[]): Promise<void>;
+  migrateRun(versions: number[]): Promise<void>;            // record versions without running code
   migrateListApplied(): Promise<number[]>;
+  migrateListPending(versions: number[]): Promise<number[]>;
   close(): void;
 }
 ```
 
 ## `SchemaDatabase<TSchema>` (typed handle)
 
-Returned by `open(path, { schema })`. Every collection key from `TSchema` becomes a typed `Collection` proxy on the handle, plus the same `backup` / `restore` / `migrate*` / `listCollectionNames` / `close` methods.
+Returned by `open(path, { schema, migrations? })`. Every collection key from `TSchema` becomes a typed `Collection` proxy on the handle, plus the same `backup` / `restore` / `migrate*` / `listCollectionNames` / `close` methods. Here `migrateStatus()` also returns `pending`, and `migrateListPending()` defaults to the versions of the `migrations` passed to `open`.
+
+```ts
+interface Migration<TSchema> {
+  version: number;                              // integer ≥ 1, unique
+  name?: string;
+  up(tx: TxProxy<TSchema>): Promise<unknown>;   // runs in one transaction with its ledger record
+}
+```
+
+Pending migrations run during `open`; a failure rejects with `NookMigrationError`. See [Migrations](/guides/migrations/).
 
 ```ts
 const db = await open('./app.db', { schema: { users: s.collection({ /* … */ }) } });
@@ -93,12 +106,18 @@ interface Collection<Doc> {
   find(filter?: Filter, options?: QueryOptions): Promise<Doc[]>;
   findOne(filter?: Filter, options?: QueryOptions): Promise<Doc | null>;
   count(filter?: Filter, options?: QueryOptions): Promise<number>;
-  update(filter: Filter, patch: Partial<Doc>): Promise<number>;   // every match, shallow patch
+  update(filter: Filter, ops: UpdateOps<Doc>): Promise<number>;   // every match, atomic; returns matches
+  upsert(doc: Partial<Doc>): Promise<'inserted' | 'replaced'>;    // insert, or replace the whole doc
   delete(filter?: Filter): Promise<number>;                       // every match
   live(filter?: Filter, options?: QueryOptions): LiveQuery<Doc>;
 }
 
 type Filter = Record<string, unknown>;   // { field: value } or { field: { $gt: 1 } }
+
+// A plain patch (shorthand for $set; undefined removes an optional field),
+// or operators: $set, $unset (optional fields), $inc (number fields),
+// $push / $pull (array fields). Never both in one object.
+type UpdateOps<Doc> = UpdatePatch<Doc> | UpdateOperators<Doc>;
 
 interface QueryOptions {
   sort?: Record<string, 'asc' | 'desc'> | readonly SortKey[];
