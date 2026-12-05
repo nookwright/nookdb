@@ -8,7 +8,7 @@ React hook for reactive [`nookdb`](https://www.npmjs.com/package/nookdb) queries
 npm install @nookdb/react nookdb react
 ```
 
-Peer deps: `nookdb ^1.0.0`, `react ^18 || ^19`.
+Peer deps: `nookdb ^2.0.0`, `react ^18 || ^19`.
 
 ## useLive
 

@@ -10,5 +10,6 @@ This package is the platform-dispatch loader. The actual native binary is delive
 - `@nookdb/binding-linux-arm64-gnu`
 - `@nookdb/binding-linux-x64-musl`
 - `@nookdb/binding-win32-x64-msvc`
+- `@nookdb/binding-win32-arm64-msvc`
 
 You should not depend on this package directly — install [`nookdb`](https://www.npmjs.com/package/nookdb) instead.

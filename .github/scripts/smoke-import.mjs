@@ -2,7 +2,7 @@
 // Verifies the NAPI binding loads and a minimal CRUD happy-path works.
 //
 // Usage (from repo root, after `pnpm build`):
-//   node scripts/smoke-import.mjs
+//   node .github/scripts/smoke-import.mjs
 //
 // Imports nookdb via a workspace-relative path so it works without `nookdb`
 // being installed at the repo root.
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const nookdbEntry = path.resolve(__dirname, '..', 'packages', 'nookdb', 'dist', 'index.js');
+const nookdbEntry = path.resolve(__dirname, '..', '..', 'packages', 'nookdb', 'dist', 'index.js');
 const { open, s } = await import(pathToFileURL(nookdbEntry).href);
 
 const dbPath = path.join(os.tmpdir(), 'nook-smoke-' + Date.now() + '.db');

@@ -17,8 +17,12 @@
   },
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "files": [
     "dist",
+    "!dist/.tsbuildinfo",
+    "src",
+    "!src/**/__tests__",
     "README.md",
     "LICENSE"
   ],
@@ -44,10 +48,14 @@
     "lint": "eslint src --max-warnings=0"
   },
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "peerDependencies": {
-    "nookdb": "^1.0.0",
+    "nookdb": "^2.0.0",
     "electron": ">=28"
   },
   "devDependencies": {

@@ -1,6 +1,6 @@
 # nookdb
 
-> Schema-first, reactive, local-first database for Electron and Node 20+.
+> Schema-first, reactive, local-first database for Electron and Node 22+.
 
 Built on a Rust core ([`redb`](https://crates.io/crates/redb)) exposed via NAPI-rs. ACID transactions, fsync where it matters, kill-9 crash safety.
 

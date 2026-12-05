@@ -10,10 +10,13 @@ Thanks for your interest! Nook is in early development and not yet open to broad
 
 ## Dev Workflow
 
+Prerequisites: Node 22+, pnpm (version pinned in `package.json` `packageManager`; `corepack enable` picks it up), Rust (version pinned in `rust-toolchain.toml`; rustup installs it on first use).
+
 1. `pnpm install` — bootstraps the workspace
 2. `pnpm build:napi:debug` — builds the native binding for your platform
 3. `pnpm test` — runs the full test suite (Rust + JS)
 4. `pnpm lint` — runs all lints (must be clean before commit)
+5. `pnpm check` — runs exactly what CI runs; must pass before opening a PR
 
 ## Commit Style
 

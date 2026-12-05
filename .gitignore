@@ -29,8 +29,6 @@ crates/nookdb-napi/index.d.ts
 # OS
 .DS_Store
 
-# Local-only auxiliary (npm scope placeholder publish — see memory/nookwright-brand-decision.md)
-nookwright-placeholder/
 Thumbs.db
 
 # Editor
@@ -46,23 +44,12 @@ Thumbs.db
 .env.local
 .env.*.local
 
-# Coverage
+# Coverage / test reports
 coverage/
 *.lcov
 lcov.info
+test-results/
+playwright-report/
 
 # Misc
 *.log
-
-# Public-repo safety — NEVER push to the public remote
-# These are internal-only artifacts that exist in the development/scratch repo
-# but must not leak here. This is a hard-stop defense beyond the pre-push audit
-# checklist; if a future contributor (or agent) re-syncs from the private repo
-# and forgets to exclude these, .gitignore catches them at staging time.
-PRD.md
-CLAUDE.md
-AGENTS.md
-GEMINI.md
-docs/superpowers/
-.claude/
-.superpowers/

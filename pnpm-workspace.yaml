@@ -4,3 +4,9 @@ packages:
   - 'docs'
   - 'examples/*'
   - 'benchmarks'
+
+# Dependencies allowed to run install scripts.
+onlyBuiltDependencies:
+  - better-sqlite3
+  - electron
+  - esbuild

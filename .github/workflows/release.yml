@@ -12,9 +12,8 @@ on:
         type: choice
         options: ['true', 'false']
 
-permissions:
-  contents: write
-  id-token: write
+# Each job declares the permissions it needs.
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -22,70 +21,28 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    strategy:
+    name: Build bindings
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-binding.yml
+    with:
       fail-fast: true
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-22.04
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-22.04
-            setup: |
-              cargo install cargo-zigbuild
-              pip3 install ziglang
-              rustup target add aarch64-unknown-linux-gnu
-            extra: --cross-compile
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-22.04
-            setup: |
-              cargo install cargo-zigbuild
-              pip3 install ziglang
-              rustup target add x86_64-unknown-linux-musl
-            extra: --cross-compile
-          - target: x86_64-apple-darwin
-            runner: macos-15
-            setup: |
-              brew install zig
-              cargo install --locked cargo-zigbuild
-              rustup target add x86_64-apple-darwin
-            extra: --cross-compile
-          - target: aarch64-apple-darwin
-            runner: macos-15
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v3
-        with: { version: 10 }
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: pnpm }
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: '${{ matrix.target }}' }
-      - if: matrix.setup != ''
-        run: ${{ matrix.setup }}
-      - run: pnpm install --frozen-lockfile
-      - name: Build binding
-        run: pnpm --filter @nookdb/binding exec napi build --platform --release --target ${{ matrix.target }} --js index.js --dts index.d.ts ${{ matrix.extra }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: binding-${{ matrix.target }}
-          path: crates/nookdb-napi/*.node
-          if-no-files-found: error
 
   publish-bindings:
     name: Publish binding packages
     needs: build
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # npm provenance
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v3
-        with: { version: 10 }
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: pnpm, registry-url: 'https://registry.npmjs.org' }
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
       - name: Build TS (binding index.js/index.d.ts regeneration)
         run: pnpm --filter @nookdb/binding exec napi build --platform --release --js index.js --dts index.d.ts
@@ -93,11 +50,11 @@ jobs:
         with:
           path: crates/nookdb-napi/artifacts
           pattern: binding-*
-          merge-multiple: true   # flatten: all .node files land directly under artifacts/
+          merge-multiple: true # flatten: all .node files land directly under artifacts/
       - name: Create npm/<triple>/ skeletons (package.json templates per target)
         working-directory: crates/nookdb-napi
         run: pnpm exec napi create-npm-dirs
-      - name: Ensure publishConfig.access=public on each sibling package.json
+      - name: Add LICENSE and publishConfig to each per-platform package
         shell: bash
         working-directory: crates/nookdb-napi
         run: |
@@ -107,7 +64,8 @@ jobs:
           # not propagate via napi create-npm-dirs; inject it explicitly on
           # each generated sibling manifest.
           for dir in npm/*/; do
-            node -e "const fs=require('fs'),p='${dir}package.json',pkg=JSON.parse(fs.readFileSync(p,'utf8'));pkg.publishConfig=Object.assign({access:'public',provenance:true,registry:'https://registry.npmjs.org/'},pkg.publishConfig||{});fs.writeFileSync(p,JSON.stringify(pkg,null,2)+'\n');"
+            cp LICENSE "$dir"
+            node -e "const fs=require('fs'),p='${dir}package.json',pkg=JSON.parse(fs.readFileSync(p,'utf8'));pkg.publishConfig=Object.assign({access:'public',provenance:true,registry:'https://registry.npmjs.org/'},pkg.publishConfig||{});if(Array.isArray(pkg.files)&&!pkg.files.includes('LICENSE'))pkg.files.push('LICENSE');fs.writeFileSync(p,JSON.stringify(pkg,null,2)+'\n');"
           done
           echo "--- sample sibling manifest ---"
           cat npm/darwin-x64/package.json
@@ -140,80 +98,52 @@ jobs:
     needs: publish-bindings
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # npm provenance
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v3
-        with: { version: 10 }
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: pnpm, registry-url: 'https://registry.npmjs.org' }
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
       - name: Build binding (regenerate index.js/index.d.ts)
         run: pnpm --filter @nookdb/binding exec napi build --platform --release --js index.js --dts index.d.ts
       - run: pnpm build:ts
-      # Source manifest deliberately omits optionalDependencies because the 6 sibling
-      # @nookdb/binding-<triple> packages don't exist on npm at dev time; pnpm install
-      # --frozen-lockfile would fail. We inject them here, at publish time, pinned to
-      # the dispatcher's own version (always lock-step).
+      # The source manifest deliberately omits optionalDependencies because the
+      # per-platform @nookdb/binding-<triple> packages don't exist on npm at dev
+      # time; pnpm install --frozen-lockfile would fail. They are injected here,
+      # at publish time, pinned to the dispatcher's own version (always lock-step).
+      # The list is derived from napi.targets via the generated npm/ dirs.
       - name: Inject optionalDependencies into dispatcher package.json
         shell: bash
-        run: |
-          node -e "const fs=require('fs'),p='crates/nookdb-napi/package.json',pkg=JSON.parse(fs.readFileSync(p,'utf8')),v=pkg.version;pkg.optionalDependencies={'@nookdb/binding-darwin-x64':v,'@nookdb/binding-darwin-arm64':v,'@nookdb/binding-linux-x64-gnu':v,'@nookdb/binding-linux-arm64-gnu':v,'@nookdb/binding-linux-x64-musl':v,'@nookdb/binding-win32-x64-msvc':v};fs.writeFileSync(p,JSON.stringify(pkg,null,2)+'\n');"
-          echo "--- injected manifest ---"
-          cat crates/nookdb-napi/package.json
-      - name: Publish @nookdb/binding (dispatcher)
-        if: ${{ inputs.dry-run != 'true' }}
         working-directory: crates/nookdb-napi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        # pnpm publish (vs npm publish) rewrites `workspace:*` deps to the
-        # actual version before uploading. npm publish leaves them verbatim,
-        # which makes the published tarball uninstallable.
-        run: pnpm publish --provenance --access public --no-git-checks
-      - name: Publish nookdb
-        if: ${{ inputs.dry-run != 'true' }}
-        working-directory: packages/nookdb
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        # pnpm publish (vs npm publish) rewrites `workspace:*` deps to the
-        # actual version before uploading. npm publish leaves them verbatim,
-        # which makes the published tarball uninstallable.
-        run: pnpm publish --provenance --access public --no-git-checks
-      - name: Publish @nookdb/react
-        if: ${{ inputs.dry-run != 'true' }}
-        working-directory: packages/react
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        # pnpm publish (vs npm publish) rewrites `workspace:*` deps to the
-        # actual version before uploading. npm publish leaves them verbatim,
-        # which makes the published tarball uninstallable.
-        run: pnpm publish --provenance --access public --no-git-checks
-      - name: Publish @nookdb/electron
-        if: ${{ inputs.dry-run != 'true' }}
-        working-directory: packages/electron
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        # pnpm publish (vs npm publish) rewrites `workspace:*` deps to the
-        # actual version before uploading. npm publish leaves them verbatim,
-        # which makes the published tarball uninstallable.
-        run: pnpm publish --provenance --access public --no-git-checks
-      - name: Publish @nookdb/cli
-        if: ${{ inputs.dry-run != 'true' }}
-        working-directory: packages/cli
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        # pnpm publish (vs npm publish) rewrites `workspace:*` deps to the
-        # actual version before uploading. npm publish leaves them verbatim,
-        # which makes the published tarball uninstallable.
-        run: pnpm publish --provenance --access public --no-git-checks
-      - name: Dry-run pack
-        if: ${{ inputs.dry-run == 'true' }}
+        run: |
+          set -euo pipefail
+          pnpm exec napi create-npm-dirs
+          node -e "const fs=require('fs'),path=require('path'),p='package.json',pkg=JSON.parse(fs.readFileSync(p,'utf8')),v=pkg.version;const names=fs.readdirSync('npm').map(d=>JSON.parse(fs.readFileSync(path.join('npm',d,'package.json'),'utf8')).name).sort();pkg.optionalDependencies=Object.fromEntries(names.map(n=>[n,v]));fs.writeFileSync(p,JSON.stringify(pkg,null,2)+'\n');"
+          rm -rf npm
+          echo "--- injected manifest ---"
+          cat package.json
+      # pnpm publish (vs npm publish) rewrites `workspace:*` deps to the actual
+      # version before uploading; npm publish leaves them verbatim, which makes
+      # the published tarball uninstallable. Order matters: dependencies first.
+      - name: Publish npm packages
         shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
           for dir in crates/nookdb-napi packages/nookdb packages/react packages/electron packages/cli; do
             echo "--- $dir ---"
-            ( cd "$dir" && npm pack --dry-run )
+            if [ "$DRY_RUN" = "true" ]; then
+              ( cd "$dir" && npm pack --dry-run )
+            else
+              ( cd "$dir" && pnpm publish --provenance --access public --no-git-checks )
+            fi
           done
 
   publish-crates:
@@ -221,14 +151,18 @@ jobs:
     needs: publish-dispatcher-and-main
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
       - name: cargo publish (dry-run when requested)
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
-          if [ "${{ inputs.dry-run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             cargo publish -p nookdb-core --dry-run
           else
             cargo publish -p nookdb-core
@@ -240,6 +174,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') && inputs.dry-run != 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
+    permissions:
+      contents: write # create the release
     steps:
       - uses: actions/checkout@v4
       # Extracts the Keep a Changelog section for the released version.

@@ -95,4 +95,25 @@ export default [
       '@typescript-eslint/no-unsafe-assignment': 'off',
     },
   },
+  // --- @nookdb/cli (typed lint for .ts) ---
+  {
+    files: ['packages/cli/src/**/*.ts'],
+    languageOptions: {
+      parser: tsparser,
+      parserOptions: {
+        ecmaVersion: 2022,
+        sourceType: 'module',
+        project: [resolve(__dirname, 'packages/cli/tsconfig.eslint.json')],
+        tsconfigRootDir: __dirname,
+      },
+    },
+    plugins: { '@typescript-eslint': tseslint },
+    rules: { ...sharedTsRules },
+  },
+  {
+    files: ['packages/cli/src/**/__tests__/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+    },
+  },
 ];

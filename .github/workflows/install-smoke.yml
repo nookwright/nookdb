@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to test (e.g., 1.0.0)'
-        required: true
+        description: 'Version or dist-tag to test (e.g. 2.0.0)'
+        required: false
+        default: 'latest'
         type: string
   schedule:
-    - cron: '0 6 * * *'  # daily; smoke-tests the latest published release
+    - cron: '0 6 * * *' # daily; smoke-tests the latest published release
 
 permissions:
   contents: read
@@ -21,20 +22,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-13 and macos-14 were retired; macos-15-intel covers darwin-x64
-        # and macos-15 covers darwin-arm64.
+        # macos-15-intel covers darwin-x64 and macos-15 covers darwin-arm64.
         os: [ubuntu-22.04, macos-15-intel, macos-15, windows-2022]
-        node: [20, 22, 24]
+        node: [22, 24]
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
       - name: Install + smoke
         shell: bash
+        env:
+          VERSION: ${{ inputs.version || 'latest' }}
         run: |
           set -euo pipefail
           mkdir -p smoke && cd smoke
           npm init -y
-          VERSION="${{ inputs.version || 'latest' }}"
           npm install "nookdb@$VERSION"
-          node -e "const { open, s } = require('nookdb'); (async () => { const db = await open(require('path').join(require('os').tmpdir(), 'smoke-' + Date.now() + '.db'), { schema: { items: s.collection({ id: s.id(), v: s.number() }) } }); await db.items.insert({ id: 'a', v: 1 }); const all = await db.items.find({}); if (all.length !== 1) process.exit(1); db.close(); console.log('OK'); })().catch(e => { console.error(e); process.exit(1); });"
+          # nookdb is ESM-only: load it with import(), not require().
+          node --input-type=module -e "
+            import os from 'node:os';
+            import path from 'node:path';
+            const { open, s } = await import('nookdb');
+            const db = await open(path.join(os.tmpdir(), 'smoke-' + Date.now() + '.db'), {
+              schema: { items: s.collection({ id: s.id(), v: s.number() }) },
+            });
+            await db.items.insert({ id: 'a', v: 1 });
+            const all = await db.items.find({});
+            if (all.length !== 1) throw new Error('expected 1 item, got ' + all.length);
+            db.close();
+            console.log('OK');
+          "

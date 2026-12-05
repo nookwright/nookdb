@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./brand/nookdb-logo.png" alt="NookDB" width="128" />
+  <img src="./.github/assets/nookdb-logo.png" alt="NookDB" width="128" />
 </p>
 
 <h1 align="center">NookDB</h1>
@@ -54,7 +54,7 @@ pnpm add @nookdb/electron   # main / preload / renderer bridge
 pnpm add -D @nookdb/cli     # nookdb backup | restore | migrate | inspect
 ```
 
-Prebuilt native binaries ship for linux x64/arm64 (gnu + musl), macOS x64/arm64, and Windows x64-msvc. Requires **Node 20+**.
+Prebuilt native binaries ship for Linux x64 (glibc + musl) and arm64 (glibc), macOS x64/arm64, and Windows x64/arm64. Requires **Node 22+**.
 
 ## Quick start
 
@@ -172,13 +172,14 @@ nookdb inspect ./app.db
 
 ## Development
 
-Prerequisites: Node 20+, pnpm 10+, Rust stable (**MSRV 1.78**).
+Prerequisites: Node 22+, pnpm 10 (pinned via `packageManager`; run `corepack enable`), Rust (pinned in `rust-toolchain.toml`; **MSRV 1.78**).
 
 ```bash
 pnpm install
 pnpm build         # builds NAPI binding + TS packages
 pnpm test          # runs Rust + JS tests
 pnpm lint          # runs all lints
+pnpm check         # everything CI runs (fmt, clippy, tests, build, lint)
 ```
 
 Playwright Electron E2E (Linux requires xvfb):
@@ -187,7 +188,7 @@ Playwright Electron E2E (Linux requires xvfb):
 pnpm --filter @nookdb/electron test:e2e
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for details.
 
 ## About Nookwright
 

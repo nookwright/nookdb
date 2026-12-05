@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in nookdb does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Security issues: please do not file them here; see the security policy instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead? Include the full error message and stack trace if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest schema and code that shows the problem, or a link to a repository.
+      render: ts
+    validations:
+      required: true
+  - type: input
+    id: nookdb-version
+    attributes:
+      label: nookdb version
+      description: Output of `npm ls nookdb @nookdb/electron @nookdb/react` (or the versions from your lockfile).
+      placeholder: nookdb@2.0.0
+    validations:
+      required: true
+  - type: input
+    id: electron-version
+    attributes:
+      label: Electron version
+      description: Leave empty if you use nookdb from plain Node.
+      placeholder: '33.2.0'
+  - type: input
+    id: node-version
+    attributes:
+      label: Node version
+      placeholder: '22.12.0'
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system and architecture
+      options:
+        - Windows x64
+        - Windows arm64
+        - macOS arm64 (Apple silicon)
+        - macOS x64 (Intel)
+        - Linux x64 (glibc)
+        - Linux x64 (musl)
+        - Linux arm64 (glibc)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Logs, screenshots, or notes on how often it happens.

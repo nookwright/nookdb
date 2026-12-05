@@ -21,8 +21,10 @@ serde_json = "1"
 [build-dependencies]
 napi-build = "2"
 
+# Mirrors [workspace.lints] except `unsafe_code`: napi-derive's expansion emits
+# `allow(unsafe_code)`, which cannot override the workspace's `forbid`. Inheriting
+# would mean relaxing `forbid` to `deny` for nookdb-core as well, so keep a copy.
 [lints.rust]
-# napi-derive macro expansion emits allow(unsafe_code); override workspace forbid here only
 unsafe_code = "allow"
 unused_imports = "warn"
 
@@ -31,5 +33,3 @@ pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 missing_docs_in_private_items = "allow"
 module_name_repetitions = "allow"
-# napi-derive emits some clippy-noisy code we don't control
-new_without_default = "allow"

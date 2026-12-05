@@ -8,7 +8,9 @@ Multi-process bridge for [`nookdb`](https://www.npmjs.com/package/nookdb). Elect
 npm install @nookdb/electron nookdb
 ```
 
-Peer deps: `nookdb ^1.0.0`, `electron ^28`.
+Peer deps: `nookdb ^2.0.0`, `electron >= 28`.
+
+There is no root (`@nookdb/electron`) import: each entry point targets one Electron process, so import from `/main`, `/preload` or `/renderer` explicitly. This keeps main-process code out of preload and renderer bundles.
 
 ## Three-process layout
 

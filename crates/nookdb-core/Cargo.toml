@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 description = "Core engine for Nook — a schema-first, reactive local-first database for Electron."
+# The crash-safety test spawns `src/bin/crash_worker.rs` and kills it mid-write.
+# Both are dev-only: keep them out of the published crate.
+exclude = ["src/bin/", "tests/crash_safety.rs"]
 
 [lib]
 name = "nookdb_core"

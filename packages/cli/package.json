@@ -16,6 +16,7 @@
     "directory": "packages/cli"
   },
   "type": "module",
+  "sideEffects": false,
   "license": "MIT",
   "bin": {
     "nookdb": "./bin/nookdb.mjs"
@@ -24,13 +25,18 @@
   "types": "./dist/runtime.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/runtime.js",
-      "types": "./dist/runtime.d.ts"
+      "types": "./dist/runtime.d.ts",
+      "import": "./dist/runtime.js"
     }
   },
   "files": [
     "bin",
-    "dist"
+    "dist",
+    "!dist/.tsbuildinfo",
+    "src",
+    "!src/**/__tests__",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -51,6 +57,10 @@
     "vitest": "^1.5.0"
   },
   "engines": {
-    "node": ">= 20"
+    "node": ">= 22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

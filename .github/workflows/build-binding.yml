@@ -1,0 +1,115 @@
+name: Build binding
+
+# Reusable workflow: builds the native binding for every supported target and
+# uploads one `binding-<target>` artifact per target. Called by
+# build-matrix.yml (push / pull request) and release.yml.
+
+on:
+  workflow_call:
+    inputs:
+      smoke:
+        description: 'Run the import smoke test on targets the build host can load'
+        type: boolean
+        default: false
+      fail-fast:
+        description: 'Cancel the remaining targets when one fails'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: ${{ inputs.fail-fast }}
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+            smoke: true
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04
+            cross: true
+            setup: |
+              cargo install cargo-zigbuild
+              pip3 install ziglang
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-22.04
+            cross: true
+            setup: |
+              cargo install cargo-zigbuild
+              pip3 install ziglang
+          # Cross-compiled on the arm64 macos-15 runner, so the binary cannot be
+          # loaded on the build host: no smoke test.
+          - target: x86_64-apple-darwin
+            runner: macos-15
+            cross: true
+            setup: |
+              brew install zig
+              cargo install --locked cargo-zigbuild
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            smoke: true
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+            smoke: true
+          # Cross-compiled on the x64 runner with the MSVC ARM64 build tools that
+          # ship on the image; no zig needed. Not loadable on the host: no smoke.
+          - target: aarch64-pc-windows-msvc
+            runner: windows-2022
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-cargo-
+
+      - name: Platform setup
+        if: matrix.setup != ''
+        run: ${{ matrix.setup }}
+
+      - name: Install JS deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Build binding
+        run: pnpm --filter @nookdb/binding exec napi build --platform --release --target ${{ matrix.target }} --js index.js --dts index.d.ts ${{ matrix.cross && '--cross-compile' || '' }}
+
+      - name: Smoke import
+        if: inputs.smoke && matrix.smoke
+        shell: bash
+        run: |
+          pnpm build:ts
+          node .github/scripts/smoke-import.mjs
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binding-${{ matrix.target }}
+          path: crates/nookdb-napi/*.node
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'push' && 90 || 7 }}
