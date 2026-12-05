@@ -115,6 +115,87 @@ Options:
 
 The command prints nothing on stdout, which carries the protocol, and returns when the client disconnects. MCP clients normally start it themselves, e.g. `"command": "nookdb", "args": ["mcp", "/path/to/app.db"]`.
 
+### `nookdb export <db> --collection <name>`
+
+Writes the documents of one collection as JSON, JSON Lines or CSV, to stdout or to a file.
+
+```bash
+nookdb export ./app.db --collection users --schema ./schema.mjs --out users.csv
+# exported 1240 documents from users to users.csv
+
+nookdb export ./app.db --collection users --format jsonl | grep admin
+```
+
+Options:
+- `--format json|jsonl|csv` — defaults to the extension of `--out` (`.json`, `.jsonl` or `.ndjson`, `.csv`), else `json`.
+- `--out <file>` — write to a file instead of stdout. The file is written under a temporary name and renamed when complete, so a failed export never leaves a partial file. A one-line summary is printed (`--json` prints it as an object).
+- `--schema <module>` — a module exporting `schema`, like the one `migrate run --migrations` reads (your migrations module works). With it, documents are read through the typed API, fields come out in declaration order, and `--filter` is available.
+- `--filter '<json>'` — export only matching documents, using the [query filter](/guides/queries/) syntax: `--filter '{"role":"admin","age":{"$gte":18}}'`. Needs `--schema`.
+
+Without `--schema`, export reads the stored documents of the file directly, so you can dump a database without the app's code.
+
+Formats:
+- **json** — one array, pretty-printed with two-space indentation, whatever the destination.
+- **jsonl** — one compact document per line. Best for large collections and for piping into other tools.
+- **csv** — RFC 4180, UTF-8 without a byte order mark, CRLF line endings. The header lists the schema's fields in declaration order, or without a schema every key in the order first seen. Cells:
+  - strings, ids and dates (ISO-8601 strings) as their text; an empty string as `""`;
+  - numbers and booleans as plain text (`42`, `1.5`, `true`);
+  - arrays (and any object) as JSON, for example `"[""a"",""b""]"`;
+  - `null` and missing fields as an empty, unquoted cell.
+
+  A cell is quoted when it contains a comma, a quote, a line break, or starts or ends with a space.
+
+### `nookdb import <db> <file> --collection <name> --schema <module>`
+
+Validates every record of a JSON, JSON Lines or CSV file against the schema and writes them all in **one transaction**: either every record is imported or nothing is.
+
+```bash
+nookdb import ./app.db users.csv --collection users --schema ./schema.mjs
+# imported 1240 documents into users
+
+nookdb import ./app.db users.json --collection users --schema ./schema.mjs --mode upsert
+# imported 3 documents into users (1 inserted, 2 replaced)
+```
+
+Options:
+- `--schema <module>` — required. Each record goes through the typed API, so it is checked exactly like an `insert` from your app: required fields, types, `min`/`max`, enum values, unique indexes. Ids and `.default(...)` values are filled in when a record leaves them out.
+- `--format json|jsonl|csv` — defaults to the file extension (`.json`, `.jsonl` or `.ndjson`, `.csv`).
+- `--mode insert|upsert` — `insert` (the default) rejects a record whose id already exists; `upsert` replaces that document as a whole.
+- `--dry-run` — validate everything, write nothing.
+- `--ignore-unknown` — drop CSV columns and JSON fields the schema does not declare. Without it they are errors.
+- `--json` — print the summary, or the list of errors, as a JSON object on stdout.
+
+The **json** format is an array of objects, **jsonl** one object per line (blank lines are skipped). An empty file imports nothing; so does a CSV with only a header.
+
+#### CSV conversion
+
+The first row names the columns, in any order. Each cell is converted with the type of its field:
+
+| Field type | Cell |
+| --- | --- |
+| `s.string()`, `s.id()`, `s.date()` | the text, unchanged (no trimming) |
+| `s.number()` | a decimal number such as `42`, `-1.5` or `1e21`; spaces around it are ignored |
+| `s.boolean()` | `true` or `false`, in any case |
+| `s.enum([...])` | one of the variants, exactly |
+| `s.array(...)` | a JSON array, such as `["a","b"]` or `[1,2]` |
+
+An empty, unquoted cell means "no value": the field is set to `null` if it is `.nullable()`, and left out otherwise, so a default or a generated id applies and a missing required field is reported. A quoted empty cell (`""`) is the empty string. A column that is absent from the header is treated as empty in every row; a column for a required field without a default must be present.
+
+A byte order mark, CRLF or LF line endings, and quoted cells containing commas, quotes or line breaks are all accepted.
+
+Export → import round-trips: a file written by `nookdb export` imports back to identical documents in every format. The one value CSV cannot tell apart is a field that is both `.optional()` and `.nullable()`: an empty cell imports as `null`, so a document that left such a field out gets `null` back.
+
+#### Errors
+
+Nothing is written when any record fails. Each error names the record (counting from 1, after the header for CSV), the line it starts on for CSV and JSON Lines, and the field and reason. Duplicate ids, and duplicate values of a unique index, name both records. Up to 20 errors are listed:
+
+```text
+error import into users failed with 3 errors; nothing was written
+  record 2 (line 3): field "age": expected a number, got "abc"
+  record 5 (line 6): missing required field "email"
+  record 9 (line 10): duplicate id "u1" (also in record 1)
+```
+
 ## Exit codes
 
 - `0` — success

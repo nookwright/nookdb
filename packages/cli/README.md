@@ -25,6 +25,15 @@ npx @nookdb/cli inspect ./app.db
 | `nookdb migrate run <db> --versions 1,2,3` | Record versions as applied without running code. |
 | `nookdb inspect <db>` | Print schema, collection counts, index summary. |
 | `nookdb mcp <db> [--schema <module>] [--write]` | Serve the database to an MCP client over stdio; read-only unless `--write`. |
+| `nookdb export <db> --collection <name> [--format json\|jsonl\|csv] [--out <file>] [--schema <module>] [--filter <json>]` | Write a collection as JSON, JSON Lines or CSV (stdout by default). Works without a schema on a closed file. |
+| `nookdb import <db> <file> --collection <name> --schema <module> [--format …] [--mode insert\|upsert] [--dry-run] [--ignore-unknown]` | Validate every record against the schema and write them all in one transaction, or nothing. |
+
+```
+nookdb export ./app.db --collection users --schema ./schema.mjs --out users.csv
+nookdb import ./fresh.db users.csv --collection users --schema ./schema.mjs
+```
+
+CSV cells are converted with the schema's field types; an empty unquoted cell is `null` for a nullable field and absent otherwise, and `""` is the empty string. Import errors name the record, line, field and reason. See the guide for the full rules.
 
 Exit codes: `0` success, `1` runtime failure, `2` usage error (missing argument, unknown command).
 

@@ -1,8 +1,7 @@
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { open, type Migration, type SchemaShape } from 'nookdb';
 import type { Command } from 'commander';
 import { printLine } from '../render.js';
+import { importUserModule, isRecord } from '../user-module.js';
 
 export interface MigrateCmdCtx {
   stdout: NodeJS.WritableStream;
@@ -27,10 +26,6 @@ function parseVersions(raw: string): number[] {
   return out;
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
-
 /**
  * Imports a migrations module: an ES module (or CommonJS file) exporting
  * `migrations` (an array of `{ version, name?, up }`) and, for `run`, the
@@ -38,18 +33,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  * export. Relative paths resolve against the current directory.
  */
 async function loadMigrationsModule(file: string): Promise<MigrationsModule> {
-  const url = pathToFileURL(resolve(file)).href;
-  let mod: unknown;
-  try {
-    mod = await import(url);
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`[invalid_arg] cannot load migrations module ${file}: ${reason}`);
-  }
-  let source: Record<string, unknown> = isRecord(mod) ? mod : {};
-  if (source.migrations === undefined && isRecord(source.default)) {
-    source = source.default;
-  }
+  const source = await importUserModule(file, 'migrations module', 'migrations');
   if (!Array.isArray(source.migrations)) {
     throw new Error(`[invalid_arg] ${file} must export \`migrations\` (an array)`);
   }
