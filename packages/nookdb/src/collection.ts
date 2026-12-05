@@ -60,11 +60,13 @@ export interface QueryOptions {
  * the object form is converted via `Object.entries`, which is reliable
  * unless integer-like keys would be reordered (guarded below).
  *
+ * @internal Shared with the transaction proxy in `database.ts`.
+ *
  * @throws {NookInvalidArgError} when `sort` is given in object form with
  *   more than one key and an integer-like field name, since JS key ordering
  *   would silently rewrite the sort priority.
  */
-function serializeOptions(options?: QueryOptions): string | undefined {
+export function serializeOptions(options?: QueryOptions): string | undefined {
   if (!options) return undefined;
   const wire: { sort?: [string, string][]; limit?: number; offset?: number } = {};
   if (options.sort) {
@@ -113,9 +115,24 @@ export interface NativeSchemaDatabase extends LiveNative {
   commitWriteTxn(txHandle: number): Promise<void>;
   rollbackWriteTxn(txHandle: number): Promise<void>;
   txInsert(txHandle: number, collection: string, docJson: string): Promise<void>;
-  txFind(txHandle: number, collection: string, filterJson: string): Promise<string[]>;
-  txFindOne(txHandle: number, collection: string, filterJson: string): Promise<string | null>;
-  txCount(txHandle: number, collection: string, filterJson: string): Promise<number>;
+  txFind(
+    txHandle: number,
+    collection: string,
+    filterJson: string,
+    optionsJson?: string,
+  ): Promise<string[]>;
+  txFindOne(
+    txHandle: number,
+    collection: string,
+    filterJson: string,
+    optionsJson?: string,
+  ): Promise<string | null>;
+  txCount(
+    txHandle: number,
+    collection: string,
+    filterJson: string,
+    optionsJson?: string,
+  ): Promise<number>;
   txDeleteMany(
     txHandle: number,
     collection: string,

@@ -8,11 +8,18 @@
 use crate::database::Database;
 use crate::error::NookError;
 
-// RESERVED internal collection. Shares the single `entries` keyspace
-// (M1 composite key) with user collections; a user collection named
-// "_meta" would alias this ledger. A reserved-name guard belongs in
-// schema::ir compile-time validation (owner: schema DSL task / M3).
-const META_COLLECTION: &str = "_meta";
+/// Reserved internal collection holding the migration ledger.
+///
+/// It shares the single `entries` keyspace (composite key) with user collections,
+/// so a user collection with this name would alias the ledger: schemas
+/// may not declare it and the raw binding API refuses to write to it.
+pub const META_COLLECTION: &str = "_meta";
+
+/// Returns `true` if `name` is a collection reserved for internal use.
+#[must_use]
+pub fn is_reserved_collection(name: &str) -> bool {
+    name == META_COLLECTION
+}
 const APPLIED_KEY: &[u8] = b"applied_versions";
 
 /// Snapshot of the current migration-ledger state.
@@ -155,6 +162,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let db = Database::open(d.path().join("t.db")).unwrap();
         (d, db)
+    }
+
+    #[test]
+    fn meta_collection_is_reserved_and_user_names_are_not() {
+        assert!(is_reserved_collection("_meta"));
+        assert!(!is_reserved_collection("meta"));
+        assert!(!is_reserved_collection("users"));
     }
 
     #[test]

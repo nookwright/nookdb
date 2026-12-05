@@ -12,7 +12,7 @@ use napi_derive::napi;
 use nookdb_core::collection::Collection;
 use nookdb_core::index::sync_indexes;
 use nookdb_core::live::{LiveEngine, SubId};
-use nookdb_core::migrate::Runner;
+use nookdb_core::migrate::{is_reserved_collection, Runner};
 use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::{
     backup_to_path, restore_from_path, Database as CoreDatabase, NookError, RestoreOptions,
@@ -74,17 +74,21 @@ pub struct JsDatabase {
     /// monotonic `i64` handle minted by `next_tx_id`. Each entry buffers
     /// pending ops in memory; on `commit_write_txn` the buffered ops are
     /// replayed inside a single `Database::write` closure (atomic
-    /// commit/rollback). See M5c §3.1 — the buffer-then-replay shape
-    /// sidesteps redb's `WriteTransaction: !Send` constraint + napi-rs
-    /// async-callback complexity. Lock is held only for handle-table
-    /// mutation (insert/remove/append-op); the actual commit drops the
-    /// guard before doing redb work.
-    tx_states: Arc<Mutex<HashMap<i64, WriteTxState>>>,
+    /// commit/rollback). The buffer-then-replay shape sidesteps redb's
+    /// `WriteTransaction: !Send` constraint + napi-rs async-callback
+    /// complexity. Lock is held only for handle-table mutation
+    /// (insert/remove/append-op); the actual commit drops the guard
+    /// before doing redb work.
+    ///
+    /// Always locked AFTER `inner` (see `with_open_txs`), so `close()`
+    /// can clear it atomically with marking the database closed: no
+    /// transaction begun before `close()` can commit after it.
+    tx_states: Mutex<HashMap<i64, WriteTxState>>,
     /// Monotonic source of `db.transaction` handles. `i64` (not `u64`)
     /// so the NAPI surface returns a plain JS number-safe integer.
     /// Wraps after `i64::MAX` ops in one process (~292 billion years at
     /// 1 µs per txn) — accepted.
-    next_tx_id: Arc<AtomicI64>,
+    next_tx_id: AtomicI64,
 }
 
 /// State for one in-flight `db.transaction(cb)` write txn. The pending
@@ -173,8 +177,8 @@ impl JsDatabase {
                 live: None,
             })),
             live_subs: Mutex::new(HashMap::new()),
-            tx_states: Arc::new(Mutex::new(HashMap::new())),
-            next_tx_id: Arc::new(AtomicI64::new(1)),
+            tx_states: Mutex::new(HashMap::new()),
+            next_tx_id: AtomicI64::new(1),
         })
     }
 
@@ -213,15 +217,19 @@ impl JsDatabase {
                 live,
             })),
             live_subs: Mutex::new(HashMap::new()),
-            tx_states: Arc::new(Mutex::new(HashMap::new())),
-            next_tx_id: Arc::new(AtomicI64::new(1)),
+            tx_states: Mutex::new(HashMap::new()),
+            next_tx_id: AtomicI64::new(1),
         })
     }
 
     /// Stores `value` under `(collection, key)`.
+    ///
+    /// Raw writes bypass validation and secondary indexes, so they are
+    /// rejected with `[schema]` on a database opened with a schema, and
+    /// with `[invalid_arg]` for a reserved internal collection.
     #[napi]
     pub async fn put(&self, collection: String, key: Buffer, value: Buffer) -> napi::Result<()> {
-        let db = self.get_db()?;
+        let db = self.get_db_for_raw_write(&collection, "put")?;
         let key_vec: Vec<u8> = key.into();
         let value_vec: Vec<u8> = value.into();
         tokio::task::spawn_blocking(move || {
@@ -245,9 +253,12 @@ impl JsDatabase {
     }
 
     /// Removes `(collection, key)`. Returns `true` if it existed.
+    ///
+    /// Rejected like `put` on a database opened with a schema or for a
+    /// reserved internal collection.
     #[napi]
     pub async fn delete(&self, collection: String, key: Buffer) -> napi::Result<bool> {
-        let db = self.get_db()?;
+        let db = self.get_db_for_raw_write(&collection, "delete")?;
         let key_vec: Vec<u8> = key.into();
         tokio::task::spawn_blocking(move || db.write(|tx| tx.delete(&collection, &key_vec)))
             .await
@@ -393,9 +404,9 @@ impl JsDatabase {
     /// Requires the database to have been opened via `openWithSchema`
     /// (typed ops need the compiled schema at commit-time).
     ///
-    /// See M5c §3.1 for the rationale behind the buffer-then-replay
-    /// shape (redb `WriteTransaction: !Send` + napi-rs async-callback
-    /// complexity).
+    /// The buffer-then-replay shape exists because redb's
+    /// `WriteTransaction` is `!Send` and napi-rs async callbacks cannot
+    /// hold it across awaits.
     #[napi(js_name = "beginWriteTxn")]
     // Async signature kept for JS-surface uniformity (every typed op is
     // `Promise<T>` even when the Rust body is sync); see the surrounding
@@ -405,22 +416,19 @@ impl JsDatabase {
         // Validate the open-with-schema invariant up front so the
         // failure mode is "[schema] no schema" at begin, not later at
         // commit (cleaner TS-side error path).
-        let (db_arc, schema) = self.get_db_and_schema()?;
-        let id = self.next_tx_id.fetch_add(1, Ordering::SeqCst);
-        let mut guard = self
-            .tx_states
-            .lock()
-            .map_err(|_| napi::Error::from_reason("[transaction] tx registry mutex poisoned"))?;
-        guard.insert(
-            id,
-            WriteTxState {
-                db_arc,
-                schema,
-                ops: Vec::new(),
-            },
-        );
-        drop(guard);
-        Ok(id)
+        self.with_open_txs(|handle, txs| {
+            let schema = handle.schema.clone().ok_or_else(no_schema_error)?;
+            let id = self.next_tx_id.fetch_add(1, Ordering::SeqCst);
+            txs.insert(
+                id,
+                WriteTxState {
+                    db_arc: handle.db.clone(),
+                    schema,
+                    ops: Vec::new(),
+                },
+            );
+            Ok(id)
+        })
     }
 
     /// Buffers an `insert` op against the in-flight write txn
@@ -442,21 +450,16 @@ impl JsDatabase {
         collection: String,
         doc_json: String,
     ) -> napi::Result<()> {
-        let mut guard = self
-            .tx_states
-            .lock()
-            .map_err(|_| napi::Error::from_reason("[transaction] tx registry mutex poisoned"))?;
-        let state = guard.get_mut(&tx_handle).ok_or_else(|| {
-            napi::Error::from_reason(
-                "[transaction] unknown tx handle (already committed/rolled back?)",
-            )
-        })?;
-        state.ops.push(PendingOp::Insert {
-            collection,
-            doc_json,
-        });
-        drop(guard);
-        Ok(())
+        self.with_open_txs(|_, txs| {
+            txs.get_mut(&tx_handle)
+                .ok_or_else(unknown_tx_error)?
+                .ops
+                .push(PendingOp::Insert {
+                    collection,
+                    doc_json,
+                });
+            Ok(())
+        })
     }
 
     /// Buffers a `deleteMany` op against the in-flight write txn
@@ -493,24 +496,20 @@ impl JsDatabase {
         };
         // Push and copy under one lock so the replayed buffer ends with
         // exactly this op; the guard is released before any await.
-        let (db, schema, ops) = {
-            let mut guard = self.tx_states.lock().map_err(|_| {
-                napi::Error::from_reason("[transaction] tx registry mutex poisoned")
-            })?;
-            let state = guard
-                .get_mut(&tx_handle)
-                .ok_or_else(|| napi::Error::from_reason("[transaction] unknown tx handle"))?;
+        let Some((db, schema, ops)) = self.with_open_txs(|_, txs| {
+            let state = txs.get_mut(&tx_handle).ok_or_else(unknown_tx_error)?;
             state.ops.push(op.clone());
             if !count.unwrap_or(true) {
-                return Ok(0);
+                return Ok(None);
             }
-            let copied = (
+            Ok(Some((
                 state.db_arc.clone(),
                 state.schema.clone(),
                 state.ops.clone(),
-            );
-            drop(guard);
-            copied
+            )))
+        })?
+        else {
+            return Ok(0);
         };
         let pushed_len = ops.len();
         let result = tokio::task::spawn_blocking(move || {
@@ -642,16 +641,8 @@ impl JsDatabase {
         // spawn_blocking onto the redb write path. A failed replay
         // still consumes the handle (txn already aborted; caller must
         // begin a new one).
-        let state = {
-            let mut guard = self.tx_states.lock().map_err(|_| {
-                napi::Error::from_reason("[transaction] tx registry mutex poisoned")
-            })?;
-            guard.remove(&tx_handle).ok_or_else(|| {
-                napi::Error::from_reason(
-                    "[transaction] unknown tx handle (already committed/rolled back?)",
-                )
-            })?
-        };
+        let state =
+            self.with_open_txs(|_, txs| txs.remove(&tx_handle).ok_or_else(unknown_tx_error))?;
         let WriteTxState {
             db_arc,
             schema,
@@ -679,15 +670,10 @@ impl JsDatabase {
     // in-memory `HashMap::remove` (no awaits).
     #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn rollback_write_txn(&self, tx_handle: i64) -> napi::Result<()> {
-        let mut guard = self
-            .tx_states
-            .lock()
-            .map_err(|_| napi::Error::from_reason("[transaction] tx registry mutex poisoned"))?;
-        guard
-            .remove(&tx_handle)
-            .ok_or_else(|| napi::Error::from_reason("[transaction] unknown tx handle"))?;
-        drop(guard);
-        Ok(())
+        self.with_open_txs(|_, txs| {
+            txs.remove(&tx_handle).ok_or_else(unknown_tx_error)?;
+            Ok(())
+        })
     }
 
     /// Returns a snapshot of the migration-version ledger (the §6b
@@ -723,6 +709,7 @@ impl JsDatabase {
 
     /// Returns every distinct collection name observed in the `entries`
     /// table by scanning composite-key prefixes (`{name}\0{user_key}`).
+    /// Reserved internal collections (the migration ledger) are omitted.
     /// Used by the CLI `inspect` command. Cheap on small DBs; O(N)
     /// on large DBs.
     #[napi(js_name = "listCollectionNames")]
@@ -735,7 +722,9 @@ impl JsDatabase {
                 for (k, _v) in entries {
                     if let Some(pos) = k.iter().position(|b| *b == 0) {
                         if let Ok(name) = std::str::from_utf8(&k[..pos]) {
-                            seen.insert(name.to_string());
+                            if !is_reserved_collection(name) {
+                                seen.insert(name.to_string());
+                            }
                         }
                     }
                 }
@@ -856,13 +845,44 @@ impl JsDatabase {
         // `Collection::find` (a blocking redb read) — run it on the
         // blocking pool like every other typed op so the async runtime
         // isn't stalled.
-        let (sub, initial) = tokio::task::spawn_blocking(move || {
-            engine.register(&collection, filter, opts, sink_dyn)
+        let (engine, sub, initial) = tokio::task::spawn_blocking(move || {
+            let (sub, initial) = engine.register(&collection, filter, opts, sink_dyn);
+            (engine, sub, initial)
         })
         .await
         .map_err(map_join_error)?;
+        // `close()` may have run while the snapshot was computed. Check
+        // and record under the `inner` lock (the order `close()` uses), so
+        // the sub is either registered before `close()` drains the
+        // registry or never registered at all.
         let id = next_live_id();
-        self.live_registry_insert(id.clone(), sub, sink);
+        let closed_engine = {
+            let guard = self.inner.lock().map_err(|_| poisoned_error())?;
+            let open = guard.is_some();
+            if open {
+                self.live_registry_insert(id.clone(), sub, sink.clone());
+                // The handle still owns an engine clone, so this drop is
+                // never the last one (which would join the worker thread).
+                drop(engine);
+                drop(guard);
+                None
+            } else {
+                drop(guard);
+                Some(engine)
+            }
+        };
+        if let Some(engine) = closed_engine {
+            sink.mark_closed();
+            // Cancelling and dropping what may be the last engine clone
+            // joins its worker thread: keep that off the async runtime.
+            tokio::task::spawn_blocking(move || {
+                engine.cancel(sub);
+                drop(engine);
+            })
+            .await
+            .map_err(map_join_error)?;
+            return Err(map_nook_error(NookError::Closed));
+        }
         Ok(LiveRegistration {
             subscription_id: id,
             initial_json: initial,
@@ -888,7 +908,8 @@ impl JsDatabase {
     }
 
     /// Releases the underlying file lock. Subsequent calls return
-    /// `[closed] database is closed`.
+    /// `[closed] database is closed`. Transactions still open are
+    /// discarded: committing one afterwards fails with `[closed]`.
     ///
     /// `close()` is a "no new operations" gate, not an abort. A call that
     /// already obtained an `Arc` clone via `get_db`/`get_db_and_schema`
@@ -899,10 +920,7 @@ impl JsDatabase {
     pub fn close(&self) -> napi::Result<()> {
         // Drop the guard before returning to satisfy significant_drop_tightening.
         {
-            let mut guard = self
-                .inner
-                .lock()
-                .map_err(|_| napi::Error::from_reason("[storage] internal mutex poisoned"))?;
+            let mut guard = self.inner.lock().map_err(|_| poisoned_error())?;
             // Detach every live sub BEFORE releasing the handle: mark
             // each sink closed (so any in-flight worker pass becomes a
             // no-op + the sub is dropped) and cancel its core sub
@@ -921,13 +939,17 @@ impl JsDatabase {
                 }
             }
             *guard = None;
+            // Discard every buffered transaction while still holding
+            // `inner`: a later commit/read/write on one of these handles
+            // fails with `[closed]`, and dropping the states releases
+            // their database clones (and so the file lock).
+            let txs = std::mem::take(&mut *self.tx_states.lock().map_err(|_| poisoned_error())?);
+            drop(guard);
+            drop(txs);
         }
         Ok(())
     }
 
-    /// Clones the shared `Arc<CoreDatabase>`, or maps `NookError::Closed`
-    /// when the database has been closed. Used by the M1 bytes ops and
-    /// `migrate_status` (neither needs a schema).
     /// Removes `op` from the buffer of `tx_handle` if it is still the last
     /// op, at position `len - 1`. A no-op when the transaction has ended
     /// or more ops were buffered since.
@@ -949,33 +971,65 @@ impl JsDatabase {
         &self,
         tx_handle: i64,
     ) -> napi::Result<(Arc<CoreDatabase>, Arc<SchemaIr>, Vec<PendingOp>)> {
-        let guard = self
-            .tx_states
-            .lock()
-            .map_err(|_| napi::Error::from_reason("[transaction] tx registry mutex poisoned"))?;
-        let state = guard.get(&tx_handle).ok_or_else(|| {
-            napi::Error::from_reason(
-                "[transaction] unknown tx handle (already committed/rolled back?)",
-            )
-        })?;
-        let copied = (
-            state.db_arc.clone(),
-            state.schema.clone(),
-            state.ops.clone(),
-        );
-        drop(guard);
-        Ok(copied)
+        self.with_open_txs(|_, txs| {
+            let state = txs.get(&tx_handle).ok_or_else(unknown_tx_error)?;
+            Ok((
+                state.db_arc.clone(),
+                state.schema.clone(),
+                state.ops.clone(),
+            ))
+        })
     }
 
+    /// Runs `f` on the open handle and the transaction registry, holding
+    /// `inner` then `tx_states` (the lock order `close()` uses). Fails
+    /// with `[closed]` once the database is closed.
+    fn with_open_txs<R>(
+        &self,
+        f: impl FnOnce(&DbHandle, &mut HashMap<i64, WriteTxState>) -> napi::Result<R>,
+    ) -> napi::Result<R> {
+        let guard = self.inner.lock().map_err(|_| poisoned_error())?;
+        let handle = guard
+            .as_ref()
+            .ok_or_else(|| map_nook_error(NookError::Closed))?;
+        let mut txs = self.tx_states.lock().map_err(|_| poisoned_error())?;
+        let result = f(handle, &mut txs);
+        drop(txs);
+        drop(guard);
+        result
+    }
+
+    /// Clones the shared `Arc<CoreDatabase>`, or maps `NookError::Closed`
+    /// when the database has been closed. Used by the bytes ops and the
+    /// migration ledger ops (neither needs a schema).
     fn get_db(&self) -> napi::Result<Arc<CoreDatabase>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| napi::Error::from_reason("[storage] internal mutex poisoned"))?;
+        let guard = self.inner.lock().map_err(|_| poisoned_error())?;
         guard
             .as_ref()
             .map(|h| h.db.clone())
             .ok_or_else(|| map_nook_error(NookError::Closed))
+    }
+
+    /// Clones the shared `Arc<CoreDatabase>` for a raw `put`/`delete`.
+    /// Rejects reserved internal collections (`[invalid_arg]`) and
+    /// databases opened with a schema (`[schema]`), where a raw write
+    /// would bypass validation and leave secondary indexes stale.
+    fn get_db_for_raw_write(&self, collection: &str, op: &str) -> napi::Result<Arc<CoreDatabase>> {
+        if is_reserved_collection(collection) {
+            return Err(map_nook_error(NookError::InvalidArg {
+                msg: format!("collection name \"{collection}\" is reserved for internal use"),
+            }));
+        }
+        let (db, schema) = self.get_db_and_optional_schema()?;
+        if schema.is_some() {
+            return Err(map_nook_error(NookError::Schema {
+                msg: format!(
+                    "raw {op} is not available on a database opened with a schema; \
+                     use the typed collection API"
+                ),
+            }));
+        }
+        Ok(db)
     }
 
     /// Clones the shared `Arc<CoreDatabase>` + optional `Arc<SchemaIr>` for
@@ -991,10 +1045,10 @@ impl JsDatabase {
         let handle = self
             .inner
             .lock()
-            .map_err(|_| napi::Error::new(Status::GenericFailure, "DB lock poisoned"))?
+            .map_err(|_| poisoned_error())?
             .as_ref()
             .cloned()
-            .ok_or_else(|| napi::Error::new(Status::GenericFailure, "[closed] database closed"))?;
+            .ok_or_else(|| map_nook_error(NookError::Closed))?;
         Ok((handle.db, handle.schema))
     }
 
@@ -1008,16 +1062,11 @@ impl JsDatabase {
         let handle = self
             .inner
             .lock()
-            .map_err(|_| napi::Error::from_reason("[storage] internal mutex poisoned"))?
+            .map_err(|_| poisoned_error())?
             .as_ref()
             .cloned()
             .ok_or_else(|| map_nook_error(NookError::Closed))?;
-        let schema = handle.schema.ok_or_else(|| {
-            map_nook_error(NookError::Schema {
-                msg: "database opened without a schema; use open({ schema }) for typed operations"
-                    .to_string(),
-            })
-        })?;
+        let schema = handle.schema.ok_or_else(no_schema_error)?;
         Ok((handle.db, schema))
     }
 
@@ -1029,7 +1078,7 @@ impl JsDatabase {
         let handle = self
             .inner
             .lock()
-            .map_err(|_| napi::Error::from_reason("[storage] internal mutex poisoned"))?
+            .map_err(|_| poisoned_error())?
             .as_ref()
             .cloned()
             .ok_or_else(|| map_nook_error(NookError::Closed))?;
@@ -1059,8 +1108,25 @@ impl JsDatabase {
     }
 }
 
-/// Parses a filter JSON string, mapping a parse failure to a `[schema]`
-/// error (a malformed query filter is a caller/schema-shaped fault).
+/// Error for an internal mutex poisoned by a panicking holder.
+fn poisoned_error() -> napi::Error {
+    napi::Error::from_reason("[storage] internal mutex poisoned")
+}
+
+/// Error for a typed op on a database opened without a schema.
+fn no_schema_error() -> napi::Error {
+    map_nook_error(NookError::Schema {
+        msg: "database opened without a schema; use open({ schema }) for typed operations"
+            .to_string(),
+    })
+}
+
+/// Error for a transaction handle that was never begun or has already
+/// been committed or rolled back.
+fn unknown_tx_error() -> napi::Error {
+    napi::Error::from_reason("[transaction] unknown tx handle (already committed/rolled back?)")
+}
+
 /// Applies buffered transaction `ops`, in order, to the write
 /// transaction `tx`. Returns the number of documents removed by the last
 /// op (0 when it is an insert, or when there are no ops).
@@ -1101,6 +1167,8 @@ fn replay_ops(
     Ok(last)
 }
 
+/// Parses a filter JSON string, mapping a parse failure to a `[schema]`
+/// error (a malformed query filter is a caller/schema-shaped fault).
 fn parse_filter(filter_json: &str) -> napi::Result<serde_json::Value> {
     serde_json::from_str(filter_json).map_err(|e| {
         map_nook_error(NookError::Schema {

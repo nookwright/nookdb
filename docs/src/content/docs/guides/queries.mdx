@@ -95,7 +95,7 @@ await db.transaction(async (tx) => {
 }); // commits when the callback returns, rolls back if it throws
 ```
 
-Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update` and `delete`. The read methods take a filter but no sort/limit options, and they see the transaction's own writes made so far; `delete` returns the number of documents it removed. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
+Inside the callback, `tx.users` has `insert`, `find`, `findOne`, `count`, `update` and `delete`. The read methods take the same filter and `sort` / `limit` / `offset` options as outside a transaction, and they see the transaction's own writes made so far; `delete` returns the number of documents it removed. Calling `db.transaction(...)` inside another transaction throws a `NookTransactionError`.
 
 `db.transaction` works where the database was opened with `open()`. It is not available through the [Electron bridge](/guides/electron-bridge/#what-a-renderer-cannot-do-yet) yet.
 

@@ -2,9 +2,11 @@ import { mapNativeError, NookError, NookTransactionError } from './errors.js';
 import {
   applyUpdateLoop,
   makeCollection,
+  serializeOptions,
   type Collection,
   type CollectionBuilderLike,
   type NativeSchemaDatabase,
+  type QueryOptions,
   type TxProxyForUpdate,
 } from './collection.js';
 import { applyDefaults } from './schema/defaults.js';
@@ -172,9 +174,9 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
  */
 export interface TxCollection<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
-  find(filter?: Record<string, unknown>): Promise<TDoc[]>;
-  findOne(filter?: Record<string, unknown>): Promise<TDoc | null>;
-  count(filter?: Record<string, unknown>): Promise<number>;
+  find(filter?: Record<string, unknown>, options?: QueryOptions): Promise<TDoc[]>;
+  findOne(filter?: Record<string, unknown>, options?: QueryOptions): Promise<TDoc | null>;
+  count(filter?: Record<string, unknown>, options?: QueryOptions): Promise<number>;
   delete(filter?: Record<string, unknown>): Promise<number>;
   update(filter: Record<string, unknown>, patch: Partial<TDoc>): Promise<number>;
 }
@@ -427,10 +429,11 @@ function makeTxCollection<TDoc>(
         throw mapNativeError(err);
       }
     },
-    async find(filter: Record<string, unknown> = {}): Promise<TDoc[]> {
+    async find(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<TDoc[]> {
+      const optionsJson = serializeOptions(options);
       let rows: string[];
       try {
-        rows = await native.txFind(txHandle, collName, JSON.stringify(filter));
+        rows = await native.txFind(txHandle, collName, JSON.stringify(filter), optionsJson);
       } catch (err) {
         throw mapNativeError(err);
       }
@@ -440,18 +443,23 @@ function makeTxCollection<TDoc>(
       // `JSON.parse(r) as TDoc` is sound.
       return rows.map((r) => JSON.parse(r) as TDoc);
     },
-    async findOne(filter: Record<string, unknown> = {}): Promise<TDoc | null> {
+    async findOne(
+      filter: Record<string, unknown> = {},
+      options?: QueryOptions,
+    ): Promise<TDoc | null> {
+      const optionsJson = serializeOptions(options);
       let row: string | null;
       try {
-        row = await native.txFindOne(txHandle, collName, JSON.stringify(filter));
+        row = await native.txFindOne(txHandle, collName, JSON.stringify(filter), optionsJson);
       } catch (err) {
         throw mapNativeError(err);
       }
       return row === null ? null : (JSON.parse(row) as TDoc);
     },
-    async count(filter: Record<string, unknown> = {}): Promise<number> {
+    async count(filter: Record<string, unknown> = {}, options?: QueryOptions): Promise<number> {
+      const optionsJson = serializeOptions(options);
       try {
-        return await native.txCount(txHandle, collName, JSON.stringify(filter));
+        return await native.txCount(txHandle, collName, JSON.stringify(filter), optionsJson);
       } catch (err) {
         throw mapNativeError(err);
       }

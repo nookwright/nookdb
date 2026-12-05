@@ -289,7 +289,7 @@ impl<'tx> WriteTx<'tx> {
     /// # Errors
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
-    pub fn index_put(&mut self, k: &[u8], v: &[u8]) -> Result<(), NookError> {
+    pub(crate) fn index_put(&mut self, k: &[u8], v: &[u8]) -> Result<(), NookError> {
         self.index_table
             .insert(k, v)
             .map_err(map_redb_storage_error)?;
@@ -302,7 +302,7 @@ impl<'tx> WriteTx<'tx> {
     /// # Errors
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
-    pub fn index_delete(&mut self, k: &[u8]) -> Result<(), NookError> {
+    pub(crate) fn index_delete(&mut self, k: &[u8]) -> Result<(), NookError> {
         self.index_table.remove(k).map_err(map_redb_storage_error)?;
         Ok(())
     }
@@ -342,7 +342,7 @@ impl<'tx> WriteTx<'tx> {
     /// # Errors
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
-    pub fn has_any_entry(&self) -> Result<bool, NookError> {
+    pub(crate) fn has_any_entry(&self) -> Result<bool, NookError> {
         let mut iter = self.table.iter().map_err(map_redb_storage_error)?;
         Ok(iter.next().is_some())
     }
@@ -354,7 +354,7 @@ impl<'tx> WriteTx<'tx> {
     /// # Errors
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
-    pub fn clear_entries(&mut self) -> Result<(), NookError> {
+    pub(crate) fn clear_entries(&mut self) -> Result<(), NookError> {
         self.table
             .retain(|_, _| false)
             .map_err(map_redb_storage_error)?;
@@ -401,7 +401,7 @@ impl<'tx> WriteTx<'tx> {
     /// # Errors
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
-    pub fn put_raw(&mut self, composite_key: &[u8], value: &[u8]) -> Result<(), NookError> {
+    pub(crate) fn put_raw(&mut self, composite_key: &[u8], value: &[u8]) -> Result<(), NookError> {
         self.table
             .insert(composite_key, value)
             .map_err(map_redb_storage_error)?;
