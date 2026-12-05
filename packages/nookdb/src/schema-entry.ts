@@ -36,6 +36,7 @@ export type {
   MigrationStatus,
   SchemaDatabase,
   SchemaShape,
+  TransactionOptions,
   TxCollection,
   TxProxy,
 } from './database.js';
@@ -76,6 +77,31 @@ export type {
 } from './search.js';
 export { liveSearchOptionsJson, serializeSearchOptions } from './search.js';
 export { LiveQuery, livePlaceholder } from './live.js';
+export {
+  defineHistoryMembers,
+  HISTORY_MEMBER_NAMES,
+  makeHistoryMembers,
+  NookChangeLogTrimmedError,
+  NookUndoConflictError,
+  watchCommits,
+  sharedWatch,
+} from './changes.js';
+export type {
+  ChangeEntry,
+  ChangeLogApi,
+  ChangeLogPage,
+  ChangeLogReadOptions,
+  ChangeOp,
+  ChangesOptions,
+  ChangeStream,
+  HistoryBackend,
+  HistoryControl,
+  HistoryMembers,
+  SchemaChange,
+  UndoOutcomeWire,
+  UndoSource,
+  UndoState,
+} from './changes.js';
 export type { LiveIdleValue, LiveKind, LiveNative } from './live.js';
 export {
   NookError,

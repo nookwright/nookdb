@@ -79,9 +79,20 @@ export class RpcDispatcher {
     if (this.#closed) {
       return Promise.reject(closedError());
     }
-    if (env.type !== 'query' && env.type !== 'subscribe') {
+    if (
+      env.type !== 'query' &&
+      env.type !== 'subscribe' &&
+      env.type !== 'history' &&
+      env.type !== 'history-watch'
+    ) {
       return Promise.reject(new Error(`rpc.send unsupported envelope type: ${env.type}`));
     }
+    const what =
+      env.type === 'history'
+        ? `history ${env.action}`
+        : env.type === 'history-watch'
+          ? 'history watch'
+          : `${env.type} on ${env.collection}`;
     const id = freshId();
     const stamped: Envelope = { ...env, id };
     return new Promise<SendResult>((resolve, reject) => {
@@ -90,7 +101,7 @@ export class RpcDispatcher {
         if (this.#pending.delete(id)) {
           reject(
             new NookTimeoutError(
-              `no answer from the main process within ${String(this.#timeoutMs)} ms (${env.type} on ${env.collection})`,
+              `no answer from the main process within ${String(this.#timeoutMs)} ms (${what})`,
             ),
           );
         }

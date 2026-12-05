@@ -1,5 +1,18 @@
-import { useEffect, useRef, useState, type DependencyList } from 'react';
-import { livePlaceholder, type LiveQuery, type NookError } from 'nookdb/schema';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DependencyList,
+} from 'react';
+import {
+  livePlaceholder,
+  type LiveQuery,
+  type NookError,
+  type UndoSource,
+  type UndoState,
+} from 'nookdb/schema';
 
 function sameDeps(a: DependencyList, b: DependencyList): boolean {
   return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
@@ -53,4 +66,44 @@ export function useLive<T, V = T[]>(
     errorRef.current = undefined;
   }
   return snapshot;
+}
+
+/** What `useUndo` returns. */
+export interface UseUndoResult {
+  /** Undoes the latest step. Resolves `false` when there was nothing to undo. */
+  undo: () => Promise<boolean>;
+  /** Redoes the latest undone step. Resolves `false` when there was nothing to redo. */
+  redo: () => Promise<boolean>;
+  /** `true` when `undo` has something to undo. */
+  canUndo: boolean;
+  /** `true` when `redo` has something to redo. */
+  canRedo: boolean;
+}
+
+const noUndoChange = (): (() => void) => () => {};
+
+/**
+ * Follows the undo history of a database handle (opened with the `undo`
+ * option, or a renderer handle from `connectNook`): re-renders when
+ * `canUndo` / `canRedo` change and returns stable `undo` / `redo`
+ * functions, for undo buttons and keyboard shortcuts.
+ *
+ * Pass `null` or `undefined` while the database is not open yet: the flags
+ * are `false` and `undo` / `redo` resolve `false`.
+ */
+export function useUndo(db: UndoSource | null | undefined): UseUndoResult {
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      db === null || db === undefined
+        ? noUndoChange()
+        : db.onUndoChange((_state: UndoState) => {
+            onChange();
+          }),
+    [db],
+  );
+  const canUndo = useSyncExternalStore(subscribe, () => db?.canUndo ?? false);
+  const canRedo = useSyncExternalStore(subscribe, () => db?.canRedo ?? false);
+  const undo = useCallback(() => (db ? db.undo() : Promise.resolve(false)), [db]);
+  const redo = useCallback(() => (db ? db.redo() : Promise.resolve(false)), [db]);
+  return { undo, redo, canUndo, canRedo };
 }

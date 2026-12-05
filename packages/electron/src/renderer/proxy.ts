@@ -1,5 +1,8 @@
 import {
   assertCollectionNamesAllowed,
+  defineHistoryMembers,
+  HISTORY_MEMBER_NAMES,
+  makeHistoryMembers,
   liveSearchOptionsJson,
   LiveQuery,
   liveOneFilter,
@@ -19,6 +22,7 @@ import type {
   CollectionBuilderLike,
   RelationsOf,
   Filter,
+  HistoryMembers,
   InsertDoc,
   QueryOptions,
   SchemaShape,
@@ -31,6 +35,7 @@ import type {
 import { rpc } from '../shared/rpc.js';
 import type { RpcDispatcher } from '../shared/rpc.js';
 import { remoteLiveNative } from './livenative.js';
+import { remoteHistoryBackend } from './history.js';
 import type { Transport } from '../shared/wire.js';
 
 /** Serializes QueryOptions to the wire optionsJson (public object form), or undefined. */
@@ -52,9 +57,15 @@ export type RemoteCollection<TDoc, TRel = Record<never, never>> = Omit<
  * The handle returned by `connectNook` in a renderer: one typed
  * {@link RemoteCollection} per schema collection, plus `close()` / `disconnect()`
  * (both close the bridge transport; neither closes the main-process
- * database). Database-level operations such as `backup`, `restore`,
- * migrations and `transaction` run in the main process only and are not
- * part of this type.
+ * database), and the change log and undo members of the main-process
+ * database (`changes`, `changeLog`, `undo`, `redo`, `canUndo`, `canRedo`,
+ * `onUndoChange`, `clearUndo`). Other database-level operations such as
+ * `backup`, `restore`, migrations and `transaction` run in the main
+ * process only and are not part of this type.
+ *
+ * In a renderer, `canUndo` / `canRedo` are kept current while an
+ * `onUndoChange` listener is registered (as `useUndo` does), and after each
+ * `undo()` / `redo()` / `clearUndo()` made from it.
  */
 export type RemoteDatabase<TSchema extends SchemaShape> = {
   readonly [K in keyof TSchema]: RemoteCollection<TSchema[K]['$type'], RelationsOf<TSchema, K>>;
@@ -63,13 +74,17 @@ export type RemoteDatabase<TSchema extends SchemaShape> = {
   close(): void;
   /** Closes the bridge transport. The main-process database stays open. */
   disconnect(): void;
-};
+} & HistoryMembers<TSchema>;
 
 /** The members of {@link RemoteDatabase} other than its collections. */
 type RemoteDatabaseMember = keyof RemoteDatabase<Record<never, never>>;
 
 /** Remote handle members a collection name must not shadow. */
-const REMOTE_DATABASE_MEMBERS = ['close', 'disconnect'] as const satisfies readonly RemoteDatabaseMember[];
+const REMOTE_DATABASE_MEMBERS = [
+  'close',
+  'disconnect',
+  ...HISTORY_MEMBER_NAMES,
+] as const satisfies readonly RemoteDatabaseMember[];
 
 /**
  * Throws `NookSchemaError` when a schema collection would shadow a member
@@ -205,14 +220,18 @@ export function makeRemoteDatabase<TSchema extends SchemaShape>(
 ): RemoteDatabase<TSchema> {
   assertRemoteCollectionNamesAllowed(schema);
   const live = remoteLiveNative(transport, dispatcher);
+  const history = makeHistoryMembers<TSchema>(remoteHistoryBackend(dispatcher));
   const handle: Record<string, unknown> = {
     disconnect(): void {
+      history.control.dispose();
       transport.close();
     },
     close(): void {
+      history.control.dispose();
       transport.close();
     },
   };
+  defineHistoryMembers(handle, history.members);
   for (const [collName, builder] of Object.entries(schema)) {
     handle[collName] = makeRemoteCollection(dispatcher, live, collName, builder);
   }

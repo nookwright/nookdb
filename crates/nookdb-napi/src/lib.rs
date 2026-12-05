@@ -16,6 +16,7 @@
 pub mod backup;
 pub mod database;
 pub mod error;
+pub mod history;
 pub mod live;
 
 pub use database::{DbEntry, JsDatabase};

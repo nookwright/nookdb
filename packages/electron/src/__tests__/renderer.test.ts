@@ -211,7 +211,9 @@ describe('renderer update and upsert', () => {
 
   it('upsert inserts, then replaces', async () => {
     await withBridge(countersSchema, async (remote) => {
-      expect(await remote.counters.upsert({ id: 'a', name: 'a', n: 1, tags: ['t'] })).toBe('inserted');
+      expect(await remote.counters.upsert({ id: 'a', name: 'a', n: 1, tags: ['t'] })).toBe(
+        'inserted',
+      );
       expect(await remote.counters.upsert({ id: 'a', name: 'a2', n: 2 })).toBe('replaced');
       expect(await remote.counters.find()).toEqual([{ id: 'a', name: 'a2', n: 2 }]);
     });
@@ -219,9 +221,23 @@ describe('renderer update and upsert', () => {
 });
 
 describe('RemoteDatabase surface', () => {
-  it('exposes collections, close and disconnect only', async () => {
+  it('exposes collections, close, disconnect and the history members only', async () => {
     await withBridge(peopleSchema, (remote) => {
-      expect(Object.keys(remote).sort()).toEqual(['close', 'disconnect', 'people']);
+      expect(Object.keys(remote).sort()).toEqual(
+        [
+          'canRedo',
+          'canUndo',
+          'changeLog',
+          'changes',
+          'clearUndo',
+          'close',
+          'disconnect',
+          'onUndoChange',
+          'people',
+          'redo',
+          'undo',
+        ].sort(),
+      );
       return Promise.resolve();
     });
   });
@@ -238,7 +254,7 @@ describe('RemoteDatabase surface', () => {
 });
 
 describe('connectNook reserved collection names', () => {
-  it.each(['close', 'disconnect', 'backup', 'transaction'])(
+  it.each(['close', 'disconnect', 'backup', 'transaction', 'undo', 'changes'])(
     'rejects a collection named %s before connecting',
     async (name) => {
       const schema = { [name]: s.collection({ id: s.id() }) };

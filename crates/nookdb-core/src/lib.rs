@@ -5,6 +5,7 @@
 //! Node.
 
 pub mod backup;
+pub mod changelog;
 pub(crate) mod codec;
 pub mod collection;
 pub mod database;
@@ -25,6 +26,7 @@ pub mod schema;
 pub mod search;
 pub mod storage;
 pub mod timestamps;
+pub mod undo;
 pub mod update;
 
 pub use database::Database;
@@ -56,3 +58,7 @@ pub use backup::{
     backup_to_path, read_backup, restore_from_path, write_backup, BackupStats, RestoreOptions,
     RestoreStats,
 };
+
+/// Change log and undo/redo. See [`changelog`] and [`undo`].
+pub use changelog::{ChangeLogOptions, LogEntry, LogOp, LogPage};
+pub use undo::{UndoOptions, UndoOutcome, UndoState};

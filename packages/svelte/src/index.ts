@@ -1,5 +1,5 @@
 import { derived, readable, type Readable } from 'svelte/store';
-import type { LiveIdleValue, LiveQuery, NookError } from 'nookdb/schema';
+import type { LiveIdleValue, LiveQuery, NookError, UndoSource, UndoState } from 'nookdb/schema';
 
 /**
  * A readable store of the latest snapshot, with companion stores for the
@@ -121,5 +121,38 @@ export function liveStore<T, V>(
     subscribe: data.subscribe,
     error: derived(state, (s) => s.error),
     ready: derived(state, (s) => s.ready),
+  };
+}
+
+/**
+ * A readable store of `{ canUndo, canRedo }` for a database handle, with
+ * `undo` / `redo` attached. See {@link undoStore}.
+ */
+export interface UndoStore extends Readable<UndoState> {
+  /** Undoes the latest step. Resolves `false` when there was nothing to undo. */
+  undo(): Promise<boolean>;
+  /** Redoes the latest undone step. Resolves `false` when there was nothing to redo. */
+  redo(): Promise<boolean>;
+}
+
+/**
+ * Wraps the undo history of a database handle (opened with the `undo`
+ * option, or a renderer handle from `connectNook`) in a Svelte store of
+ * `{ canUndo, canRedo }`. It listens to the handle while it has
+ * subscribers.
+ */
+export function undoStore(db: UndoSource): UndoStore {
+  const read = (): UndoState => ({ canUndo: db.canUndo, canRedo: db.canRedo });
+  const store = readable<UndoState>(read(), (set) => {
+    const off = db.onUndoChange((state) => {
+      set({ canUndo: state.canUndo, canRedo: state.canRedo });
+    });
+    set(read());
+    return off;
+  });
+  return {
+    subscribe: store.subscribe,
+    undo: () => db.undo(),
+    redo: () => db.redo(),
   };
 }

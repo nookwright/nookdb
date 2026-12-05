@@ -169,6 +169,20 @@ const acl: Authorizer = {
 };
 ```
 
+### Change log and undo
+
+When the host is opened with `changeLog` and `undo` (see [Change log and undo](/guides/change-log-undo/#in-an-electron-renderer)), the renderer's `changes()`, `changeLog`, `undo()`, `redo()`, `clearUndo()` and `onUndoChange()` are authorized too. These are database-level operations: they arrive with `collection: '*'` and list the collections they reach in `op.collections`.
+
+| `kind`         | Sent for                                     | `collections`                                                                    |
+| -------------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
+| `changes`      | `changes()`, `changeLog.read()` / `.seq()`   | the collections whose entries are read: the renderer's filter, or every collection |
+| `undo`         | `undo()`                                     | the undoable collections (the `undo` option of `openHost`)                       |
+| `redo`         | `redo()`                                     | the undoable collections                                                         |
+| `clearUndo`    | `clearUndo()`                                | the undoable collections                                                         |
+| `watchHistory` | `onUndoChange()`, and a waiting `changes()`  | none: it only receives "something was committed" pings with `canUndo` / `canRedo` |
+
+`allowCollections([...])` allows one of these when every collection in `op.collections` is listed, and always allows `watchHistory`. A `changes` request reads documents (`before` / `after`) of the listed collections, so treat it like a `find` on each of them; an `undo` writes to them.
+
 A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb/electron/renderer`. Requests that are not well-formed (wrong field types, a filter that is not an object, a collection the schema does not declare) are refused with `NookInvalidArgError` before the authorizer is asked.
 
 ## In-memory host
@@ -188,7 +202,7 @@ Yes — open the same app in two windows and writes from one render live updates
 
 The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete`, `search`, `live`, `liveOne`, `liveCount`, `liveAggregate` and `liveSearch`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
 
-- **`db.transaction()` is not on the renderer handle.**
+- **`db.transaction()` is not on the renderer handle.** The change log and undo members are; see [above](#change-log-and-undo).
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.** Pass `migrations` to `openHost` to run them in the main process.
 - **`explain()`, `explainAggregate()` and `explainSearch()` are not on the renderer handle.** Call them in the main process.
 

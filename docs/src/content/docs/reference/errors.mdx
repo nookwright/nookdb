@@ -13,12 +13,14 @@ Error
     ├── NookStorageError       // I/O, disk, redb-level failures
     ├── NookCorruptionError    // bad magic, CRC mismatch, truncated streams
     ├── NookConflictError      // unique-index violation, restore-target-not-empty
+    │   └── NookUndoConflictError  // undo()/redo() would overwrite a later change
     ├── NookTransactionError   // commit/rollback failures
     ├── NookInvalidArgError    // bad collection name, empty key, etc.
     ├── NookClosedError        // op on a closed database
     ├── NookSchemaError        // schema validation, schema hash mismatch
     ├── NookMigrationError     // ledger corruption, migration runner errors
     ├── NookReferenceError     // s.ref integrity: missing referenced document, onDelete restrict
+    ├── NookChangeLogTrimmedError // db.changes({ since }) past the retained log
     └── NookPlatformError      // missing precompiled binary for current platform
 ```
 

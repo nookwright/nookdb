@@ -270,7 +270,8 @@ export interface NativeSchemaDatabase extends LiveNative {
   // `txCount`) see the transaction's uncommitted writes. `commitWriteTxn`
   // writes everything in one write transaction; `rollbackWriteTxn`
   // discards it.
-  beginWriteTxn(): Promise<number>;
+  /** `undoable: false` keeps the transaction out of the undo history. */
+  beginWriteTxn(undoable?: boolean): Promise<number>;
   commitWriteTxn(txHandle: number): Promise<void>;
   rollbackWriteTxn(txHandle: number): Promise<void>;
   txInsert(txHandle: number, collection: string, docJson: string): Promise<void>;

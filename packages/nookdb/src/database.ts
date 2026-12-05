@@ -39,6 +39,14 @@ import {
   type SearchOptions,
 } from './search.js';
 import type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
+import {
+  defineHistoryMembers,
+  HISTORY_MEMBER_NAMES,
+  makeHistoryMembers,
+  registerCommitWatch,
+  type HistoryMembers,
+} from './changes.js';
+import { nativeHistoryBackend, type HistoryNative } from './history-native.js';
 
 /**
  * Shape of the native `Database` class produced by NAPI. Kept in this
@@ -248,6 +256,19 @@ export type TxProxy<TSchema extends SchemaShape> = {
   readonly [K in keyof TSchema]: TxCollection<TSchema[K]['$type'], RelationsOf<TSchema, K>>;
 };
 
+/** Options of `db.transaction(cb, options)`. */
+export interface TransactionOptions {
+  /**
+   * `false` keeps the transaction out of the undo history: it pushes no
+   * undo step and leaves redo intact (use it for writes the user did not
+   * make, such as changes pulled from a server). Undoing an earlier step
+   * whose documents it changed is then refused with
+   * `NookUndoConflictError`. Defaults to `true`. It is recorded in the
+   * change log either way.
+   */
+  undoable?: boolean;
+}
+
 /**
  * One user-defined migration, passed to `open(path, { schema, migrations })`.
  *
@@ -331,9 +352,15 @@ export type SchemaDatabase<TSchema extends SchemaShape> = {
    * Reads inside the callback (`tx.collection.find` / `findOne` /
    * `count`) see the transaction's own uncommitted writes, and
    * `tx.collection.delete` returns the number of documents it removes.
+   *
+   * The whole transaction is one undo step; pass `{ undoable: false }` to
+   * keep it out of the undo history.
    */
-  transaction<T>(cb: (tx: TxProxy<TSchema>) => Promise<T>): Promise<T>;
-};
+  transaction<T>(
+    cb: (tx: TxProxy<TSchema>) => Promise<T>,
+    options?: TransactionOptions,
+  ): Promise<T>;
+} & HistoryMembers<TSchema>;
 
 /** The database-level members of {@link SchemaDatabase} (everything but the collections). */
 type SchemaDatabaseMember = keyof SchemaDatabase<Record<never, never>>;
@@ -354,6 +381,7 @@ export const RESERVED_COLLECTION_NAMES = [
   'migrateListPending',
   'listCollectionNames',
   'transaction',
+  ...HISTORY_MEMBER_NAMES,
 ] as const satisfies readonly SchemaDatabaseMember[];
 
 /**
@@ -401,6 +429,7 @@ async function runTransaction<TSchema extends SchemaShape, T>(
   native: NativeSchemaDatabase,
   schema: TSchema,
   cb: (tx: TxProxy<TSchema>, txHandle: number) => Promise<T>,
+  undoable = true,
 ): Promise<T> {
   if (inWriteTxnFlags.get(native) === true) {
     throw new NookTransactionError('nested transactions are not supported');
@@ -409,7 +438,7 @@ async function runTransaction<TSchema extends SchemaShape, T>(
 
   let txHandle: number;
   try {
-    txHandle = await native.beginWriteTxn();
+    txHandle = undoable ? await native.beginWriteTxn() : await native.beginWriteTxn(false);
   } catch (err) {
     // `beginWriteTxn` failed before any state changed on the Rust
     // side — release the flag here so a subsequent `transaction`
@@ -530,9 +559,7 @@ export async function runMigrations<TSchema extends SchemaShape>(
       });
     } catch (err) {
       const label =
-        migration.name === undefined
-          ? String(version)
-          : `${String(version)} (${migration.name})`;
+        migration.name === undefined ? String(version) : `${String(version)} (${migration.name})`;
       const reason = err instanceof Error ? err.message : String(err);
       throw new NookMigrationError(`migration ${label} failed: ${reason}`, { cause: err });
     }
@@ -556,8 +583,11 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
   migrationVersions: readonly number[] = [],
 ): SchemaDatabase<TSchema> {
   const registered = [...migrationVersions].sort((a, b) => a - b);
+  const backend = nativeHistoryBackend(native as NativeSchemaDatabase & Partial<HistoryNative>);
+  const history = makeHistoryMembers<TSchema>(backend);
   const handle: Record<string, unknown> = {
     close(): void {
+      history.control.dispose();
       try {
         native.close();
       } catch (err) {
@@ -582,7 +612,11 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
       try {
         const status = await native.migrateStatus();
         const pending = await native.migrateListPending(registered);
-        return { currentVersion: status.currentVersion, appliedCount: status.appliedCount, pending };
+        return {
+          currentVersion: status.currentVersion,
+          appliedCount: status.appliedCount,
+          pending,
+        };
       } catch (err) {
         throw mapNativeError(err);
       }
@@ -615,10 +649,15 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
         throw mapNativeError(err);
       }
     },
-    async transaction<T>(cb: (tx: TxProxy<TSchema>) => Promise<T>): Promise<T> {
-      return runTransaction(native, schema, (tx) => cb(tx));
+    async transaction<T>(
+      cb: (tx: TxProxy<TSchema>) => Promise<T>,
+      options?: TransactionOptions,
+    ): Promise<T> {
+      return runTransaction(native, schema, (tx) => cb(tx), options?.undoable !== false);
     },
   };
+  defineHistoryMembers(handle, history.members);
+  registerCommitWatch(handle, (onCommit) => backend.watch(onCommit));
 
   // Checked against the handle's actual members so a newly added db-level
   // method can never be silently overwritten by a collection.

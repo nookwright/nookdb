@@ -1,5 +1,5 @@
 import { createComputed, createSignal, onCleanup, untrack, type Accessor } from 'solid-js';
-import type { LiveIdleValue, LiveQuery, NookError } from 'nookdb/schema';
+import type { LiveIdleValue, LiveQuery, NookError, UndoSource } from 'nookdb/schema';
 
 /** The error and readiness of the current query. */
 export interface LiveStatus {
@@ -78,4 +78,39 @@ export function createLive<T, V>(
   });
 
   return [data, { error, ready }];
+}
+
+/** What `createUndo` returns. */
+export interface UndoResult {
+  /** Undoes the latest step. Resolves `false` when there was nothing to undo. */
+  undo: () => Promise<boolean>;
+  /** Redoes the latest undone step. Resolves `false` when there was nothing to redo. */
+  redo: () => Promise<boolean>;
+  /** `true` when `undo` has something to undo. */
+  canUndo: Accessor<boolean>;
+  /** `true` when `redo` has something to redo. */
+  canRedo: Accessor<boolean>;
+}
+
+/**
+ * Follows the undo history of a database handle (opened with the `undo`
+ * option, or a renderer handle from `connectNook`) for the lifetime of the
+ * current owner, exposing `canUndo` / `canRedo` as signals.
+ */
+export function createUndo(db: UndoSource): UndoResult {
+  const [canUndo, setCanUndo] = createSignal(db.canUndo);
+  const [canRedo, setCanRedo] = createSignal(db.canRedo);
+  const off = db.onUndoChange((state) => {
+    setCanUndo(state.canUndo);
+    setCanRedo(state.canRedo);
+  });
+  setCanUndo(db.canUndo);
+  setCanRedo(db.canRedo);
+  onCleanup(off);
+  return {
+    undo: () => db.undo(),
+    redo: () => db.redo(),
+    canUndo,
+    canRedo,
+  };
 }

@@ -11,7 +11,13 @@
  */
 
 import { createRequire } from 'node:module';
-import { open, type Migration, type SchemaShape } from 'nookdb';
+import {
+  open,
+  type ChangeLogOptions,
+  type Migration,
+  type SchemaShape,
+  type UndoOptions,
+} from 'nookdb';
 import { Host, type ServerTransport } from './host.js';
 import {
   allowCollections,
@@ -40,6 +46,16 @@ export interface OpenHostOptions<TSchema extends SchemaShape> {
    * `NookMigrationError`.
    */
   migrations?: readonly Migration<TSchema>[];
+  /**
+   * Records a change log, as for `open(path, { schema, changeLog })`.
+   * Renderers read and stream it with `db.changeLog` / `db.changes()`.
+   */
+  changeLog?: boolean | ChangeLogOptions;
+  /**
+   * Enables undo/redo, as for `open(path, { schema, undo })`. The history
+   * belongs to the main-process database and is shared by every renderer.
+   */
+  undo?: boolean | UndoOptions<keyof TSchema & string>;
 }
 
 export interface HostHandle {
@@ -173,6 +189,8 @@ export async function openHost<TSchema extends SchemaShape>(
   const db = await open(path, {
     schema: options.schema,
     ...(options.migrations === undefined ? {} : { migrations: options.migrations }),
+    ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
+    ...(options.undo === undefined ? {} : { undo: options.undo }),
   });
   let authorizer = options.authorizer;
   if (authorizer === undefined) {
@@ -183,7 +201,11 @@ export async function openHost<TSchema extends SchemaShape>(
     );
     authorizer = new DenyAllAuthorizer();
   }
-  const host = new Host<TSchema>(db, options.schema, authorizer);
+  const undoCollections =
+    typeof options.undo === 'object' && options.undo.collections !== undefined
+      ? [...options.undo.collections]
+      : Object.keys(options.schema);
+  const host = new Host<TSchema>(db, options.schema, authorizer, { undoCollections });
   const attached = new Set<() => void>();
   const connect = (port: ElectronMessagePortMain, sender: SenderInfo): (() => void) => {
     const { transport, drop } = wrapPort(port);
@@ -215,6 +237,7 @@ export async function openHost<TSchema extends SchemaShape>(
 // Re-exports for @nookdb/electron/main consumers.
 export { Host };
 export type { ServerTransport };
+export type { HostHistoryOptions } from './host.js';
 export type { SenderInfo, Authorizer, BridgeOp, BridgeOpKind };
 export type { AttachableWindow, AttachableWebContents };
 export { allowCollections, DenyAllAuthorizer, PermissiveAuthorizer };

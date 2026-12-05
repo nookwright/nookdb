@@ -34,6 +34,32 @@ pub struct Database {
     /// holding the writer slot sees a value that covers every commit.
     /// Lets an [`Overlay`] tell whether its snapshot is still current.
     commit_seq: AtomicU64,
+    /// Change log configuration (see [`crate::changelog`]).
+    pub(crate) log: crate::changelog::LogState,
+    /// Undo and redo stacks (see [`crate::undo`]).
+    pub(crate) undo: crate::undo::UndoHistory,
+}
+
+/// What a write transaction is, for the undo stacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteMode {
+    /// An ordinary write: may push an undo step.
+    Normal,
+    /// Applies the top undo step.
+    Undo,
+    /// Applies the top redo step.
+    Redo,
+    /// An ordinary write kept out of the undo history: logged, but it
+    /// pushes no step and leaves both stacks as they are.
+    NoUndo,
+}
+
+/// What the commit path captured from one transaction, to finish once the
+/// transaction has committed.
+struct Tracked {
+    diffs: Vec<crate::changelog::DocDiff>,
+    reset: bool,
+    marked_stale: bool,
 }
 
 /// The storage a [`Database`] runs on.
@@ -63,7 +89,9 @@ impl Database {
             }
         }
         let inner = RedbDatabase::create(path).map_err(map_redb_db_error)?;
-        Ok(Self::with_backend(inner, Backend::File))
+        let db = Self::with_backend(inner, Backend::File);
+        db.log.set_dormant(crate::changelog::log_exists(&db.inner)?);
+        Ok(db)
     }
 
     /// Opens a new, empty database held entirely in memory. Nothing is
@@ -91,6 +119,8 @@ impl Database {
             backend,
             notifier: Notifier::new(),
             commit_seq: AtomicU64::new(0),
+            log: crate::changelog::LogState::default(),
+            undo: crate::undo::UndoHistory::default(),
         }
     }
 
@@ -139,26 +169,81 @@ impl Database {
     where
         F: for<'tx> FnOnce(&mut WriteTx<'tx>) -> Result<R, NookError>,
     {
+        self.write_as(WriteMode::Normal, |tx, _| f(tx))
+    }
+
+    /// Like [`Self::write`], but the write is kept out of the undo history
+    /// (see [`crate::undo`]): it pushes no undo step and does not clear the
+    /// redo stack. Meant for writes the user did not make, such as changes
+    /// pulled from a server. It is still recorded in the change log.
+    ///
+    /// Undoing a step that touched a document such a write changed since is
+    /// refused as a conflict.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write`].
+    pub fn write_without_undo<F, R>(&self, f: F) -> Result<R, NookError>
+    where
+        F: for<'tx> FnOnce(&mut WriteTx<'tx>) -> Result<R, NookError>,
+    {
+        self.write_as(WriteMode::NoUndo, |tx, _| f(tx))
+    }
+
+    /// The single commit path behind [`Self::write`], undo and redo.
+    ///
+    /// When the change log or undo is enabled, captures the transaction's
+    /// net document changes just before the commit: change log entries are
+    /// written in the same write transaction, and the undo stacks are updated
+    /// once it has committed. The undo stacks stay locked from right after
+    /// the writer slot is taken until they are updated, so an undo or redo
+    /// always moves the step it applied. `f` sees them read-only.
+    pub(crate) fn write_as<F, R>(&self, mode: WriteMode, f: F) -> Result<R, NookError>
+    where
+        F: for<'tx> FnOnce(&mut WriteTx<'tx>, Option<&crate::undo::Stacks>) -> Result<R, NookError>,
+    {
         let txn = self.inner.begin_write().map_err(map_redb_tx_error)?;
+        // Lock order: writer slot, then undo stacks (never the reverse).
+        let mut stacks = self.undo.is_enabled().then(|| self.undo.lock());
         // Scope-drop `tx` (whose Tables immutably borrow `&txn`) BEFORE
         // `txn.commit()`/`txn.abort()` consume `txn` by value; `take_touched()`
         // moves the change-set out first so it outlives the drop.
         let (result, touched) = {
             let mut tx = WriteTx::new(&txn)?;
-            let r = f(&mut tx);
+            let scope = stacks.as_deref().and_then(Option::as_ref);
+            let r = f(&mut tx, scope);
             let t = tx.take_touched();
+            let r = match r {
+                Ok(value) if !t.is_empty() => self
+                    .track(&txn, &tx, &t, scope)
+                    .map(|tracked| (value, tracked)),
+                Ok(value) => Ok((value, None)),
+                Err(e) => Err(e),
+            };
             (r, t)
         };
         match result {
-            Ok(value) => {
+            Ok((value, tracked)) => {
                 self.commit_seq.fetch_add(1, Ordering::SeqCst);
                 txn.commit().map_err(map_redb_commit_error)?;
+                if let Some(tracked) = tracked {
+                    if tracked.marked_stale {
+                        self.log.set_dormant(false);
+                    }
+                    if let Some(s) = stacks.as_deref_mut().and_then(Option::as_mut) {
+                        s.after_commit(mode, tracked.diffs, tracked.reset);
+                    }
+                }
+                if let Some(g) = stacks.take() {
+                    self.undo.publish(g.as_ref());
+                }
                 if !touched.is_empty() {
                     self.notifier.dispatch(&CommitEvent::new(touched));
                 }
                 Ok(value)
             }
             Err(user_err) => {
+                drop(stacks);
                 if let Err(abort_err) = txn.abort() {
                     return Err(NookError::Transaction {
                         msg: format!("rollback failed ({abort_err}); original error: {user_err}"),
@@ -167,6 +252,45 @@ impl Database {
                 Err(user_err)
             }
         }
+    }
+
+    /// Captures what a transaction about to commit changed: change log
+    /// entries are written into `txn` here, the changes for the undo stacks
+    /// are returned. `None` when neither needs anything.
+    fn track(
+        &self,
+        txn: &redb::WriteTransaction,
+        tx: &WriteTx<'_>,
+        touched: &[crate::notify::DocChange],
+        stacks: Option<&crate::undo::Stacks>,
+    ) -> Result<Option<Tracked>, NookError> {
+        let log = self.log.options();
+        let marked_stale = log.is_none() && self.log.is_dormant();
+        if marked_stale {
+            crate::changelog::mark_stale(txn)?;
+        }
+        if log.is_none() && stacks.is_none() {
+            return Ok(marked_stale.then(|| Tracked {
+                diffs: Vec::new(),
+                reset: false,
+                marked_stale,
+            }));
+        }
+        let logging = log.is_some();
+        // The writer slot is held, so this snapshot is the state the
+        // transaction started from.
+        let snapshot = ReadTx::new(&self.inner.begin_read().map_err(map_redb_tx_error)?)?;
+        let captured = crate::changelog::capture(&snapshot, tx, touched, |c| {
+            logging || stacks.is_some_and(|s| s.covers(c))
+        })?;
+        if let Some(opts) = &log {
+            crate::changelog::append(txn, &captured, opts)?;
+        }
+        Ok(Some(Tracked {
+            reset: !captured.resets.is_empty(),
+            diffs: captured.diffs,
+            marked_stale,
+        }))
     }
 
     /// Runs `f` inside a write transaction that is always rolled back,
@@ -256,7 +380,30 @@ impl Database {
     where
         F: for<'tx> FnOnce(&mut WriteTx<'tx>) -> Result<(), NookError>,
     {
-        self.write(|tx| match overlay {
+        self.commit_overlay_as(overlay, true, replay)
+    }
+
+    /// [`Self::commit_overlay`], kept out of the undo history when
+    /// `undoable` is `false` (see [`Self::write_without_undo`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::commit_overlay`].
+    pub fn commit_overlay_as<F>(
+        &self,
+        overlay: Option<Overlay>,
+        undoable: bool,
+        replay: F,
+    ) -> Result<(), NookError>
+    where
+        F: for<'tx> FnOnce(&mut WriteTx<'tx>) -> Result<(), NookError>,
+    {
+        let mode = if undoable {
+            WriteMode::Normal
+        } else {
+            WriteMode::NoUndo
+        };
+        self.write_as(mode, |tx, _| match overlay {
             // Holding the writer slot: no commit can land between this
             // check and ours.
             Some(o) if self.overlay_is_current(&o) => {

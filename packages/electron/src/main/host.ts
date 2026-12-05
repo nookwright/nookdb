@@ -20,6 +20,7 @@
 import {
   NookInvalidArgError,
   relationsOf,
+  watchCommits,
   type QueryOptions,
   type SchemaDatabase,
   type SchemaShape,
@@ -29,14 +30,16 @@ import { type Authorizer, type SenderInfo } from '../shared/authorizer.js';
 import { canonicalize } from '../shared/canonical.js';
 import type {
   BridgeOp,
+  BridgeOpKind,
   BridgeSearch,
   Envelope,
+  HistoryAction,
   IncludedRelation,
   LiveKind,
   QueryOp,
   SerializedError,
 } from '../shared/wire.js';
-import { parseRequest } from './validate.js';
+import { parseRequest, type ParsedRequest } from './validate.js';
 
 /**
  * The server-side transport interface. Same shape as the renderer-side
@@ -67,6 +70,14 @@ interface PortState {
   cancelledWhileRegistering: Set<string>;
   helloSeen: boolean;
   closed: boolean;
+  /** Stops this port's `history-ping`s, while it watches. */
+  unwatchHistory: (() => void) | undefined;
+}
+
+/** What the host knows about the database's undo setup. */
+export interface HostHistoryOptions {
+  /** The undoable collections (the `undo` option the database was opened with). */
+  undoCollections: readonly string[];
 }
 
 const NAME_TO_KIND: Readonly<Record<string, string>> = Object.freeze({
@@ -76,6 +87,7 @@ const NAME_TO_KIND: Readonly<Record<string, string>> = Object.freeze({
   NookStorageError: 'storage',
   NookCorruptionError: 'corruption',
   NookConflictError: 'conflict',
+  NookUndoConflictError: 'undo_conflict',
   NookTransactionError: 'transaction',
   NookClosedError: 'closed',
   NookMigrationError: 'migration',
@@ -196,12 +208,19 @@ export class Host<TSchema extends SchemaShape> {
   readonly #expectedDescriptor: string;
   readonly #authorizer: Authorizer;
   readonly #ports = new Set<PortState>();
+  readonly #undoCollections: string[];
 
-  constructor(db: SchemaDatabase<TSchema>, schema: TSchema, authorizer: Authorizer) {
+  constructor(
+    db: SchemaDatabase<TSchema>,
+    schema: TSchema,
+    authorizer: Authorizer,
+    history?: HostHistoryOptions,
+  ) {
     this.#db = db;
     this.#schema = schema;
     this.#expectedDescriptor = canonicalize(JSON.parse(toDescriptor(schema as never)) as unknown);
     this.#authorizer = authorizer;
+    this.#undoCollections = [...(history?.undoCollections ?? Object.keys(schema))];
   }
 
   /** Registers a connected port. Tests inject a memory ServerTransport. */
@@ -214,6 +233,7 @@ export class Host<TSchema extends SchemaShape> {
       cancelledWhileRegistering: new Set(),
       helloSeen: false,
       closed: false,
+      unwatchHistory: undefined,
     };
     this.#ports.add(state);
     transport.onmessage((env) => {
@@ -307,6 +327,124 @@ export class Host<TSchema extends SchemaShape> {
         }
         return;
       }
+      case 'history':
+        await this.#handleHistory(state, req);
+        return;
+      case 'watch':
+        await this.#handleWatch(state, req.id);
+        return;
+      case 'unwatch':
+        state.unwatchHistory?.();
+        state.unwatchHistory = undefined;
+        return;
+    }
+  }
+
+  /** The authorizer's view of a database-level operation. */
+  #historyOp(kind: BridgeOpKind, collections?: string[]): BridgeOp {
+    const op: BridgeOp = { collection: '*', kind };
+    if (collections !== undefined) op.collections = collections;
+    return op;
+  }
+
+  async #handleHistory(
+    state: PortState,
+    req: Extract<ParsedRequest, { kind: 'history' }>,
+  ): Promise<void> {
+    try {
+      const kind: BridgeOpKind = req.action === 'read' ? 'changes' : req.action;
+      let collections: string[];
+      if (req.read !== undefined) {
+        collections = req.read.collections ?? Object.keys(this.#schema);
+        for (const c of collections) {
+          if (!Object.hasOwn(this.#schema, c)) {
+            throw new NookInvalidArgError(`unknown collection ${c}`);
+          }
+        }
+      } else {
+        collections = [...this.#undoCollections];
+      }
+      if (!(await this.#authorize(state, this.#historyOp(kind, [...collections])))) {
+        this.#respondError(state, req.id, {
+          kind: 'forbidden',
+          message: `authorizer denied ${kind}`,
+        });
+        return;
+      }
+      const value = await this.#runHistory(req.action, req.read, collections);
+      state.transport.postMessage({ type: 'response', id: req.id, ok: true, value });
+    } catch (err) {
+      this.#respondError(state, req.id, serializeError(err));
+    }
+  }
+
+  /**
+   * Runs an authorized history action. `undo`/`redo` answer with the raw
+   * outcome, conflicts included, so the renderer raises the same typed
+   * error the main process would.
+   */
+  async #runHistory(
+    action: HistoryAction,
+    read: { since: number; limit: number } | undefined,
+    collections: string[],
+  ): Promise<unknown> {
+    const db = this.#db;
+    switch (action) {
+      case 'read':
+        return db.changeLog.read({
+          since: read?.since ?? 0,
+          limit: read?.limit ?? 100,
+          collections: collections as (keyof TSchema & string)[],
+        });
+      case 'undo':
+      case 'redo':
+        try {
+          const applied = action === 'undo' ? await db.undo() : await db.redo();
+          return { status: applied ? 'applied' : 'empty', state: this.#undoState() };
+        } catch (err) {
+          if (err instanceof Error && err.name === 'NookUndoConflictError') {
+            const e = err as Error & { collection?: string; id?: string; reason?: string };
+            return {
+              status: 'conflict',
+              collection: e.collection ?? '',
+              id: e.id ?? '',
+              reason: e.reason ?? e.message,
+              state: this.#undoState(),
+            };
+          }
+          throw err;
+        }
+      case 'clearUndo':
+        await db.clearUndo();
+        return { state: this.#undoState() };
+    }
+  }
+
+  #undoState(): { canUndo: boolean; canRedo: boolean } {
+    return { canUndo: this.#db.canUndo, canRedo: this.#db.canRedo };
+  }
+
+  async #handleWatch(state: PortState, id: string): Promise<void> {
+    try {
+      if (!(await this.#authorize(state, this.#historyOp('watchHistory')))) {
+        this.#respondError(state, id, {
+          kind: 'forbidden',
+          message: 'authorizer denied watchHistory',
+        });
+        return;
+      }
+      if (state.closed) return;
+      state.unwatchHistory ??= watchCommits(this.#db, () => {
+        if (state.closed) return;
+        try {
+          state.transport.postMessage({ type: 'history-ping', state: this.#undoState() });
+        } catch {
+          // The port is going away; draining releases the watch.
+        }
+      });
+      state.transport.postMessage({ type: 'response', id, ok: true, value: this.#undoState() });
+    } catch (err) {
+      this.#respondError(state, id, serializeError(err));
     }
   }
 
@@ -523,6 +661,8 @@ export class Host<TSchema extends SchemaShape> {
   #drain(state: PortState): void {
     if (state.closed) return;
     state.closed = true;
+    state.unwatchHistory?.();
+    state.unwatchHistory = undefined;
     for (const [, handle] of state.subs) handle.dispose();
     state.subs.clear();
     this.#ports.delete(state);

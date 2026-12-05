@@ -9,7 +9,7 @@
  */
 
 import type { QueryOptions } from 'nookdb/schema';
-import type { BridgeSearch, LiveKind, QueryOp } from '../shared/wire.js';
+import type { BridgeSearch, HistoryAction, LiveKind, QueryOp } from '../shared/wire.js';
 
 const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'insert',
@@ -60,6 +60,15 @@ export type ParsedRequest =
       search?: BridgeSearch | undefined;
     }
   | { kind: 'cancel'; subscriptionId: string }
+  | {
+      kind: 'history';
+      id: string;
+      action: HistoryAction;
+      /** For `read`: the cursor, page size and collection filter. */
+      read: { since: number; limit: number; collections: string[] | undefined } | undefined;
+    }
+  | { kind: 'watch'; id: string }
+  | { kind: 'unwatch' }
   /** A host-to-renderer envelope type; never sent by a well-behaved renderer. */
   | { kind: 'ignore' }
   | { kind: 'invalid'; type: string | undefined; id: string | undefined; message: string };
@@ -165,6 +174,48 @@ function searchParts(
     search,
     options: Object.keys(rest).length === 0 ? undefined : (rest as QueryOptions),
   };
+}
+
+const HISTORY_ACTIONS: ReadonlySet<string> = new Set<HistoryAction>([
+  'read',
+  'undo',
+  'redo',
+  'clearUndo',
+]);
+
+/** Largest page a renderer may ask for in one `read`. */
+const MAX_READ_LIMIT = 10_000;
+
+function nonNegativeInt(v: unknown, what: string): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+    throw new Invalid(`${what} must be a non-negative integer`);
+  }
+  return v;
+}
+
+/** Parses the arguments of a history `read`. */
+function readArgs(env: Record<string, unknown>): {
+  since: number;
+  limit: number;
+  collections: string[] | undefined;
+} {
+  const args = objectJson(env, 'argsJson', 'the read arguments');
+  const since = nonNegativeInt(args.since, 'since');
+  const limit = nonNegativeInt(args.limit, 'limit');
+  if (limit < 1 || limit > MAX_READ_LIMIT) {
+    throw new Invalid(`limit must be between 1 and ${String(MAX_READ_LIMIT)}`);
+  }
+  let collections: string[] | undefined;
+  if (args.collections !== undefined) {
+    if (
+      !Array.isArray(args.collections) ||
+      !(args.collections as unknown[]).every((c) => typeof c === 'string')
+    ) {
+      throw new Invalid('collections must be an array of strings');
+    }
+    collections = args.collections as string[];
+  }
+  return { since, limit, collections };
 }
 
 /** The `liveKind` of a `subscribe` (absent means `'list'`). */
@@ -311,9 +362,25 @@ export function parseRequest(raw: unknown): ParsedRequest {
       }
       case 'subscribe-cancel':
         return { kind: 'cancel', subscriptionId: str(raw, 'subscriptionId') };
+      case 'history': {
+        const reqId = str(raw, 'id');
+        const action = str(raw, 'action');
+        if (!HISTORY_ACTIONS.has(action)) throw new Invalid(`unknown history action '${action}'`);
+        return {
+          kind: 'history',
+          id: reqId,
+          action: action as HistoryAction,
+          read: action === 'read' ? readArgs(raw) : undefined,
+        };
+      }
+      case 'history-watch':
+        return { kind: 'watch', id: str(raw, 'id') };
+      case 'history-unwatch':
+        return { kind: 'unwatch' };
       case 'hello-ack':
       case 'response':
       case 'subscribe-emit':
+      case 'history-ping':
       case 'bye':
         return { kind: 'ignore' };
       default:

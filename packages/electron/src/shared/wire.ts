@@ -16,9 +16,9 @@
  * without peeking at native port APIs.
  */
 
-import type { LiveKind, QueryOptions } from 'nookdb/schema';
+import type { LiveKind, QueryOptions, UndoState } from 'nookdb/schema';
 
-export type { LiveKind };
+export type { LiveKind, UndoState };
 
 export type QueryOp =
   | 'insert'
@@ -32,7 +32,17 @@ export type QueryOp =
   | 'aggregate'
   | 'search';
 
-export type BridgeOpKind = QueryOp | 'subscribe';
+/** Database-level history operations a renderer can request. */
+export type HistoryAction = 'read' | 'undo' | 'redo' | 'clearUndo';
+
+export type BridgeOpKind =
+  | QueryOp
+  | 'subscribe'
+  | 'changes'
+  | 'undo'
+  | 'redo'
+  | 'clearUndo'
+  | 'watchHistory';
 
 /** One relation a read includes, resolved by the host from the schema. */
 export interface IncludedRelation {
@@ -66,6 +76,19 @@ export interface IncludedRelation {
  * reveal documents of a collection it does not allow.
  * A `search` also carries `search` (the query text and, when given, the
  * fields to search); its `options` hold only `limit` / `offset`.
+ *
+ * Database-level operations carry `collection: '*'` and list what they
+ * reach in `collections`:
+ *
+ * | kind           | collections                                              |
+ * | -------------- | -------------------------------------------------------- |
+ * | `changes`      | the collections whose change log entries are read (the   |
+ * |                | renderer's filter, or every schema collection)           |
+ * | `undo`, `redo` | the undoable collections (the `undo` option of `openHost`) |
+ * | `clearUndo`    | the undoable collections                                 |
+ * | `watchHistory` | none: a subscription to "something was committed" pings  |
+ * |                | carrying only `canUndo` / `canRedo`                      |
+ *
  * A `subscribe` also carries `liveKind`: `'list'` for `live()`, `'one'`
  * for `liveOne()` (an id is sent as a filter on the id field),
  * `'count'` for `liveCount()` (never with options), `'aggregate'` for
@@ -119,6 +142,12 @@ export interface BridgeOp {
    * `[key, direction]` pairs. Present for those two only.
    */
   aggregate?: Record<string, unknown>;
+  /**
+   * The collections a database-level operation (`changes`, `undo`, `redo`,
+   * `clearUndo`) reaches. Absent for collection operations and for
+   * `watchHistory`.
+   */
+  collections?: string[];
 }
 
 /** The full-text part of a `search` operation. */
@@ -168,6 +197,19 @@ export type Envelope =
       liveKind?: LiveKind | undefined;
     }
   | { type: 'subscribe-cancel'; subscriptionId: string }
+  | {
+      type: 'history';
+      id: string;
+      action: HistoryAction;
+      /** JSON `{ since, limit, collections? }` for `read`; absent otherwise. */
+      argsJson?: string | undefined;
+    }
+  /** Renderer to host: start sending `history-ping`s. Answered with the undo state. */
+  | { type: 'history-watch'; id: string }
+  /** Renderer to host: stop sending `history-ping`s. */
+  | { type: 'history-unwatch' }
+  /** Host to renderer: something was committed; the current undo state. */
+  | { type: 'history-ping'; state: UndoState }
   | { type: 'response'; id: string; ok: true; value: unknown }
   | { type: 'response'; id: string; ok: false; error: SerializedError }
   | {

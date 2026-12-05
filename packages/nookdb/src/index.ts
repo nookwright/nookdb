@@ -12,13 +12,17 @@ import {
   type SchemaShape,
 } from './database.js';
 import { type NativeSchemaDatabase } from './collection.js';
-import { mapNativeError } from './errors.js';
+import { mapNativeError, NookInvalidArgError } from './errors.js';
 import { toDescriptor } from './schema/s.js';
 
 interface BindingModule {
   Database: {
     open(path: string): Promise<NativeDatabase>;
-    openWithSchema(path: string, schemaDescriptor: string): Promise<NativeSchemaDatabase>;
+    openWithSchema(
+      path: string,
+      schemaDescriptor: string,
+      optionsJson?: string,
+    ): Promise<NativeSchemaDatabase>;
   };
 }
 
@@ -46,6 +50,79 @@ export interface OpenSchemaOptions<TSchema extends SchemaShape> {
    * {@link Migration}.
    */
   migrations?: readonly Migration<TSchema>[];
+  /**
+   * Records every change in a persistent, ordered change log, written in
+   * the same transaction as the change: read it with `db.changeLog.read()`
+   * or stream it with `db.changes()`. Off by default. `true` keeps every
+   * entry; `maxEntries` keeps only the newest entries, `maxAge`
+   * (milliseconds) drops older ones.
+   */
+  changeLog?: boolean | ChangeLogOptions;
+  /**
+   * Enables `db.undo()` / `db.redo()`. `true` makes every collection
+   * undoable; `collections` limits it to some. `limit` is the number of
+   * steps kept (default 100). The history lives in memory, per handle:
+   * it starts empty on every open, and migrations are never undoable.
+   */
+  undo?: boolean | UndoOptions<keyof TSchema & string>;
+}
+
+/** Change log retention, for `open(path, { changeLog })`. */
+export interface ChangeLogOptions {
+  /** Keep at most this many entries (the newest). */
+  maxEntries?: number;
+  /** Drop entries older than this many milliseconds. */
+  maxAge?: number;
+}
+
+/** Undo settings, for `open(path, { undo })`. */
+export interface UndoOptions<C extends string = string> {
+  /** The undoable collections. Defaults to all of them. */
+  collections?: readonly C[];
+  /** Steps kept on the undo stack. Defaults to 100. */
+  limit?: number;
+}
+
+function positiveInt(value: unknown, what: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new NookInvalidArgError(`${what} must be a positive integer, got ${String(value)}`);
+  }
+  return value;
+}
+
+/** The JSON `openWithSchema` takes for `changeLog`, or `undefined`. */
+function changeLogJson(changeLog: OpenSchemaOptions<SchemaShape>['changeLog']): string | undefined {
+  if (changeLog === undefined || changeLog === false) return undefined;
+  if (changeLog === true) return JSON.stringify({ changeLog: {} });
+  if (typeof changeLog !== 'object' || changeLog === null) {
+    throw new NookInvalidArgError('changeLog must be true, false or an object');
+  }
+  return JSON.stringify({
+    changeLog: {
+      maxEntries: positiveInt(changeLog.maxEntries, 'changeLog.maxEntries'),
+      maxAge: positiveInt(changeLog.maxAge, 'changeLog.maxAge'),
+    },
+  });
+}
+
+/** The JSON `enableUndo` takes, or `undefined` when undo is off. */
+function undoJson(
+  undo: OpenSchemaOptions<SchemaShape>['undo'],
+  schema: SchemaShape,
+): string | undefined {
+  if (undo === undefined || undo === false) return undefined;
+  if (undo === true) return JSON.stringify({});
+  if (typeof undo !== 'object' || undo === null) {
+    throw new NookInvalidArgError('undo must be true, false or an object');
+  }
+  const collections = undo.collections === undefined ? undefined : [...undo.collections];
+  for (const c of collections ?? []) {
+    if (!Object.hasOwn(schema, c)) {
+      throw new NookInvalidArgError(`undo.collections: unknown collection '${c}'`);
+    }
+  }
+  return JSON.stringify({ collections, limit: positiveInt(undo.limit, 'undo.limit') });
 }
 
 /**
@@ -101,13 +178,16 @@ export async function open<TSchema extends SchemaShape>(
   assertCollectionNamesAllowed(options.schema, RESERVED_COLLECTION_NAMES);
   const migrations = options.migrations ?? [];
   validateMigrations(migrations);
+  const openJson = changeLogJson(options.changeLog);
+  const enableUndo = undoJson(options.undo, options.schema);
 
   let native: NativeSchemaDatabase;
   try {
-    native = await getBinding().Database.openWithSchema(
-      path,
-      toDescriptor(options.schema as never),
-    );
+    const descriptor = toDescriptor(options.schema as never);
+    native =
+      openJson === undefined
+        ? await getBinding().Database.openWithSchema(path, descriptor)
+        : await getBinding().Database.openWithSchema(path, descriptor, openJson);
   } catch (err) {
     throw mapNativeError(err);
   }
@@ -119,6 +199,10 @@ export async function open<TSchema extends SchemaShape>(
       await native.verifyReferences();
     } catch (err) {
       throw mapNativeError(err);
+    }
+    // After the migrations, so they can never be undone.
+    if (enableUndo !== undefined) {
+      (native as NativeSchemaDatabase & { enableUndo(json: string): void }).enableUndo(enableUndo);
     }
   } catch (err) {
     try {
@@ -138,6 +222,7 @@ export async function open<TSchema extends SchemaShape>(
 export { assertCollectionNamesAllowed, Database, RESERVED_COLLECTION_NAMES } from './database.js';
 export type {
   DbEntry,
+  TransactionOptions,
   Migration,
   MigrationStatus,
   NativeDatabase,
@@ -147,6 +232,28 @@ export type {
   TxProxy,
 } from './database.js';
 export type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
+export {
+  HISTORY_MEMBER_NAMES,
+  makeHistoryMembers,
+  NookChangeLogTrimmedError,
+  NookUndoConflictError,
+  watchCommits,
+} from './changes.js';
+export type {
+  ChangeEntry,
+  ChangeLogApi,
+  ChangeLogPage,
+  ChangeLogReadOptions,
+  ChangeOp,
+  ChangesOptions,
+  ChangeStream,
+  HistoryBackend,
+  HistoryMembers,
+  SchemaChange,
+  UndoOutcomeWire,
+  UndoSource,
+  UndoState,
+} from './changes.js';
 export { backupToPath, restoreFromPath } from './backup.js';
 export type {
   Collection,

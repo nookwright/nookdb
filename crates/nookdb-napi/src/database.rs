@@ -103,6 +103,9 @@ pub struct JsDatabase {
     /// Wraps after `i64::MAX` ops in one process (~292 billion years at
     /// 1 µs per txn) — accepted.
     next_tx_id: AtomicI64,
+    /// The commit watcher registered by `watchCommits`, if any. Dropping
+    /// the handle unregisters it and releases its JS callback.
+    pub(crate) commit_watch: Mutex<Option<nookdb_core::ObserverHandle>>,
 }
 
 /// One in-flight `db.transaction(cb)`.
@@ -141,6 +144,8 @@ struct TxSession {
     /// already waiting for the session lock then fails instead of running
     /// on a transaction that no longer exists.
     ended: bool,
+    /// `false` keeps the commit out of the undo history.
+    undoable: bool,
 }
 
 impl TxSession {
@@ -192,7 +197,9 @@ impl TxSession {
             return Ok(());
         }
         let (db, schema) = (&self.db, &self.schema);
-        db.commit_overlay(overlay, |tx| replay_ops(db, schema, tx, &ops).map(|_| ()))
+        db.commit_overlay_as(overlay, self.undoable, |tx| {
+            replay_ops(db, schema, tx, &ops).map(|_| ())
+        })
     }
 }
 
@@ -307,6 +314,7 @@ impl JsDatabase {
             live_subs: Mutex::new(HashMap::new()),
             tx_states: Mutex::new(HashMap::new()),
             next_tx_id: AtomicI64::new(1),
+            commit_watch: Mutex::new(None),
         })
     }
 
@@ -321,11 +329,24 @@ impl JsDatabase {
     /// stored documents and removed ones are dropped. Fails with a
     /// `[conflict]` error, leaving the file unchanged, if a new unique
     /// index would cover documents that already share a value.
+    ///
+    /// `options_json`, when given, is `{"changeLog": {"maxEntries"?: n,
+    /// "maxAge"?: ms} | null}`: the change log is enabled before anything
+    /// else is written, so migrations run afterwards are logged.
     #[napi(factory)]
-    pub async fn open_with_schema(path: String, schema_descriptor: String) -> napi::Result<Self> {
+    pub async fn open_with_schema(
+        path: String,
+        schema_descriptor: String,
+        options_json: Option<String>,
+    ) -> napi::Result<Self> {
+        let change_log =
+            crate::history::parse_open_options(options_json.as_deref()).map_err(map_nook_error)?;
         let (db, schema) = tokio::task::spawn_blocking(move || {
             let db = open_core(&path)?;
             let schema = SchemaIr::compile(&schema_descriptor)?;
+            if let Some(opts) = change_log {
+                db.enable_change_log(opts)?;
+            }
             sync_indexes(&db, &schema)?;
             Ok::<_, NookError>((db, schema))
         })
@@ -348,6 +369,7 @@ impl JsDatabase {
             live_subs: Mutex::new(HashMap::new()),
             tx_states: Mutex::new(HashMap::new()),
             next_tx_id: AtomicI64::new(1),
+            commit_watch: Mutex::new(None),
         })
     }
 
@@ -673,7 +695,9 @@ impl JsDatabase {
     // Async signature kept for JS-surface uniformity (every typed op is
     // `Promise<T>` even when the Rust body is sync).
     #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
-    pub async fn begin_write_txn(&self) -> napi::Result<i64> {
+    ///
+    /// `undoable: false` keeps the transaction out of the undo history.
+    pub async fn begin_write_txn(&self, undoable: Option<bool>) -> napi::Result<i64> {
         // Validate the open-with-schema invariant up front so the
         // failure mode is "[schema] no schema" at begin.
         self.with_open_txs(|handle, txs| {
@@ -687,6 +711,7 @@ impl JsDatabase {
                     ops: Vec::new(),
                     overlay: None,
                     ended: false,
+                    undoable: undoable.unwrap_or(true),
                 })),
             );
             Ok(id)
@@ -1316,6 +1341,9 @@ impl JsDatabase {
                 }
             }
             *guard = None;
+            if let Ok(mut watch) = self.commit_watch.lock() {
+                watch.take();
+            }
             // Discard every buffered transaction while still holding
             // `inner`: a later commit/read/write on one of these handles
             // fails with `[closed]`, and dropping the states releases
@@ -1372,7 +1400,7 @@ impl JsDatabase {
     /// Clones the shared `Arc<CoreDatabase>`, or maps `NookError::Closed`
     /// when the database has been closed. Used by the bytes ops and the
     /// migration ledger ops (neither needs a schema).
-    fn get_db(&self) -> napi::Result<Arc<CoreDatabase>> {
+    pub(crate) fn get_db(&self) -> napi::Result<Arc<CoreDatabase>> {
         let guard = self.inner.lock().map_err(|_| poisoned_error())?;
         guard
             .as_ref()
@@ -1425,7 +1453,7 @@ impl JsDatabase {
     /// Clones the shared `Arc<CoreDatabase>` + `Arc<SchemaIr>` for a typed
     /// op. Returns `[closed]` if the database is closed, or a `[schema]`
     /// error if it was opened via the bytes-only `open` (no schema).
-    fn get_db_and_schema(&self) -> napi::Result<(Arc<CoreDatabase>, Arc<SchemaIr>)> {
+    pub(crate) fn get_db_and_schema(&self) -> napi::Result<(Arc<CoreDatabase>, Arc<SchemaIr>)> {
         // Resolve the whole handle clone in one expression so the guard
         // drops immediately (clippy::significant_drop_tightening); the
         // schema-absent branch runs lock-free.
@@ -1479,7 +1507,7 @@ impl JsDatabase {
 }
 
 /// Error for an internal mutex poisoned by a panicking holder.
-fn poisoned_error() -> napi::Error {
+pub(crate) fn poisoned_error() -> napi::Error {
     napi::Error::from_reason("[storage] internal mutex poisoned")
 }
 

@@ -36,6 +36,7 @@ export default defineConfig({
             { label: 'Svelte: liveStore', link: '/guides/svelte/' },
             { label: 'Solid: createLive', link: '/guides/solid/' },
             { label: 'Migrations', link: '/guides/migrations/' },
+            { label: 'Change log and undo', link: '/guides/change-log-undo/' },
             { label: 'CLI', link: '/guides/cli/' },
             { label: 'MCP server', link: '/guides/mcp/' },
             { label: 'Electron bridge', link: '/guides/electron-bridge/' },

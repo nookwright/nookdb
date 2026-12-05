@@ -20,6 +20,14 @@ describe('collection names that clash with database members', () => {
         'migrateStatus',
         'restore',
         'transaction',
+        'changes',
+        'changeLog',
+        'undo',
+        'redo',
+        'canUndo',
+        'canRedo',
+        'onUndoChange',
+        'clearUndo',
       ].sort(),
     );
   });

@@ -11,6 +11,7 @@ import { electronPortTransport } from './port.js';
 import type { Envelope, Transport } from '../shared/wire.js';
 
 export { NookForbiddenError, NookTimeoutError } from '../shared/errors.js';
+export { NookChangeLogTrimmedError, NookUndoConflictError } from 'nookdb/schema';
 export type { Transport } from '../shared/wire.js';
 export type { RemoteCollection, RemoteDatabase } from './proxy.js';
 export { DEFAULT_RPC_TIMEOUT_MS };
@@ -33,9 +34,10 @@ let nextClientId = 1;
  * Renderer-side entry point. Picks up the bridge port (default: the
  * Electron `MessagePort` relayed by the preload's `exposeNookBridge`) or
  * accepts an injected `Transport`, runs the handshake, and returns a typed
- * {@link RemoteDatabase} handle: the schema's collections plus `close()` /
- * `disconnect()`, which close the transport. Database-level operations
- * (`backup`, `restore`, migrations, `transaction`) are main-process only.
+ * {@link RemoteDatabase} handle: the schema's collections, the change log
+ * and undo members, plus `close()` / `disconnect()`, which close the
+ * transport. Other database-level operations (`backup`, `restore`,
+ * migrations, `transaction`) are main-process only.
  *
  * A collection named like a handle member (`close`, `disconnect`, or any
  * main-process database method) is rejected with `NookSchemaError` before

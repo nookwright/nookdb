@@ -473,6 +473,7 @@ impl Overlay {
         let mut tx = WriteTx {
             store: Store::Overlay(&mut self.data),
             touched: std::mem::take(&mut self.touched),
+            rewrote: false,
         };
         let result = f(&mut tx);
         let mut touched = tx.take_touched();
@@ -519,6 +520,9 @@ pub struct WriteTx<'tx> {
     /// `WriteTx` without ever calling `take_touched`, so the vec is simply
     /// discarded.
     touched: Vec<DocChange>,
+    /// Set once documents were written or removed wholesale, bypassing the
+    /// per-document change records (a restore).
+    rewrote: bool,
 }
 
 /// The error for an operation a buffered transaction cannot perform.
@@ -544,6 +548,7 @@ impl<'tx> WriteTx<'tx> {
                 search_table,
             },
             touched: Vec::new(),
+            rewrote: false,
         })
     }
 
@@ -693,6 +698,14 @@ impl<'tx> WriteTx<'tx> {
             }
         }
         Ok(())
+    }
+
+    /// `true` once documents were written or removed wholesale in this
+    /// transaction ([`Self::clear_entries`], [`Self::put_raw`]), so a
+    /// [`ChangeOp::Reset`] record means the data itself may have changed
+    /// (and not only how it is indexed).
+    pub(crate) const fn rewrote_entries(&self) -> bool {
+        self.rewrote
     }
 
     /// Replaces the change records of this transaction with `touched`.
@@ -864,6 +877,7 @@ impl<'tx> WriteTx<'tx> {
         let Store::Redb { table, .. } = &mut self.store else {
             return Err(not_in_overlay("clearing the database"));
         };
+        self.rewrote = true;
         let mut cleared: BTreeSet<String> = BTreeSet::new();
         table
             .retain(|k, _| {
@@ -964,6 +978,7 @@ impl<'tx> WriteTx<'tx> {
     ///
     /// Returns `NookError::Storage` on underlying storage failure.
     pub(crate) fn put_raw(&mut self, composite_key: &[u8], value: &[u8]) -> Result<(), NookError> {
+        self.rewrote = true;
         self.raw_insert(TableSel::Entries, composite_key, value)
     }
 

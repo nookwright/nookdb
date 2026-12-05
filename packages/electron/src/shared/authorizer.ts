@@ -46,6 +46,10 @@ export interface SenderInfo {
  * renderer as a failed call. Cancelling a subscription is not authorized
  * (a renderer may always drop its own subscription).
  *
+ * Database-level operations (`changes`, `undo`, `redo`, `clearUndo`,
+ * `watchHistory`) arrive with `collection: '*'` and the collections they
+ * reach in `collections` (see {@link BridgeOp}).
+ *
  * `openHost` refuses every operation when no authorizer is given. Pass
  * {@link allowCollections} for the common case, a class of your own for
  * anything finer, or {@link PermissiveAuthorizer} to allow everything.
@@ -73,11 +77,17 @@ export class DenyAllAuthorizer implements Authorizer {
  * `openHost(path, { schema, authorizer: allowCollections(['todos']) })`.
  * A read that includes relations is allowed only when every included
  * collection is allowed too.
+ *
+ * A database-level operation (`changes`, `undo`, `redo`, `clearUndo`) is
+ * allowed when every collection it reaches is named; `watchHistory`, which
+ * carries no data, is always allowed.
  */
 export function allowCollections(names: readonly string[]): Authorizer {
   const allowed = new Set(names);
   return {
     authorize(_sender: SenderInfo, op: BridgeOp): boolean {
+      if (op.kind === 'watchHistory') return true;
+      if (op.collections !== undefined) return op.collections.every((c) => allowed.has(c));
       return (
         allowed.has(op.collection) &&
         (op.include ?? []).every((rel) => allowed.has(rel.collection))

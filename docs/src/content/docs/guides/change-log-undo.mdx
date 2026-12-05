@@ -1,0 +1,293 @@
+---
+title: Change log and undo
+description: Record every change in an ordered log, stream it to a server, and give users undo and redo.
+---
+
+nookdb can record every change made to the database in a **change log**: an ordered, persistent list of what each commit did to each document. On top of it you can stream changes with `db.changes()` (to sync with a server, build a search index or drive an "activity" view) and give users **undo and redo** with `db.undo()` / `db.redo()`.
+
+Both are off by default and cost nothing until you turn them on.
+
+```ts
+import { open } from 'nookdb';
+
+const db = await open('./app.db', {
+  schema,
+  changeLog: true, // record changes
+  undo: true, // enable db.undo() / db.redo()
+});
+```
+
+## The change log
+
+With `changeLog` on, every commit appends one entry per document it changed, in the same write transaction as the change itself: either both the change and its entry are stored, or neither is. A crash can never leave a change without its entry.
+
+```ts
+await db.notes.insert({ id: 'n1', title: 'Draft' });
+await db.notes.update({ id: 'n1' }, { title: 'Final' });
+
+const page = await db.changeLog.read();
+// page.entries:
+// [
+//   { seq: 1, tx: 1, at: 1733500000000, collection: 'notes', op: 'insert',
+//     id: 'n1', before: null, after: { id: 'n1', title: 'Draft' } },
+//   { seq: 2, tx: 2, at: 1733500000120, collection: 'notes', op: 'update',
+//     id: 'n1', before: { id: 'n1', title: 'Draft' }, after: { id: 'n1', title: 'Final' } },
+// ]
+```
+
+Each entry has:
+
+| Field        | Meaning                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| `seq`        | Position in the log. Strictly increasing, never reused, kept across restarts.                  |
+| `tx`         | The `seq` of the first entry of the same commit: entries sharing a `tx` were written together. |
+| `at`         | Commit time, in milliseconds since the Unix epoch.                                             |
+| `collection` | The collection.                                                                                |
+| `op`         | `'insert'`, `'update'`, `'delete'` or `'reset'`.                                               |
+| `id`         | The document id.                                                                               |
+| `before`     | The document before the commit, or `null` if it did not exist.                                 |
+| `after`      | The document after the commit, or `null` if it was deleted.                                    |
+
+Entries record the **net** change of a commit: a transaction that inserts a document and then updates it logs one `insert` with the final document, and one that changes a document back to what it was logs nothing. Entries are typed per collection, so checking `entry.collection` narrows `before` and `after` to that collection's document type.
+
+`op: 'reset'` is written by `db.restore()`: every document of `entry.collection` may have changed, `id`, `before` and `after` are `null`, and anything you derived from that collection should be rebuilt from the data.
+
+### Reading pages
+
+`db.changeLog.read({ since, limit, collections })` returns up to `limit` entries (default 100) with a `seq` above `since` (default `0`), optionally only of some collections:
+
+```ts
+let cursor = 0;
+for (;;) {
+  const page = await db.changeLog.read({ since: cursor, limit: 500, collections: ['notes'] });
+  for (const entry of page.entries) handle(entry);
+  if (page.entries.length === 0) break;
+  cursor = page.next;
+}
+```
+
+A page also carries `head` (the newest `seq` written so far), `oldest` (the oldest `seq` still retained) and `next` (pass it as the next `since`; it skips past entries filtered out by `collections` too). `db.changeLog.seq()` returns `head` on its own.
+
+### Retention
+
+By default the log keeps every entry. Bound it with options:
+
+```ts
+const db = await open('./app.db', {
+  schema,
+  changeLog: {
+    maxEntries: 50_000, // keep the newest 50 000 entries
+    maxAge: 30 * 24 * 60 * 60 * 1000, // and drop entries older than 30 days
+  },
+});
+```
+
+Old entries are dropped as part of later commits, a bounded amount at a time, so a large backlog never stalls one write.
+
+### What is logged
+
+- Every write through a collection, a transaction, a migration or the Electron bridge.
+- Undo and redo, as new entries (they are changes like any other).
+- `db.restore()`, as one `reset` entry per collection it touched.
+
+If you open a database **without** `changeLog` and write to it, the log cannot have seen those writes. The next open with `changeLog` starts the log fresh (the `seq` numbers continue) so that a reader holding an older cursor finds out instead of silently missing changes; see [Resuming](#resuming).
+
+## Streaming changes
+
+`db.changes()` is an async iterator over the log: it yields every retained entry, then each new entry as it is committed, and keeps waiting for more.
+
+```ts
+for await (const entry of db.changes({ collections: ['notes'] })) {
+  console.log(entry.op, entry.id);
+}
+```
+
+It reads from the persistent log by `seq`, so the switch from backlog to live is seamless: no entry is skipped and none is delivered twice, even when writes happen while it is catching up. The stream ends when you `break` out of the loop, call `stream.close()`, or close the database.
+
+### Resuming
+
+Pass `since` to resume after the last entry you processed:
+
+```ts
+const stream = db.changes({ since: lastProcessedSeq });
+```
+
+If the log no longer holds the entries right after `since` (retention dropped them, or the database was written while the log was off), the stream throws `NookChangeLogTrimmedError` instead of skipping them. It carries `since` and `oldest`. Resynchronize from the data itself, then resume from `await db.changeLog.seq()`.
+
+Without `since`, the stream starts at the oldest retained entry and never throws this error.
+
+### Example: pushing changes to a server
+
+A common use is keeping a server in sync with a local-first app. Store the last pushed `seq`, push in batches, and resume from it after a restart:
+
+```ts
+import { open, NookChangeLogTrimmedError } from 'nookdb';
+
+const db = await open('./app.db', { schema, changeLog: true, undo: true });
+
+async function pushLoop(): Promise<void> {
+  let since = await loadCursor(); // e.g. from a settings file; 0 the first time
+  for (;;) {
+    try {
+      const batch = [];
+      for await (const entry of db.changes({ since })) {
+        batch.push(entry);
+        // Push what has arrived so far once the backlog is drained.
+        if (batch.length >= 100 || (await db.changeLog.seq()) === entry.seq) {
+          await fetch('https://api.example.com/sync', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(batch),
+          });
+          since = entry.seq;
+          await saveCursor(since);
+          batch.length = 0;
+        }
+      }
+      return; // the database was closed
+    } catch (err) {
+      if (!(err instanceof NookChangeLogTrimmedError)) throw err;
+      await uploadFullSnapshot(db); // the server missed changes: send everything
+      since = await db.changeLog.seq();
+      await saveCursor(since);
+    }
+  }
+}
+
+// Changes pulled FROM the server are not something the user did:
+// keep them out of the undo history.
+async function applyRemote(changes: RemoteChange[]): Promise<void> {
+  await db.transaction(
+    async (tx) => {
+      for (const c of changes) await tx.notes.upsert(c.doc);
+    },
+    { undoable: false },
+  );
+}
+```
+
+Entries written by `applyRemote` are in the log too; if you do not want to echo them back, tag the documents (for example with an `origin` field) and skip those entries when pushing.
+
+## Undo and redo
+
+With `undo` on, every write becomes an undo step: one `insert`, `update`, `delete`, `upsert` or `insertMany` call, or one whole `db.transaction()`.
+
+```ts
+await db.notes.insert({ id: 'n1', title: 'Draft' });
+await db.notes.update({ id: 'n1' }, { title: 'Final' });
+
+await db.undo(); // title is 'Draft' again
+await db.undo(); // n1 is gone
+await db.redo(); // n1 is back, as 'Draft'
+
+db.canUndo; // true
+db.canRedo; // true
+```
+
+- `undo()` / `redo()` resolve `true` when they applied a step and `false` when there was nothing to do.
+- Undo restores documents exactly as they were, including `.timestamps()` fields: undoing an edit brings back the old `updatedAt`.
+- Undoing a step is itself a write: it commits atomically, notifies live queries and is recorded in the change log.
+- A new undoable write clears the redo stack, as in any editor.
+- The history lives in memory, per database handle: it starts empty every time the database is opened, and keeps the last 100 steps by default.
+- Migrations are never undoable, and `db.restore()` clears the history.
+
+### Options
+
+```ts
+const db = await open('./app.db', {
+  schema,
+  undo: {
+    collections: ['notes', 'tags'], // only these are undoable (default: every collection)
+    limit: 200, // steps kept (default 100)
+  },
+});
+```
+
+Writes to other collections are not recorded and do not clear redo. A transaction that touches undoable and other collections records only its undoable part.
+
+### Writes that should not be undoable
+
+Pass `{ undoable: false }` to `db.transaction()` for writes the user did not make, such as changes pulled from a server or a background cleanup:
+
+```ts
+await db.transaction(
+  async (tx) => {
+    /* … */
+  },
+  { undoable: false },
+);
+```
+
+They push no undo step and leave redo intact.
+
+### Conflicts
+
+If a document of the step being undone was changed since by such a non-undoable write, undoing would silently throw that change away. nookdb refuses instead: `undo()` (or `redo()`) rejects with `NookUndoConflictError`, writes nothing and leaves the history as it was. The error carries `collection` and `id` of the document in the way. The same happens when restoring a document would break a unique index.
+
+```ts
+import { NookUndoConflictError } from 'nookdb';
+
+try {
+  await db.undo();
+} catch (err) {
+  if (err instanceof NookUndoConflictError) {
+    showToast('This change was edited elsewhere and cannot be undone.');
+    await db.clearUndo(); // or keep the history and let the user retry later
+  } else throw err;
+}
+```
+
+`NookUndoConflictError` extends `NookConflictError`.
+
+### Undo buttons
+
+`db.onUndoChange(listener)` calls `listener({ canUndo, canRedo })` whenever either flag changes and returns a function that removes it. The framework packages wrap it:
+
+```tsx
+// React
+import { useUndo } from '@nookdb/react';
+
+function Toolbar() {
+  const { undo, redo, canUndo, canRedo } = useUndo(db);
+  return (
+    <>
+      <button disabled={!canUndo} onClick={() => void undo()}>
+        Undo
+      </button>
+      <button disabled={!canRedo} onClick={() => void redo()}>
+        Redo
+      </button>
+    </>
+  );
+}
+```
+
+```ts
+// Vue: canUndo / canRedo are refs; db may be a ref or getter that starts null
+import { useUndo } from '@nookdb/vue';
+const { undo, redo, canUndo, canRedo } = useUndo(db);
+
+// Svelte: a store of { canUndo, canRedo } with undo() / redo()
+import { undoStore } from '@nookdb/svelte';
+const history = undoStore(db); // $history.canUndo
+
+// Solid: signals
+import { createUndo } from '@nookdb/solid';
+const { undo, redo, canUndo, canRedo } = createUndo(db);
+```
+
+## In an Electron renderer
+
+The renderer handle from `connectNook` has the same members: `changes()`, `changeLog`, `undo()`, `redo()`, `canUndo`, `canRedo`, `onUndoChange()` and `clearUndo()`. Turn the features on in the main process:
+
+```ts
+const host = await openHost(path, { schema, authorizer, changeLog: true, undo: true });
+```
+
+The undo history belongs to the main-process database, so it is shared by every window: undo in one window undoes the latest step whichever window made it. In a renderer, `canUndo` / `canRedo` stay current while an `onUndoChange` listener is registered (as `useUndo` does) and after each `undo()` / `redo()` / `clearUndo()` from that renderer.
+
+Each of these requests goes through the host's authorizer; see [Electron bridge](/guides/electron-bridge/#change-log-and-undo).
+
+## Rust
+
+The core exposes the same features on `nookdb_core::Database`: `enable_change_log(ChangeLogOptions)`, `change_log_read(since, limit, collections)`, `change_log_head()`, `enable_undo(UndoOptions)`, `undo(&schema)` / `redo(&schema)` returning `UndoOutcome`, `undo_state()`, `clear_undo()`, and `write_without_undo(…)` for writes kept out of the history.

@@ -35,6 +35,8 @@ import {
   NookMigrationError,
   NookReferenceError,
   NookPlatformError,
+  NookUndoConflictError,      // undo() / redo() refused (extends NookConflictError)
+  NookChangeLogTrimmedError,  // db.changes({ since }) resumed past retained entries
 
   // Relations
   relationName,               // 'authorId' → 'author', the default relation name of a reference field
@@ -58,6 +60,9 @@ import type {
   TimestampsOptions,          // .timestamps({ createdAt?, updatedAt? })
   Migration, MigrationStatus, // open(path, { schema, migrations })
   BackupStats, RestoreOptions, RestoreStats,
+  ChangeLogOptions, UndoOptions, // open(path, { schema, changeLog, undo })
+  ChangeEntry, SchemaChange, ChangeOp, ChangeLogPage, ChangeLogReadOptions,
+  ChangesOptions, ChangeStream, UndoState, UndoSource, TransactionOptions,
   StandardSchemaV1,           // the Standard Schema interface collections and fields implement
   FromOptions,                // s.from(schema, { id })
 } from 'nookdb';
@@ -135,7 +140,40 @@ db.backup(/* … */);
 db.close();
 ```
 
-It also has `transaction(cb)`: `cb` receives a `tx` with the same collections, and everything it writes commits together or not at all. See [Queries](/guides/queries/#transactions).
+It also has `transaction(cb, options?)`: `cb` receives a `tx` with the same collections, and everything it writes commits together or not at all. See [Queries](/guides/queries/#transactions). `options.undoable: false` keeps the transaction out of the undo history.
+
+### Change log and undo
+
+Opened with `changeLog` and / or `undo`, the handle records changes and can undo them. See [Change log and undo](/guides/change-log-undo/).
+
+```ts
+open(path, {
+  schema,
+  changeLog?: boolean | { maxEntries?: number; maxAge?: number /* ms */ },
+  undo?: boolean | { collections?: string[]; limit?: number /* default 100 */ },
+});
+
+interface ChangeEntry<C, Doc> {
+  seq: number; tx: number; at: number;       // at: ms since the epoch
+  collection: C; op: 'insert' | 'update' | 'delete' | 'reset';
+  id: string | null; before: Doc | null; after: Doc | null;
+}
+
+db.changes(options?: { since?: number; collections?: string[]; pageSize?: number })
+  : AsyncIterableIterator<SchemaChange<TSchema>> & { close(): void };
+db.changeLog.read(options?: { since?: number; limit?: number; collections?: string[] })
+  : Promise<{ entries; head: number; oldest: number; next: number }>;
+db.changeLog.seq(): Promise<number>;
+
+db.undo(): Promise<boolean>;                 // false: nothing to undo; NookUndoConflictError on conflict
+db.redo(): Promise<boolean>;
+db.canUndo: boolean;
+db.canRedo: boolean;
+db.onUndoChange(listener: (s: { canUndo: boolean; canRedo: boolean }) => void): () => void;
+db.clearUndo(): Promise<void>;
+```
+
+Reading or streaming with the log off, or undoing with undo off, throws `NookInvalidArgError`. The member names above are reserved: a collection cannot be called `changes`, `changeLog`, `undo`, `redo`, `canUndo`, `canRedo`, `onUndoChange` or `clearUndo`.
 
 ## `Collection<Doc, Rel>`
 
@@ -273,10 +311,10 @@ class LiveQuery<Doc, Value = Doc[]> {
 ## Other packages
 
 - `@nookdb/electron/main` (`openHost`, the `Authorizer` type), `@nookdb/electron/preload` (`exposeNookBridge`), `@nookdb/electron/renderer` (`connectNook`, `NookForbiddenError`, the `RemoteDatabase` type) — the [multi-process bridge](/guides/electron-bridge/).
-- `@nookdb/react` — the `useLive` hook.
-- `@nookdb/vue` — the [`useLive` composable](/guides/vue/).
-- `@nookdb/svelte` — the [`liveStore` store](/guides/svelte/).
-- `@nookdb/solid` — the [`createLive` primitive](/guides/solid/).
+- `@nookdb/react` — the `useLive` and [`useUndo`](/guides/change-log-undo/#undo-buttons) hooks.
+- `@nookdb/vue` — the [`useLive` composable](/guides/vue/) and `useUndo`.
+- `@nookdb/svelte` — the [`liveStore` store](/guides/svelte/) and `undoStore`.
+- `@nookdb/solid` — the [`createLive` primitive](/guides/solid/) and `createUndo`.
 - `@nookdb/cli` — the `nookdb` command-line binary.
 - `@nookdb/mcp` (`createNookMcpServer`, `runStdioServer`, `loadSchemaModule`) — the [MCP server](/guides/mcp/) and its `nookdb-mcp` binary.
 

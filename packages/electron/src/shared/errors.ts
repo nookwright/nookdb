@@ -9,6 +9,7 @@ import {
   NookSchemaError,
   NookStorageError,
   NookTransactionError,
+  NookUndoConflictError,
 } from 'nookdb/schema';
 import type { SerializedError } from './wire.js';
 
@@ -34,6 +35,7 @@ const KIND_TO_CLASS: Readonly<Record<string, new (message: string) => NookError>
   storage: NookStorageError,
   corruption: NookCorruptionError,
   conflict: NookConflictError,
+  undo_conflict: NookUndoConflictError,
   transaction: NookTransactionError,
   invalid_arg: NookInvalidArgError,
   closed: NookClosedError,
