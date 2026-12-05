@@ -1,0 +1,136 @@
+/**
+ * Validation of envelopes arriving from a renderer.
+ *
+ * The renderer is untrusted: anything posted on its port reaches the host
+ * as an arbitrary structured-clone value. `parseRequest` checks the shape
+ * and types of every field, parses the JSON payloads, and returns either a
+ * typed request or an `invalid` result the host answers with
+ * `invalid_arg` (or drops, when there is no usable `id` to answer to).
+ */
+
+import type { QueryOptions } from 'nookdb/schema';
+import type { QueryOp } from '../shared/wire.js';
+
+const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
+  'insert',
+  'find',
+  'findOne',
+  'count',
+  'delete',
+]);
+
+export type ParsedRequest =
+  | { kind: 'hello'; clientId: string; descriptor: string }
+  | {
+      kind: 'query';
+      id: string;
+      collection: string;
+      op: QueryOp;
+      /** The document for `insert`, the filter for every other op. */
+      payload: Record<string, unknown>;
+      options: QueryOptions | undefined;
+    }
+  | {
+      kind: 'subscribe';
+      id: string;
+      subscriptionId: string;
+      collection: string;
+      filter: Record<string, unknown>;
+      options: QueryOptions | undefined;
+    }
+  | { kind: 'cancel'; subscriptionId: string }
+  /** A host-to-renderer envelope type; never sent by a well-behaved renderer. */
+  | { kind: 'ignore' }
+  | { kind: 'invalid'; type: string | undefined; id: string | undefined; message: string };
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+class Invalid extends Error {}
+
+function str(env: Record<string, unknown>, field: string): string {
+  const v = env[field];
+  if (typeof v !== 'string') throw new Invalid(`'${field}' must be a string`);
+  return v;
+}
+
+function objectJson(
+  env: Record<string, unknown>,
+  field: string,
+  what: string,
+): Record<string, unknown> {
+  const raw = str(env, field);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Invalid(`'${field}' is not valid JSON`);
+  }
+  if (!isRecord(parsed)) throw new Invalid(`${what} must be a JSON object`);
+  return parsed;
+}
+
+function optionsJson(env: Record<string, unknown>): QueryOptions | undefined {
+  if (env.optionsJson === undefined) return undefined;
+  return objectJson(env, 'optionsJson', 'options') as QueryOptions;
+}
+
+/** Checks and parses one raw value received from a renderer. */
+export function parseRequest(raw: unknown): ParsedRequest {
+  if (!isRecord(raw) || typeof raw.type !== 'string') {
+    return { kind: 'invalid', type: undefined, id: undefined, message: 'not an envelope' };
+  }
+  const type = raw.type;
+  const id = typeof raw.id === 'string' ? raw.id : undefined;
+  try {
+    switch (type) {
+      case 'hello':
+        return {
+          kind: 'hello',
+          clientId: str(raw, 'clientId'),
+          descriptor: str(raw, 'descriptor'),
+        };
+      case 'query': {
+        const reqId = str(raw, 'id');
+        const collection = str(raw, 'collection');
+        const op = str(raw, 'op');
+        if (!QUERY_OPS.has(op)) throw new Invalid(`unknown op '${op}'`);
+        const payload = objectJson(
+          raw,
+          'argsJson',
+          op === 'insert' ? 'the document' : 'the filter',
+        );
+        return {
+          kind: 'query',
+          id: reqId,
+          collection,
+          op: op as QueryOp,
+          payload,
+          options: optionsJson(raw),
+        };
+      }
+      case 'subscribe':
+        return {
+          kind: 'subscribe',
+          id: str(raw, 'id'),
+          subscriptionId: str(raw, 'subscriptionId'),
+          collection: str(raw, 'collection'),
+          filter: objectJson(raw, 'filterJson', 'the filter'),
+          options: optionsJson(raw),
+        };
+      case 'subscribe-cancel':
+        return { kind: 'cancel', subscriptionId: str(raw, 'subscriptionId') };
+      case 'hello-ack':
+      case 'response':
+      case 'subscribe-emit':
+      case 'bye':
+        return { kind: 'ignore' };
+      default:
+        return { kind: 'invalid', type, id, message: `unknown envelope type '${type}'` };
+    }
+  } catch (err) {
+    if (!(err instanceof Invalid)) throw err;
+    return { kind: 'invalid', type, id, message: `malformed ${type} envelope: ${err.message}` };
+  }
+}

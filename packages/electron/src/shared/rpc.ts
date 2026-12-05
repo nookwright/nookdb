@@ -1,5 +1,6 @@
+import { NookClosedError } from 'nookdb/schema';
 import type { Envelope, SerializedError, Transport } from './wire.js';
-import { mapBridgeError } from './errors.js';
+import { mapBridgeError, NookTimeoutError } from './errors.js';
 
 let nextId = 1;
 function freshId(): string {
@@ -7,56 +8,94 @@ function freshId(): string {
   return `r${nextId++}`;
 }
 
-type SendResult =
-  | { ok: true; value: unknown }
-  | { ok: false; error: SerializedError };
+type SendResult = { ok: true; value: unknown } | { ok: false; error: SerializedError };
 
 interface PendingSlot {
   resolve: (r: SendResult) => void;
   reject: (e: unknown) => void;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 interface ExpectSlot {
   type: Envelope['type'];
   resolve: (env: Envelope) => void;
   reject: (e: unknown) => void;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** Default time a call waits for the host before rejecting with `NookTimeoutError`. */
+export const DEFAULT_RPC_TIMEOUT_MS = 30_000;
+
+export interface RpcDispatcherOptions {
+  /**
+   * Milliseconds a call waits for the host's answer. `0` or `Infinity`
+   * waits forever. Defaults to {@link DEFAULT_RPC_TIMEOUT_MS}.
+   */
+  timeoutMs?: number;
+}
+
+function closedError(reason?: string): NookClosedError {
+  return new NookClosedError(
+    reason === undefined
+      ? 'the bridge to the main process is closed'
+      : `the bridge to the main process is closed: ${reason}`,
+  );
 }
 
 /**
  * Owns the per-transport response routing. One `RpcDispatcher` per
  * connection. `send` posts a query/subscribe envelope (replacing its
  * `id` with a fresh unique id) and returns a promise that resolves
- * when the matching `response` arrives. Close → all in-flight promises
- * reject. `onUnhandled` lets other modules (e.g. `remoteLiveNative`)
- * consume envelopes the dispatcher does not (e.g. `subscribe-emit`).
+ * when the matching `response` arrives, or rejects with
+ * `NookTimeoutError` when none arrives in time. When the transport closes
+ * or the host says `bye`, every in-flight call rejects with
+ * `NookClosedError` and the `onClose` handlers run. `onUnhandled` lets
+ * other modules (e.g. `remoteLiveNative`) consume envelopes the
+ * dispatcher does not (e.g. `subscribe-emit`).
  */
 export class RpcDispatcher {
   readonly #transport: Transport;
+  readonly #timeoutMs: number;
   readonly #pending = new Map<string, PendingSlot>();
   // Indexed by the originating envelope's `type` so `hello` is keyed as 'hello'.
   readonly #expecting = new Map<string, ExpectSlot>();
   readonly #unhandled: ((env: Envelope) => void)[] = [];
+  readonly #closeHandlers: ((err: NookClosedError) => void)[] = [];
   #closed = false;
 
-  constructor(transport: Transport) {
+  constructor(transport: Transport, options: RpcDispatcherOptions = {}) {
     this.#transport = transport;
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
     transport.onmessage((env) => this.#dispatch(env));
     transport.onclose(() => this.#onClose());
   }
 
+  /** True once the transport closed or the host said `bye`. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
   send(env: Envelope): Promise<SendResult> {
     if (this.#closed) {
-      return Promise.reject(new Error('transport closed'));
+      return Promise.reject(closedError());
     }
     if (env.type !== 'query' && env.type !== 'subscribe') {
-      return Promise.reject(
-        new Error(`rpc.send unsupported envelope type: ${env.type}`),
-      );
+      return Promise.reject(new Error(`rpc.send unsupported envelope type: ${env.type}`));
     }
     const id = freshId();
     const stamped: Envelope = { ...env, id };
     return new Promise<SendResult>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      const slot: PendingSlot = { resolve, reject, timer: undefined };
+      slot.timer = this.#startTimer(() => {
+        if (this.#pending.delete(id)) {
+          reject(
+            new NookTimeoutError(
+              `no answer from the main process within ${String(this.#timeoutMs)} ms (${env.type} on ${env.collection})`,
+            ),
+          );
+        }
+      });
+      this.#pending.set(id, slot);
       this.#transport.postMessage(stamped);
     });
   }
@@ -70,11 +109,22 @@ export class RpcDispatcher {
    */
   expect(env: Envelope, expectedType: Envelope['type']): Promise<Envelope> {
     if (this.#closed) {
-      return Promise.reject(new Error('transport closed'));
+      return Promise.reject(closedError());
     }
     const correlationKey = env.type;
     return new Promise<Envelope>((resolve, reject) => {
-      this.#expecting.set(correlationKey, { type: expectedType, resolve, reject });
+      const slot: ExpectSlot = { type: expectedType, resolve, reject, timer: undefined };
+      slot.timer = this.#startTimer(() => {
+        if (this.#expecting.get(correlationKey) === slot) {
+          this.#expecting.delete(correlationKey);
+          reject(
+            new NookTimeoutError(
+              `no answer from the main process within ${String(this.#timeoutMs)} ms (${env.type})`,
+            ),
+          );
+        }
+      });
+      this.#expecting.set(correlationKey, slot);
       this.#transport.postMessage(env);
     });
   }
@@ -88,29 +138,41 @@ export class RpcDispatcher {
     this.#unhandled.push(handler);
   }
 
+  /** Runs once when the connection closes, from either side. */
+  onClose(handler: (err: NookClosedError) => void): void {
+    this.#closeHandlers.push(handler);
+  }
+
+  #startTimer(fire: () => void): ReturnType<typeof setTimeout> | undefined {
+    if (this.#timeoutMs <= 0 || !Number.isFinite(this.#timeoutMs)) return undefined;
+    return setTimeout(fire, this.#timeoutMs);
+  }
+
   #dispatch(env: Envelope): void {
+    if (this.#closed) return;
+    if (env.type === 'bye') {
+      this.#onClose(env.reason);
+      // Release the port on this side too; `#onClose` already ran, so the
+      // transport's close callback is a no-op.
+      this.#transport.close();
+      return;
+    }
     if (env.type === 'response') {
       // Try matching a pending RPC by id.
       const pending = this.#pending.get(env.id);
       if (pending !== undefined) {
         this.#pending.delete(env.id);
-        pending.resolve(
-          env.ok
-            ? { ok: true, value: env.value }
-            : { ok: false, error: env.error },
-        );
+        clearTimeout(pending.timer);
+        pending.resolve(env.ok ? { ok: true, value: env.value } : { ok: false, error: env.error });
         return;
       }
       // Try matching a pending expect() — handshake mismatch path uses id:'hello'.
       const exp = this.#expecting.get(env.id);
       if (exp !== undefined) {
         this.#expecting.delete(env.id);
+        clearTimeout(exp.timer);
         if (env.ok) {
-          exp.reject(
-            new Error(
-              `[protocol] unexpected ok response during ${env.id} expectation`,
-            ),
-          );
+          exp.reject(new Error(`[protocol] unexpected ok response during ${env.id} expectation`));
         } else {
           exp.reject(mapBridgeError(env.error));
         }
@@ -121,6 +183,7 @@ export class RpcDispatcher {
       const exp = this.#expecting.get('hello');
       if (exp !== undefined && exp.type === 'hello-ack') {
         this.#expecting.delete('hello');
+        clearTimeout(exp.timer);
         exp.resolve(env);
         return;
       }
@@ -130,17 +193,21 @@ export class RpcDispatcher {
     for (const h of this.#unhandled) h(env);
   }
 
-  #onClose(): void {
+  #onClose(reason?: string): void {
     if (this.#closed) return;
     this.#closed = true;
+    const err = closedError(reason);
     for (const [, slot] of this.#pending) {
-      slot.reject(new Error('transport closed'));
+      clearTimeout(slot.timer);
+      slot.reject(err);
     }
     this.#pending.clear();
     for (const [, exp] of this.#expecting) {
-      exp.reject(new Error('transport closed'));
+      clearTimeout(exp.timer);
+      exp.reject(err);
     }
     this.#expecting.clear();
+    for (const h of this.#closeHandlers.splice(0)) h(err);
   }
 }
 

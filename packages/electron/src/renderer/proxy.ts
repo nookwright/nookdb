@@ -5,14 +5,14 @@ import {
   type LiveNative,
   mapNativeError,
   RESERVED_COLLECTION_NAMES,
-} from 'nookdb';
+} from 'nookdb/schema';
 import type {
   Collection,
   CollectionBuilderLike,
   InsertDoc,
   QueryOptions,
   SchemaShape,
-} from 'nookdb';
+} from 'nookdb/schema';
 
 import { rpc } from '../shared/rpc.js';
 import type { RpcDispatcher } from '../shared/rpc.js';

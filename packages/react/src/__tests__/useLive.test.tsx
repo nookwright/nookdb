@@ -1,8 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { cleanup, render, screen, act } from '@testing-library/react';
 import { Component, StrictMode, type ReactNode } from 'react';
 import { useLive } from '../index.js';
-import type { LiveQuery, NookError } from 'nookdb';
+import type { LiveQuery, NookError } from 'nookdb/schema';
 
 /** Minimal LiveQuery-shaped fake (only what useLive consumes). */
 function fakeLive(initial: number[]): {
@@ -83,6 +83,9 @@ function List({ make }: { make: () => LiveQuery<number> }): React.ReactElement {
   return <div data-testid="n">{data.length}</div>;
 }
 
+// Without vitest globals, testing-library does not unmount between tests.
+afterEach(cleanup);
+
 describe('useLive', () => {
   it('renders the initial snapshot then re-renders on emit, disposes on unmount', () => {
     const { lq, emit } = fakeLive([1, 2]);
@@ -129,4 +132,143 @@ describe('useLive', () => {
     // the boundary caught it and shows its fallback.
     expect(screen.getByTestId('err')).toBeDefined();
   });
+
+  it('starts empty and shows data once the first snapshot arrives', () => {
+    const { lq, emit } = lazyLive();
+    render(<List make={() => lq} />);
+    expect(screen.getByTestId('n').textContent).toBe('0');
+    act(() => emit([1, 2]));
+    expect(screen.getByTestId('n').textContent).toBe('2');
+  });
+
+  it('follows every update', () => {
+    const { lq, emit } = lazyLive();
+    render(<List make={() => lq} />);
+    for (const next of [[1], [1, 2], [], [4, 5, 6, 7]]) {
+      act(() => emit(next));
+      expect(screen.getByTestId('n').textContent).toBe(String(next.length));
+    }
+  });
+
+  it('a deps change disposes the old query and subscribes to the new one', () => {
+    const a = fakeLive([1]);
+    const b = fakeLive([1, 2, 3]);
+    const make = vi.fn((k: string) => (k === 'a' ? a.lq : b.lq));
+    const { rerender } = render(<Keyed k="a" make={make} />);
+    expect(screen.getByTestId('n').textContent).toBe('1');
+    rerender(<Keyed k="b" make={make} />);
+    expect(a.lq.dispose).toHaveBeenCalledTimes(1);
+    expect(b.lq.dispose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('n').textContent).toBe('3');
+    // Updates from the old query no longer reach the component.
+    act(() => a.emit([9, 9, 9, 9, 9]));
+    expect(screen.getByTestId('n').textContent).toBe('3');
+    act(() => b.emit([1]));
+    expect(screen.getByTestId('n').textContent).toBe('1');
+  });
+
+  it('a rerender with the same deps keeps the same query', () => {
+    const a = fakeLive([1]);
+    const make = vi.fn(() => a.lq);
+    const { rerender } = render(<Keyed k="a" make={make} />);
+    rerender(<Keyed k="a" make={make} />);
+    expect(make).toHaveBeenCalledTimes(1);
+    expect(a.lq.dispose).not.toHaveBeenCalled();
+  });
+
+  it('an error from a query whose deps already changed is not thrown', () => {
+    const a = fakeLiveWithError([1]);
+    const b = fakeLive([1, 2, 3]);
+    const make = (k: string): LiveQuery<number> => (k === 'a' ? a.lq : b.lq);
+    const { rerender } = render(
+      <Boundary>
+        <Keyed k="a" make={make} />
+      </Boundary>,
+    );
+    act(() => {
+      a.triggerError(new Error('stale') as unknown as NookError);
+      rerender(
+        <Boundary>
+          <Keyed k="b" make={make} />
+        </Boundary>,
+      );
+    });
+    expect(screen.queryByTestId('err')).toBeNull();
+    expect(screen.getByTestId('n').textContent).toBe('3');
+  });
+
+  it('recovers after an error once the deps change', () => {
+    const a = fakeLiveWithError([1]);
+    const b = fakeLive([1, 2]);
+    const make = (k: string): LiveQuery<number> => (k === 'a' ? a.lq : b.lq);
+    const { rerender } = render(<SelfCatching k="a" make={make} />);
+    act(() => a.triggerError(new Error('boom') as unknown as NookError));
+    expect(screen.getByTestId('err').textContent).toBe('boom');
+    rerender(<SelfCatching k="b" make={make} />);
+    expect(screen.getByTestId('n').textContent).toBe('2');
+  });
+
+  it('unmount unsubscribes as well as disposing', () => {
+    const { lq, emit, isSubscribed } = lazyLive();
+    const { unmount } = render(<List make={() => lq} />);
+    expect(isSubscribed()).toBe(true);
+    unmount();
+    expect(isSubscribed()).toBe(false);
+    expect(lq.dispose).toHaveBeenCalledTimes(1);
+    emit([1]); // no state update on an unmounted component
+  });
 });
+
+/** A fake whose subscribe() does not fire until the first emit (no snapshot yet). */
+function lazyLive(): {
+  lq: LiveQuery<number>;
+  emit: (v: number[]) => void;
+  isSubscribed: () => boolean;
+} {
+  let next: ((v: number[]) => void) | undefined;
+  const lq = {
+    value: [] as number[],
+    subscribe(n: (v: number[]) => void) {
+      next = n;
+      return () => {
+        next = undefined;
+      };
+    },
+    dispose: vi.fn<() => void>(),
+  } as unknown as LiveQuery<number>;
+  return { lq, emit: (v) => next?.(v), isSubscribed: () => next !== undefined };
+}
+
+function Keyed({
+  k,
+  make,
+}: {
+  k: string;
+  make: (k: string) => LiveQuery<number>;
+}): React.ReactElement {
+  const data = useLive<number>(() => make(k), [k]);
+  return <div data-testid="n">{data.length}</div>;
+}
+
+/**
+ * Catches the hook's error itself (a boundary would unmount the child) so
+ * the same component instance can show the error and then recover when its
+ * deps change.
+ */
+function SelfCatching({
+  k,
+  make,
+}: {
+  k: string;
+  make: (k: string) => LiveQuery<number>;
+}): React.ReactElement {
+  let data: number[];
+  try {
+    // Called on every render; the try only catches what the hook throws.
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    data = useLive<number>(() => make(k), [k]);
+  } catch (e) {
+    return <div data-testid="err">{(e as Error).message}</div>;
+  }
+  return <div data-testid="n">{data.length}</div>;
+}

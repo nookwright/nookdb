@@ -1,30 +1,51 @@
-import { NookError, mapNativeError } from 'nookdb';
+import {
+  NookError,
+  NookClosedError,
+  NookConflictError,
+  NookCorruptionError,
+  NookInvalidArgError,
+  NookMigrationError,
+  NookSchemaError,
+  NookStorageError,
+  NookTransactionError,
+} from 'nookdb/schema';
 import type { SerializedError } from './wire.js';
 
 /**
- * Thrown in the renderer when the bridge response carries
- * `kind:'forbidden'` (the authorizer denied an op). M4 adds this single
- * error class to the existing M2/M3 `nookdb` taxonomy (spec §8) —
- * `@nookdb/electron` does NOT extend `nookdb`'s error catalogue;
- * consumers import via `@nookdb/electron/renderer` (re-exported in
- * Task 13's `index.ts`).
+ * Thrown in the renderer when the host's authorizer refused an operation
+ * (wire kind `'forbidden'`).
  */
 export class NookForbiddenError extends NookError {
   override readonly name = 'NookForbiddenError';
 }
 
 /**
- * Renderer-side mapping from a wire `SerializedError` to a typed
- * `NookError` instance. Dispatches by `kind`:
- * - `'forbidden'` → `NookForbiddenError` (M4-local class)
- * - everything else → routed through `mapNativeError` so M2/M3 kinds
- *   (`schema`, `storage`, `invalid_arg`, …) become their proper
- *   `NookError` subclass. Preserves the `[kind] message` convention
- *   end-to-end.
+ * Thrown in the renderer when the host did not answer a call within the
+ * `timeoutMs` given to `connectNook` (wire kind `'timeout'`, renderer-local).
+ */
+export class NookTimeoutError extends NookError {
+  override readonly name = 'NookTimeoutError';
+}
+
+const KIND_TO_CLASS: Readonly<Record<string, new (message: string) => NookError>> = Object.freeze({
+  forbidden: NookForbiddenError,
+  timeout: NookTimeoutError,
+  storage: NookStorageError,
+  corruption: NookCorruptionError,
+  conflict: NookConflictError,
+  transaction: NookTransactionError,
+  invalid_arg: NookInvalidArgError,
+  closed: NookClosedError,
+  schema: NookSchemaError,
+  migration: NookMigrationError,
+});
+
+/**
+ * Maps a wire `SerializedError` to a typed `NookError` by its explicit
+ * `kind`. `'internal'` (an error the host could not classify) and any
+ * unknown kind become a plain `NookError` with the original message.
  */
 export function mapBridgeError(ser: SerializedError): NookError {
-  if (ser.kind === 'forbidden') {
-    return new NookForbiddenError(ser.message);
-  }
-  return mapNativeError(new Error(`[${ser.kind}] ${ser.message}`));
+  const Cls = Object.hasOwn(KIND_TO_CLASS, ser.kind) ? KIND_TO_CLASS[ser.kind] : undefined;
+  return Cls === undefined ? new NookError(ser.message) : new Cls(ser.message);
 }

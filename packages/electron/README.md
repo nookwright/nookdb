@@ -17,10 +17,10 @@ There is no root (`@nookdb/electron`) import: each entry point targets one Elect
 **main.ts**
 
 ```ts
-import { openHost } from '@nookdb/electron/main';
+import { allowCollections, openHost } from '@nookdb/electron/main';
 import { schema } from './shared/schema';
 
-const host = await openHost('./app.db', { schema });
+const host = await openHost('./app.db', { schema, authorizer: allowCollections(['users']) });
 host.attach(win); // once per window; reloads get a fresh port on their own
 ```
 
@@ -35,9 +35,13 @@ win.webContents.postMessage('nook:port', null, [port2]);
 **preload.ts**
 
 ```ts
+import { ipcRenderer } from 'electron';
 import { exposeNookBridge } from '@nookdb/electron/preload';
-exposeNookBridge();
+
+exposeNookBridge(ipcRenderer);
 ```
+
+The preload hands the port to the page when `connectNook()` asks for it, and only to the page's own window.
 
 **renderer.ts**
 
@@ -51,7 +55,11 @@ const admins = await db.users.find({ role: 'admin' });
 
 `connectNook` returns a `RemoteDatabase`: the schema's collections (`insert`, `find`, `findOne`, `count`, `delete`, `update`, `live`) plus `close()` and `disconnect()`, which close the bridge. Database-level operations (`backup`, `restore`, migrations, `transaction`) are main-process only.
 
-Strict schema-hash handshake throws `NookSchemaError` on mismatch. A pluggable `Authorizer` lets you gate ops per (sender, op); default is permissive.
+The renderer entry imports nothing from Node.js; it depends only on `nookdb/schema`, the browser-safe part of `nookdb`. Build the shared schema with `import { s } from 'nookdb/schema'`.
+
+Strict schema-hash handshake throws `NookSchemaError` on mismatch. Every renderer operation goes through an `Authorizer`, which gets `(sender, op)` with `op = { collection, kind, filter?, doc?, options? }` already parsed. **Without an `authorizer`, `openHost` refuses every operation** and warns once; pass `allowCollections([...])`, your own `Authorizer`, or `new PermissiveAuthorizer()` to allow everything.
+
+Calls time out after 30 s (`connectNook({ schema, timeoutMs })`) with `NookTimeoutError`; when the host closes, pending calls reject and live queries fail with `NookClosedError`.
 
 See https://nookdb.pages.dev/reference/electron.
 

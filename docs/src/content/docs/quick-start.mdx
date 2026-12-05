@@ -98,24 +98,24 @@ The whole point of nookdb is that your main process owns the database and your r
 </Tabs>
 
 ```ts title="main.ts"
-import { app, MessageChannelMain } from 'electron';
+import { app } from 'electron';
 import { join } from 'node:path';
-import { openHost } from '@nookdb/electron/main';
+import { allowCollections, openHost } from '@nookdb/electron/main';
 import { schema } from '../shared/schema';
 
-const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema });
-
-// for each window: hand it one end of a MessageChannel and keep the other.
-const { port1, port2 } = new MessageChannelMain();
-host.connectPort(port1, { frameUrl: null, origin: null, webContentsId: win.webContents.id });
-win.webContents.once('did-finish-load', () => {
-  win.webContents.postMessage('nook:port', null, [port2]);
+const host = await openHost(join(app.getPath('userData'), 'app.db'), {
+  schema,
+  authorizer: allowCollections(['users']), // without one, every renderer call is refused
 });
+
+host.attach(win); // once per window: hands it a port, again after every reload
 ```
 
 ```ts title="preload.ts"
+import { ipcRenderer } from 'electron';
 import { exposeNookBridge } from '@nookdb/electron/preload';
-exposeNookBridge();                   // forwards a MessagePort to window.nookdb
+
+exposeNookBridge(ipcRenderer); // hands the bridge port to the page's connectNook()
 ```
 
 ```ts title="renderer.ts"

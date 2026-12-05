@@ -1,5 +1,5 @@
 /**
- * Deterministic JSON serialization for the M4 handshake descriptor.
+ * Deterministic JSON serialization for the handshake descriptor.
  *
  * Sorts object keys alphabetically at every nesting level so two
  * logically-equal schemas produce the byte-identical string regardless

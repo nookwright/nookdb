@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { LiveQuery } from 'nookdb';
+import { LiveQuery, NookClosedError } from 'nookdb';
 import { remoteLiveNative } from '../renderer/livenative.js';
 import { RpcDispatcher } from '../shared/rpc.js';
 import type { Envelope, Transport } from '../shared/wire.js';
@@ -32,7 +32,7 @@ function makeMemoryTransport(): MemoryTransport {
   };
 }
 
-describe('remoteLiveNative drives the real M3 LiveQuery (non-hollow proof)', () => {
+describe('remoteLiveNative drives the real LiveQuery', () => {
   it('subscribe → initial → emit → dispose → cancel — end-to-end', async () => {
     const t = makeMemoryTransport();
     const d = new RpcDispatcher(t);
@@ -40,7 +40,7 @@ describe('remoteLiveNative drives the real M3 LiveQuery (non-hollow proof)', () 
 
     const lq = new LiveQuery<{ id: string; role: string }>(live, 'users', { role: 'admin' });
 
-    // M3 LiveQuery sends a `subscribe` envelope through the bridge.
+    // LiveQuery sends a `subscribe` envelope through the bridge.
     await new Promise((r) => setTimeout(r, 0));
     const sub = t.sent.find(
       (e): e is Extract<Envelope, { type: 'subscribe' }> => e.type === 'subscribe',
@@ -95,7 +95,7 @@ describe('remoteLiveNative drives the real M3 LiveQuery (non-hollow proof)', () 
     expect(sub?.optionsJson).toBe(JSON.stringify({ sort: { n: 'asc' }, limit: 2 }));
   });
 
-  it('terminal error envelope fails the M3 LiveQuery', async () => {
+  it('terminal error envelope fails the LiveQuery', async () => {
     const t = makeMemoryTransport();
     const d = new RpcDispatcher(t);
     const live = remoteLiveNative(t, d);
@@ -124,7 +124,7 @@ describe('remoteLiveNative drives the real M3 LiveQuery (non-hollow proof)', () 
     });
     await new Promise((r) => setTimeout(r, 10));
 
-    // Host pushes an error envelope (M3 terminal-error contract).
+    // Host pushes an error envelope (terminal-error contract).
     t.inject({
       type: 'subscribe-emit',
       subscriptionId: sub.subscriptionId,
@@ -132,5 +132,56 @@ describe('remoteLiveNative drives the real M3 LiveQuery (non-hollow proof)', () 
     });
     await new Promise((r) => setTimeout(r, 10));
     expect(received).toBeDefined();
+  });
+});
+
+describe('remoteLiveNative when the connection closes', () => {
+  it('an open live query gets onError with NookClosedError', async () => {
+    const t = makeMemoryTransport();
+    const d = new RpcDispatcher(t);
+    const live = remoteLiveNative(t, d);
+    const lq = new LiveQuery<{ id: string }>(live, 'users', {});
+    await new Promise((r) => setTimeout(r, 0));
+    const sub = t.sent.find(
+      (e): e is Extract<Envelope, { type: 'subscribe' }> => e.type === 'subscribe',
+    )!;
+    t.inject({
+      type: 'response',
+      id: sub.id,
+      ok: true,
+      value: { subscriptionId: sub.subscriptionId, initialJson: '{"ok":true,"value":[]}' },
+    });
+    await lq.ready();
+    const errors: unknown[] = [];
+    lq.subscribe(
+      () => {},
+      (e) => errors.push(e),
+    );
+    t.inject({ type: 'bye', reason: 'host closed' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(NookClosedError);
+  });
+
+  it('a live query still registering fails with NookClosedError', async () => {
+    const t = makeMemoryTransport();
+    const d = new RpcDispatcher(t);
+    const live = remoteLiveNative(t, d);
+    const lq = new LiveQuery<{ id: string }>(live, 'users', {});
+    await new Promise((r) => setTimeout(r, 0));
+    t.triggerClose();
+    await expect(lq.ready()).rejects.toBeInstanceOf(NookClosedError);
+  });
+
+  it('a registration that times out cancels the subscription on the host', async () => {
+    const t = makeMemoryTransport();
+    const d = new RpcDispatcher(t, { timeoutMs: 20 });
+    const live = remoteLiveNative(t, d);
+    const lq = new LiveQuery<{ id: string }>(live, 'users', {});
+    await expect(lq.ready()).rejects.toMatchObject({ name: 'NookTimeoutError' });
+    const sub = t.sent.find(
+      (e): e is Extract<Envelope, { type: 'subscribe' }> => e.type === 'subscribe',
+    )!;
+    expect(t.sent).toContainEqual({ type: 'subscribe-cancel', subscriptionId: sub.subscriptionId });
   });
 });

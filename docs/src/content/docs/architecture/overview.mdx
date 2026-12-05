@@ -36,7 +36,7 @@ Wraps the NAPI binding with typed surfaces. Schema inference, error mapping, and
 
 A thin transport layer on top of the TS surface:
 - `@nookdb/electron/main` — `openHost()` and `connectPort()` for the Host process.
-- `@nookdb/electron/preload` — `exposeNookBridge()` to forward a MessagePort.
+- `@nookdb/electron/preload` — `exposeNookBridge(ipcRenderer)` to hand the bridge port to the page.
 - `@nookdb/electron/renderer` — `connectNook()` returning a typed proxy.
 
 Wire protocol is structured-clone over `MessageChannel`. Schema-hash handshake rejects mismatched schemas on connect. Per-renderer subscription registry cleans up on disconnect.

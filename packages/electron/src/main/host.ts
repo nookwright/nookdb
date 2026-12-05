@@ -1,24 +1,33 @@
 /**
  * Host — main-process message router for the @nookdb/electron bridge.
  *
- * Each connected renderer port is tracked as a `PortState`. On handshake
- * the canonical descriptor is compared byte-for-byte; on success the port
- * is promoted to "hello seen" and query/subscribe envelopes are routed.
+ * Each connected renderer port is tracked as a `PortState`. Every value a
+ * renderer posts is validated first (`parseRequest`); malformed requests
+ * are answered with `invalid_arg`, or dropped when they carry no `id`.
+ * On handshake the canonical descriptor is compared byte-for-byte; on
+ * success the port is promoted to "hello seen" and query/subscribe
+ * requests are authorized and routed.
  *
- * Subscriptions use the existing M3 `Collection.live()` surface on the
- * main side — zero new core surface, same coalesce + dispose semantics.
- * The `PortBoundEmitSink` from the spec is the subscriber callback closure
- * that forwards snapshots as `subscribe-emit` envelopes over the wire.
+ * Subscriptions use `Collection.live()` on the main side, with the same
+ * coalesce + dispose semantics. Each live query's snapshots are forwarded
+ * as `subscribe-emit` envelopes.
  *
  * Transport.close() is NOT called from #drain — the renderer or the
  * schema-mismatch path already triggered close; calling it again would
- * re-invoke onclose (loop).
+ * re-invoke onclose (loop). `close()` says `bye` to each port first.
  */
 
-import { type QueryOptions, type SchemaDatabase, type SchemaShape, toDescriptor } from 'nookdb';
+import {
+  NookInvalidArgError,
+  type QueryOptions,
+  type SchemaDatabase,
+  type SchemaShape,
+  toDescriptor,
+} from 'nookdb';
 import { type Authorizer, type SenderInfo } from '../shared/authorizer.js';
 import { canonicalize } from '../shared/canonical.js';
 import type { BridgeOp, Envelope, QueryOp, SerializedError } from '../shared/wire.js';
+import { parseRequest } from './validate.js';
 
 /**
  * The server-side transport interface. Same shape as the renderer-side
@@ -41,29 +50,45 @@ interface SubscriptionHandle {
 interface PortState {
   transport: ServerTransport;
   sender: SenderInfo;
-  /** Renderer-chosen subscriptionId → handle that disposes the M3 LiveQuery. */
+  /** Renderer-chosen subscriptionId → handle that disposes the LiveQuery. */
   subs: Map<string, SubscriptionHandle>;
+  /** Subscriptions still registering, by id → how many requests are in flight. */
+  registering: Map<string, number>;
+  /** Ids cancelled while registering; released once registration finishes. */
+  cancelledWhileRegistering: Set<string>;
   helloSeen: boolean;
   closed: boolean;
 }
 
-function serializeError(err: unknown): SerializedError {
+const NAME_TO_KIND: Readonly<Record<string, string>> = Object.freeze({
+  NookForbiddenError: 'forbidden',
+  NookSchemaError: 'schema',
+  NookInvalidArgError: 'invalid_arg',
+  NookStorageError: 'storage',
+  NookCorruptionError: 'corruption',
+  NookConflictError: 'conflict',
+  NookTransactionError: 'transaction',
+  NookClosedError: 'closed',
+  NookMigrationError: 'migration',
+});
+
+const PREFIX_RE = /^\[([a-z_]+)\] (.*)$/s;
+
+/**
+ * Turns any thrown value into the wire error. Typed nookdb errors keep
+ * their kind; an error whose message carries the `[kind] message`
+ * convention uses that kind; anything else is `internal` with the original
+ * message (the renderer sees a plain `NookError`).
+ */
+export function serializeError(err: unknown): SerializedError {
   if (err instanceof Error) {
-    const { name } = err;
-    const kind =
-      name === 'NookForbiddenError' ? 'forbidden'
-      : name === 'NookSchemaError' ? 'schema'
-      : name === 'NookInvalidArgError' ? 'invalid_arg'
-      : name === 'NookStorageError' ? 'storage'
-      : name === 'NookCorruptionError' ? 'corruption'
-      : name === 'NookConflictError' ? 'conflict'
-      : name === 'NookTransactionError' ? 'transaction'
-      : name === 'NookClosedError' ? 'closed'
-      : name === 'NookMigrationError' ? 'migration'
-      : 'storage';
-    return { kind, message: err.message };
+    const kind = Object.hasOwn(NAME_TO_KIND, err.name) ? NAME_TO_KIND[err.name] : undefined;
+    if (kind !== undefined) return { kind, message: err.message };
+    const m = PREFIX_RE.exec(err.message);
+    if (m?.[1] !== undefined && m[2] !== undefined) return { kind: m[1], message: m[2] };
+    return { kind: 'internal', message: err.message };
   }
-  return { kind: 'storage', message: String(err) };
+  return { kind: 'internal', message: String(err) };
 }
 
 /**
@@ -84,21 +109,32 @@ interface CollectionHandle {
 interface LiveQueryHandle {
   value: unknown[];
   ready(): Promise<void>;
-  subscribe(
-    next: (v: unknown[]) => void,
-    onError: (e: unknown) => void,
-  ): () => void;
+  subscribe(next: (v: unknown[]) => void, onError: (e: unknown) => void): () => void;
   dispose(): void;
+}
+
+function bridgeOp(
+  collection: string,
+  kind: BridgeOp['kind'],
+  payload: Record<string, unknown>,
+  options: QueryOptions | undefined,
+): BridgeOp {
+  const op: BridgeOp =
+    kind === 'insert' ? { collection, kind, doc: payload } : { collection, kind, filter: payload };
+  if (options !== undefined && kind !== 'insert' && kind !== 'delete') op.options = options;
+  return op;
 }
 
 export class Host<TSchema extends SchemaShape> {
   readonly #db: SchemaDatabase<TSchema>;
+  readonly #schema: TSchema;
   readonly #expectedDescriptor: string;
   readonly #authorizer: Authorizer;
   readonly #ports = new Set<PortState>();
 
   constructor(db: SchemaDatabase<TSchema>, schema: TSchema, authorizer: Authorizer) {
     this.#db = db;
+    this.#schema = schema;
     this.#expectedDescriptor = canonicalize(JSON.parse(toDescriptor(schema as never)) as unknown);
     this.#authorizer = authorizer;
   }
@@ -109,6 +145,8 @@ export class Host<TSchema extends SchemaShape> {
       transport,
       sender,
       subs: new Map(),
+      registering: new Map(),
+      cancelledWhileRegistering: new Set(),
       helloSeen: false,
       closed: false,
     };
@@ -123,221 +161,234 @@ export class Host<TSchema extends SchemaShape> {
     });
   }
 
-  /** Disposes all active ports. */
+  /** Says `bye` to every connected port, closes it and releases its subscriptions. */
   async close(): Promise<void> {
     // Snapshot first — #drain mutates #ports.
     const ports = [...this.#ports];
-    for (const state of ports) this.#drain(state);
+    for (const state of ports) {
+      if (state.closed) continue;
+      try {
+        state.transport.postMessage({ type: 'bye', reason: 'host closed' });
+      } catch {
+        // The port may already be gone; draining below is what matters.
+      }
+      this.#drain(state);
+      state.transport.close();
+    }
     return Promise.resolve();
   }
 
-  async #route(state: PortState, env: Envelope): Promise<void> {
-    if (state.closed) return;
+  #respondError(state: PortState, id: string, error: SerializedError): void {
+    state.transport.postMessage({ type: 'response', id, ok: false, error });
+  }
 
-    if (env.type === 'hello') {
+  async #route(state: PortState, raw: unknown): Promise<void> {
+    if (state.closed) return;
+    const req = parseRequest(raw);
+
+    if (req.kind === 'invalid' && req.type === 'hello') {
+      this.#refuseHello(state, 'malformed hello');
+      return;
+    }
+
+    if (req.kind === 'hello') {
       if (state.helloSeen) return;
+      let incoming: string;
       try {
-        const incoming = canonicalize(JSON.parse(env.descriptor) as unknown);
-        if (incoming === this.#expectedDescriptor) {
-          state.helloSeen = true;
-          state.transport.postMessage({
-            type: 'hello-ack',
-            clientId: env.clientId,
-            sessionId: `s-${Date.now().toString()}-${Math.random().toString(36).slice(2, 8)}`,
-          });
-        } else {
-          state.transport.postMessage({
-            type: 'response',
-            id: 'hello',
-            ok: false,
-            error: { kind: 'schema', message: 'descriptor mismatch' },
-          });
-          state.transport.close();
-        }
+        incoming = canonicalize(JSON.parse(req.descriptor) as unknown);
       } catch {
-        state.transport.postMessage({
-          type: 'response',
-          id: 'hello',
-          ok: false,
-          error: { kind: 'schema', message: 'malformed descriptor' },
-        });
-        state.transport.close();
+        this.#refuseHello(state, 'malformed descriptor');
+        return;
       }
+      if (incoming !== this.#expectedDescriptor) {
+        this.#refuseHello(state, 'descriptor mismatch');
+        return;
+      }
+      state.helloSeen = true;
+      state.transport.postMessage({
+        type: 'hello-ack',
+        clientId: req.clientId,
+        sessionId: `s-${Date.now().toString()}-${Math.random().toString(36).slice(2, 8)}`,
+      });
       return;
     }
 
     // No ops before handshake.
     if (!state.helloSeen) return;
 
-    if (env.type === 'query') {
-      await this.#handleQuery(state, env);
-      return;
-    }
-    if (env.type === 'subscribe') {
-      await this.#handleSubscribe(state, env);
-      return;
-    }
-    if (env.type === 'subscribe-cancel') {
-      const handle = state.subs.get(env.subscriptionId);
-      if (handle !== undefined) {
-        handle.dispose();
-        state.subs.delete(env.subscriptionId);
+    switch (req.kind) {
+      case 'invalid':
+        // Without an id there is nobody to answer; drop it.
+        if (req.id !== undefined) {
+          this.#respondError(state, req.id, { kind: 'invalid_arg', message: req.message });
+        }
+        return;
+      case 'ignore':
+        // Renderer-bound envelope types must never arrive here; drop them.
+        return;
+      case 'query':
+        await this.#handleQuery(state, req);
+        return;
+      case 'subscribe':
+        await this.#handleSubscribe(state, req);
+        return;
+      case 'cancel': {
+        const handle = state.subs.get(req.subscriptionId);
+        if (handle !== undefined) {
+          handle.dispose();
+          state.subs.delete(req.subscriptionId);
+        } else if (state.registering.has(req.subscriptionId)) {
+          state.cancelledWhileRegistering.add(req.subscriptionId);
+        }
+        return;
       }
-      return;
     }
-    // Renderer-bound envelopes (response, subscribe-emit, hello-ack) are
-    // ignored on the host side — they must never arrive here in normal
-    // operation but we silently drop them rather than throwing.
+  }
+
+  #refuseHello(state: PortState, message: string): void {
+    this.#respondError(state, 'hello', { kind: 'schema', message });
+    state.transport.close();
+  }
+
+  async #authorize(state: PortState, op: BridgeOp): Promise<boolean> {
+    return Promise.resolve(this.#authorizer.authorize(state.sender, op));
   }
 
   async #handleQuery(
     state: PortState,
-    env: Extract<Envelope, { type: 'query' }>,
+    req: Extract<ReturnType<typeof parseRequest>, { kind: 'query' }>,
   ): Promise<void> {
     try {
-      const op: BridgeOp = {
-        collection: env.collection,
-        kind: env.op,
-        args: env.argsJson,
-      };
-      const allowed = await Promise.resolve(this.#authorizer.authorize(state.sender, op));
-      if (!allowed) {
-        state.transport.postMessage({
-          type: 'response',
-          id: env.id,
-          ok: false,
-          error: {
-            kind: 'forbidden',
-            message: `authorizer denied ${env.op} on ${env.collection}`,
-          },
+      const coll = this.#getCollection(req.collection);
+      const op = bridgeOp(req.collection, req.op, req.payload, req.options);
+      if (!(await this.#authorize(state, op))) {
+        this.#respondError(state, req.id, {
+          kind: 'forbidden',
+          message: `authorizer denied ${req.op} on ${req.collection}`,
         });
         return;
       }
-      const value = await this.#dispatch(env.collection, env.op, env.argsJson, env.optionsJson);
-      state.transport.postMessage({ type: 'response', id: env.id, ok: true, value });
+      const value = await this.#dispatch(coll, req.op, req.payload, req.options);
+      if (state.closed) return;
+      state.transport.postMessage({ type: 'response', id: req.id, ok: true, value });
     } catch (err) {
-      state.transport.postMessage({
-        type: 'response',
-        id: env.id,
-        ok: false,
-        error: serializeError(err),
-      });
+      if (state.closed) return;
+      this.#respondError(state, req.id, serializeError(err));
     }
   }
 
   async #handleSubscribe(
     state: PortState,
-    env: Extract<Envelope, { type: 'subscribe' }>,
+    req: Extract<ReturnType<typeof parseRequest>, { kind: 'subscribe' }>,
   ): Promise<void> {
+    const { subscriptionId } = req;
+    state.registering.set(subscriptionId, (state.registering.get(subscriptionId) ?? 0) + 1);
+    let lq: LiveQueryHandle | undefined;
     try {
-      const op: BridgeOp = {
-        collection: env.collection,
-        kind: 'subscribe',
-        args: { filter: env.filterJson },
-      };
-      const allowed = await Promise.resolve(this.#authorizer.authorize(state.sender, op));
-      if (!allowed) {
-        state.transport.postMessage({
-          type: 'response',
-          id: env.id,
-          ok: false,
-          error: {
-            kind: 'forbidden',
-            message: `authorizer denied subscribe on ${env.collection}`,
-          },
+      const coll = this.#getCollection(req.collection);
+      const op = bridgeOp(req.collection, 'subscribe', req.filter, req.options);
+      if (!(await this.#authorize(state, op))) {
+        this.#respondError(state, req.id, {
+          kind: 'forbidden',
+          message: `authorizer denied subscribe on ${req.collection}`,
         });
         return;
       }
-      const coll = this.#getCollection(env.collection);
-      const filter = JSON.parse(env.filterJson) as Record<string, unknown>;
-      const options =
-        env.optionsJson === undefined
-          ? undefined
-          : (JSON.parse(env.optionsJson) as QueryOptions);
-      const lq = coll.live(filter, options);
+      lq = coll.live(req.filter, req.options);
 
       // The native registration is async: wait for the real initial snapshot,
       // otherwise a slow registration hands the renderer an empty result.
       await lq.ready();
-      const initial = JSON.stringify({ ok: true, value: lq.value });
 
-      const off = lq.subscribe(
+      if (state.closed || state.cancelledWhileRegistering.has(subscriptionId)) {
+        lq.dispose();
+        return;
+      }
+      const live = lq;
+      const initial = JSON.stringify({ ok: true, value: live.value });
+
+      const handle: SubscriptionHandle = { dispose: () => {} };
+      const current = (): boolean => !state.closed && state.subs.get(subscriptionId) === handle;
+      const off = live.subscribe(
         (snapshot: unknown[]) => {
-          if (state.closed || !state.subs.has(env.subscriptionId)) return;
+          if (!current()) return;
           state.transport.postMessage({
             type: 'subscribe-emit',
-            subscriptionId: env.subscriptionId,
+            subscriptionId,
             envelope: JSON.stringify({ ok: true, value: snapshot }),
           });
         },
         (e: unknown) => {
-          if (state.closed || !state.subs.has(env.subscriptionId)) return;
+          if (!current()) return;
           const s = serializeError(e);
           state.transport.postMessage({
             type: 'subscribe-emit',
-            subscriptionId: env.subscriptionId,
-            envelope: JSON.stringify({
-              ok: false,
-              error: `[${s.kind}] ${s.message}`,
-            }),
+            subscriptionId,
+            envelope: JSON.stringify({ ok: false, error: `[${s.kind}] ${s.message}` }),
           });
         },
       );
+      handle.dispose = () => {
+        off();
+        live.dispose();
+      };
 
-      state.subs.set(env.subscriptionId, {
-        dispose: () => {
-          off();
-          lq.dispose();
-        },
-      });
+      // A renderer reusing a subscriptionId replaces the old subscription;
+      // release the old one or it keeps running with nobody listening.
+      state.subs.get(subscriptionId)?.dispose();
+      state.subs.set(subscriptionId, handle);
 
       state.transport.postMessage({
         type: 'response',
-        id: env.id,
+        id: req.id,
         ok: true,
-        value: { subscriptionId: env.subscriptionId, initialJson: initial },
+        value: { subscriptionId, initialJson: initial },
       });
     } catch (err) {
-      state.transport.postMessage({
-        type: 'response',
-        id: env.id,
-        ok: false,
-        error: serializeError(err),
-      });
+      lq?.dispose();
+      if (state.closed) return;
+      this.#respondError(state, req.id, serializeError(err));
+    } finally {
+      const left = (state.registering.get(subscriptionId) ?? 1) - 1;
+      if (left > 0) state.registering.set(subscriptionId, left);
+      else {
+        state.registering.delete(subscriptionId);
+        state.cancelledWhileRegistering.delete(subscriptionId);
+      }
     }
   }
 
-  /** Retrieves a typed collection handle from the SchemaDatabase. */
+  /** Retrieves a collection handle; only names declared in the schema qualify. */
   #getCollection(collection: string): CollectionHandle {
-    const db = this.#db as unknown as Record<string, unknown>;
-    const coll = db[collection];
-    if (coll === undefined || typeof coll !== 'object' || coll === null) {
-      throw new Error(`[invalid_arg] unknown collection ${collection}`);
+    if (!Object.hasOwn(this.#schema, collection)) {
+      throw new NookInvalidArgError(`unknown collection ${collection}`);
+    }
+    const coll = (this.#db as unknown as Record<string, unknown>)[collection];
+    if (typeof coll !== 'object' || coll === null) {
+      throw new NookInvalidArgError(`unknown collection ${collection}`);
     }
     return coll as CollectionHandle;
   }
 
   async #dispatch(
-    collection: string,
+    coll: CollectionHandle,
     op: QueryOp,
-    argsJson: string,
-    optionsJson?: string,
+    payload: Record<string, unknown>,
+    options: QueryOptions | undefined,
   ): Promise<unknown> {
-    const coll = this.#getCollection(collection);
-    if (op === 'insert') {
-      await coll.insert(JSON.parse(argsJson) as unknown);
-      return undefined;
+    switch (op) {
+      case 'insert':
+        await coll.insert(payload);
+        return undefined;
+      case 'find':
+        return coll.find(payload, options);
+      case 'findOne':
+        return coll.findOne(payload, options);
+      case 'count':
+        return coll.count(payload, options);
+      case 'delete':
+        return coll.delete(payload);
     }
-    const filter = JSON.parse(argsJson) as Record<string, unknown>;
-    const options =
-      optionsJson === undefined
-        ? undefined
-        : (JSON.parse(optionsJson) as QueryOptions);
-    if (op === 'find') return coll.find(filter, options);
-    if (op === 'findOne') return coll.findOne(filter, options);
-    if (op === 'count') return coll.count(filter, options);
-    if (op === 'delete') return coll.delete(filter);
-    throw new Error(`[invalid_arg] unknown op ${op as string}`);
   }
 
   #drain(state: PortState): void {

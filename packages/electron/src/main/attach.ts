@@ -18,9 +18,10 @@
  */
 
 import type { SenderInfo } from '../shared/authorizer.js';
+import { PORT_CHANNEL } from '../shared/channel.js';
 
 /** The channel the preload's `exposeNookBridge()` listens on. */
-export const PORT_CHANNEL = 'nook:port';
+export { PORT_CHANNEL };
 
 /** The parts of an Electron `MessagePortMain` that `attach` hands around. */
 export interface AttachPort {

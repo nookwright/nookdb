@@ -1,0 +1,40 @@
+/**
+ * `nookdb/schema`: the browser-safe part of nookdb.
+ *
+ * Everything here runs without Node built-ins and without the native
+ * binding: the schema builder, the descriptor, the error classes, the
+ * `LiveQuery` handle and the collection types. Code that runs in an
+ * Electron renderer (or any browser bundle) imports from here; `open`
+ * and the binding stay in the main `nookdb` entry.
+ *
+ * Both entries share the same module files, so an error thrown through one
+ * is `instanceof` the classes exported by the other.
+ */
+
+export { s, toDescriptor } from './schema/s.js';
+export type { AnyBuilder, DocOf } from './schema/s.js';
+export { assertCollectionNamesAllowed, RESERVED_COLLECTION_NAMES } from './database.js';
+export type { SchemaDatabase, SchemaShape, TxCollection, TxProxy } from './database.js';
+export { idFieldOf } from './collection.js';
+export type {
+  Collection,
+  CollectionBuilderLike,
+  InsertDoc,
+  QueryOptions,
+  SortKey,
+} from './collection.js';
+export { LiveQuery } from './live.js';
+export type { LiveNative } from './live.js';
+export {
+  NookError,
+  NookStorageError,
+  NookCorruptionError,
+  NookConflictError,
+  NookTransactionError,
+  NookInvalidArgError,
+  NookClosedError,
+  NookSchemaError,
+  NookMigrationError,
+  NookPlatformError,
+  mapNativeError,
+} from './errors.js';

@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { openHost, type HostHandle } from '@nookdb/electron/main';
+import { allowCollections, openHost, type HostHandle } from '@nookdb/electron/main';
 import { schema } from '../src/schema.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,11 @@ async function openWindow(host: HostHandle, x: number): Promise<void> {
 }
 
 async function boot(): Promise<void> {
-  const host = await openHost(resolve(HERE, '../notes.db'), { schema });
+  // Renderers may use the notes collection and nothing else.
+  const host = await openHost(resolve(HERE, '../notes.db'), {
+    schema,
+    authorizer: allowCollections(['notes']),
+  });
   await openWindow(host, 50);
   await openWindow(host, 700);
 }

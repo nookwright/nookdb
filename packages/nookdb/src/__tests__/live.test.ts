@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { LiveQuery, type LiveNative } from '../live.js';
-import type { NookError } from '../errors.js';
+import { NookError } from '../errors.js';
 
 /**
  * Stub: capture the emit callback so the test can drive emissions.
@@ -211,5 +211,101 @@ describe('LiveQuery.ready()', () => {
     const waiting = lq.ready();
     lq.dispose();
     await expect(waiting).resolves.toBeUndefined();
+  });
+});
+
+describe('LiveQuery ordering and late subscribers', () => {
+  /** A native whose registration resolves only when `resolveInitial` is called. */
+  function manualNative(): {
+    native: LiveNative;
+    emit: (env: unknown) => void;
+    resolveInitial: (value: unknown[]) => void;
+  } {
+    let cb: ((env: string) => void) | undefined;
+    let resolve: ((r: { subscriptionId: string; initialJson: string }) => void) | undefined;
+    const native: LiveNative = {
+      live: (_c, _f, _o, onEmit) => {
+        cb = onEmit;
+        return new Promise((r) => {
+          resolve = r;
+        });
+      },
+      liveCancel: vi.fn<[string], void>(),
+    };
+    return {
+      native,
+      emit: (env) => cb?.(JSON.stringify(env)),
+      resolveInitial: (value) =>
+        resolve?.({ subscriptionId: 's1', initialJson: JSON.stringify({ ok: true, value }) }),
+    };
+  }
+
+  it('an update that arrives before the initial snapshot is not overwritten by it', async () => {
+    const { native, emit, resolveInitial } = manualNative();
+    const lq = new LiveQuery<{ id: string }>(native, 'u', {});
+    const seen: string[][] = [];
+    lq.subscribe((v) => seen.push(v.map((d) => d.id)));
+    emit({ ok: true, value: [{ id: '1' }, { id: '2' }] }); // newer
+    resolveInitial([{ id: '1' }]); // older
+    await lq.ready();
+    await vi.waitFor(() => expect(lq.value).toEqual([{ id: '1' }, { id: '2' }]));
+    expect(seen).toEqual([['1'], ['1', '2']]);
+  });
+
+  it('queued updates are applied in arrival order after the initial snapshot', async () => {
+    const { native, emit, resolveInitial } = manualNative();
+    const lq = new LiveQuery<{ n: number }>(native, 'u', {});
+    const seen: number[] = [];
+    lq.subscribe((v) => seen.push(v.length));
+    emit({ ok: true, value: [{ n: 1 }] });
+    emit({ ok: true, value: [{ n: 1 }, { n: 2 }] });
+    resolveInitial([]);
+    await vi.waitFor(() => expect(seen).toEqual([0, 1, 2]));
+    expect(lq.value).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
+  it('subscribe() on a failed query reports the error immediately', async () => {
+    const native: LiveNative = {
+      live: () => Promise.reject(new Error('[schema] unknown collection u')),
+      liveCancel: vi.fn<[string], void>(),
+    };
+    const lq = new LiveQuery(native, 'u', {});
+    await expect(lq.ready()).rejects.toBeDefined();
+    const onError = vi.fn<[NookError], void>();
+    const next = vi.fn();
+    const off = lq.subscribe(next, onError);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ name: 'NookSchemaError' });
+    expect(next).not.toHaveBeenCalled();
+    expect(typeof off).toBe('function');
+  });
+});
+
+describe('LiveQuery iteration after failure', () => {
+  it('for-await on a failed query rejects instead of hanging', async () => {
+    const native: LiveNative = {
+      live: () => Promise.reject(new Error('[storage] gone')),
+      liveCancel: vi.fn<[string], void>(),
+    };
+    const lq = new LiveQuery(native, 'u', {});
+    await expect(lq.ready()).rejects.toBeDefined();
+    await expect(lq[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      name: 'NookStorageError',
+    });
+  });
+});
+
+describe('LiveQuery registration errors', () => {
+  it('keeps an already-typed NookError (any subclass) as is', async () => {
+    class CustomNookError extends NookError {
+      override readonly name = 'CustomNookError';
+    }
+    const thrown = new CustomNookError('nope');
+    const native: LiveNative = {
+      live: () => Promise.reject(thrown),
+      liveCancel: vi.fn<[string], void>(),
+    };
+    const lq = new LiveQuery(native, 'u', {});
+    await expect(lq.ready()).rejects.toBe(thrown);
   });
 });

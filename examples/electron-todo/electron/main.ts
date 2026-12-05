@@ -1,13 +1,17 @@
 import { app, BrowserWindow } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { openHost } from '@nookdb/electron/main';
+import { allowCollections, openHost } from '@nookdb/electron/main';
 import { schema } from '../src/schema.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 async function createWindow() {
-  const host = await openHost(resolve(HERE, '../app.db'), { schema });
+  // Renderers may use the todos collection and nothing else.
+  const host = await openHost(resolve(HERE, '../app.db'), {
+    schema,
+    authorizer: allowCollections(['todos']),
+  });
 
   const win = new BrowserWindow({
     width: 720,

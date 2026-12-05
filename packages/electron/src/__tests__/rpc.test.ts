@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { rpc, rpcExpect, RpcDispatcher } from '../shared/rpc.js';
 import type { Envelope, Transport } from '../shared/wire.js';
-import { NookSchemaError, NookError } from 'nookdb';
+import { NookClosedError, NookSchemaError, NookError } from 'nookdb';
+import { NookTimeoutError } from '../shared/errors.js';
 
 /**
  * In-memory transport for testing. Single-handler `onmessage`/`onclose`
@@ -81,7 +82,55 @@ describe('RpcDispatcher — close rejects pending', () => {
       argsJson: '{}',
     });
     t.triggerClose();
-    await expect(p).rejects.toThrow(/transport closed/);
+    await expect(p).rejects.toBeInstanceOf(NookClosedError);
+  });
+
+  it('a host bye rejects in-flight calls with NookClosedError and runs onClose once', async () => {
+    const t = makeMemoryTransport();
+    const d = new RpcDispatcher(t);
+    const closes: unknown[] = [];
+    d.onClose((e) => closes.push(e));
+    const p = d.send({ type: 'query', id: '', collection: 'c', op: 'find', argsJson: '{}' });
+    t.inject({ type: 'bye', reason: 'host closed' });
+    await expect(p).rejects.toBeInstanceOf(NookClosedError);
+    await expect(p).rejects.toThrow(/host closed/);
+    t.triggerClose();
+    expect(closes).toHaveLength(1);
+    expect(closes[0]).toBeInstanceOf(NookClosedError);
+    expect(d.closed).toBe(true);
+    await expect(
+      d.send({ type: 'query', id: '', collection: 'c', op: 'find', argsJson: '{}' }),
+    ).rejects.toBeInstanceOf(NookClosedError);
+  });
+});
+
+describe('RpcDispatcher — timeout', () => {
+  it('rejects a call the host never answers with NookTimeoutError', async () => {
+    const t = makeMemoryTransport();
+    const d = new RpcDispatcher(t, { timeoutMs: 20 });
+    const p = d.send({ type: 'query', id: '', collection: 'c', op: 'find', argsJson: '{}' });
+    await expect(p).rejects.toBeInstanceOf(NookTimeoutError);
+    // A late answer is ignored rather than resolving anything.
+    const id = (t.sent[0] as Extract<Envelope, { type: 'query' }>).id;
+    t.inject({ type: 'response', id, ok: true, value: [] });
+  });
+
+  it('times out a handshake that gets no answer', async () => {
+    const t = makeMemoryTransport();
+    const d = new RpcDispatcher(t, { timeoutMs: 20 });
+    await expect(
+      d.expect({ type: 'hello', clientId: 'c1', descriptor: '{}' }, 'hello-ack'),
+    ).rejects.toBeInstanceOf(NookTimeoutError);
+  });
+
+  it('timeoutMs 0 waits forever', async () => {
+    const t = makeMemoryTransport();
+    const d = new RpcDispatcher(t, { timeoutMs: 0 });
+    const p = d.send({ type: 'query', id: '', collection: 'c', op: 'count', argsJson: '{}' });
+    await new Promise((r) => setTimeout(r, 30));
+    const id = (t.sent[0] as Extract<Envelope, { type: 'query' }>).id;
+    t.inject({ type: 'response', id, ok: true, value: 3 });
+    expect(await p).toEqual({ ok: true, value: 3 });
   });
 });
 
@@ -132,7 +181,7 @@ describe('rpcExpect (handshake)', () => {
   });
 });
 
-describe('RpcDispatcher.onUnhandled (carry-forward for Task 10)', () => {
+describe('RpcDispatcher.onUnhandled', () => {
   it('fires for envelopes the dispatcher does not consume (e.g. subscribe-emit)', () => {
     const t = makeMemoryTransport();
     const d = new RpcDispatcher(t);

@@ -1,13 +1,12 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open, s, toDescriptor, type SchemaDatabase } from 'nookdb';
 
-// ── MANDATORY: import everything from @nookdb/electron/main public path ──
-// (Per extension §6 + M2-retro #2 — driving from ../shared/* would prove
-// nothing, the seam must be reachable through the package's public exports.)
+// Import from the public @nookdb/electron/main path: the authorizer must be
+// reachable through the package's exports, not only through ../shared/*.
 import {
   Host,
   PermissiveAuthorizer,
@@ -17,9 +16,8 @@ import {
   type ServerTransport,
 } from '@nookdb/electron/main';
 
-// The wire types + canonical helper are not part of the M4 §6 contract;
-// they are test plumbing for driving a stubbed transport. Importing from
-// the local shared path is fine — those are test internals.
+// The wire types + canonical helper are test plumbing for driving a
+// stubbed transport, so they come from the local shared path.
 import type { Envelope } from '../shared/wire.js';
 import { canonicalize } from '../shared/canonical.js';
 
@@ -73,7 +71,7 @@ async function withDb<R>(
   }
 }
 
-describe('Extension §M4 — pluggable authorizer seam acceptance', () => {
+describe('pluggable authorizer through the public exports', () => {
   it('a custom Authorizer attached through the public interface honors allow/deny', async () => {
     await withDb(async (db) => {
       let captured: { sender: SenderInfo; op: BridgeOp } | null = null;
@@ -112,6 +110,7 @@ describe('Extension §M4 — pluggable authorizer seam acceptance', () => {
       expect(captured!.sender.webContentsId).toBe(1);
       expect(captured!.op.collection).toBe('users');
       expect(captured!.op.kind).toBe('insert');
+      expect(captured!.op.doc).toEqual({ role: 'admin' });
 
       // Allow path: find on users.
       t.inject({
@@ -132,7 +131,7 @@ describe('Extension §M4 — pluggable authorizer seam acceptance', () => {
     });
   });
 
-  it('PermissiveAuthorizer (free-tier default) permits every op', async () => {
+  it('PermissiveAuthorizer permits every op', async () => {
     await withDb(async (db) => {
       const host = new Host(db, schema, new PermissiveAuthorizer());
       const t = makeServer();
@@ -157,13 +156,13 @@ describe('Extension §M4 — pluggable authorizer seam acceptance', () => {
           argsJson: JSON.stringify({}),
         });
       }
-      await new Promise((r) => setTimeout(r, 30));
-
       // All 5 should have ok:true responses.
       for (const id of ['q-insert', 'q-find', 'q-findOne', 'q-count', 'q-delete']) {
-        const resp = t.sent.find((e) => e.type === 'response' && (e as { id: string }).id === id);
-        expect(resp).toBeDefined();
-        expect((resp as { ok: boolean }).ok).toBe(true);
+        await vi.waitFor(() => {
+          const resp = t.sent.find((e) => e.type === 'response' && (e as { id: string }).id === id);
+          expect(resp).toBeDefined();
+          expect((resp as { ok: boolean }).ok).toBe(true);
+        });
       }
       await host.close();
     });

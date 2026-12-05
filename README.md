@@ -123,20 +123,19 @@ The renderer uses the same `db.users.find(...)` / `db.users.live(...)` shape as 
 
 ```ts
 // main.ts
-import { openHost } from '@nookdb/electron/main';
+import { allowCollections, openHost } from '@nookdb/electron/main';
 import { schema } from './shared/schema';
 
-const host = await openHost('./app.db', { schema });
-
-const { port1, port2 } = new MessageChannelMain();
-host.connectPort(port1, { frameUrl: win.webContents.getURL(), origin: null, webContentsId: win.webContents.id });
-win.webContents.postMessage('nook:port', null, [port2]);
+const host = await openHost('./app.db', { schema, authorizer: allowCollections(['users']) });
+host.attach(win); // once per window
 ```
 
 ```ts
 // preload.ts
+import { ipcRenderer } from 'electron';
 import { exposeNookBridge } from '@nookdb/electron/preload';
-exposeNookBridge();
+
+exposeNookBridge(ipcRenderer);
 ```
 
 ```ts
@@ -149,7 +148,7 @@ const admins = await db.users.find({ role: 'admin' });
 for await (const list of db.users.live({ role: 'admin' })) render(list);
 ```
 
-Strict schema-hash handshake rejects mismatched schemas at connect time (throws `NookSchemaError`). A pluggable `Authorizer` lets you gate ops per (sender, op); the default is permissive (free-tier).
+Strict schema-hash handshake rejects mismatched schemas at connect time (throws `NookSchemaError`). Every renderer operation goes through an `Authorizer` (sender, op); without one, `openHost` refuses them all.
 
 ### CLI: `nookdb`
 

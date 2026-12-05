@@ -14,7 +14,9 @@ import { createRequire } from 'node:module';
 import { open, type SchemaShape } from 'nookdb';
 import { Host, type ServerTransport } from './host.js';
 import {
+  allowCollections,
   type Authorizer,
+  DenyAllAuthorizer,
   PermissiveAuthorizer,
   type BridgeOp,
   type BridgeOpKind,
@@ -25,7 +27,12 @@ import { attachWindow, type AttachableWindow, type AttachableWebContents } from 
 
 export interface OpenHostOptions<TSchema extends SchemaShape> {
   schema: TSchema;
-  /** Defaults to `PermissiveAuthorizer` (free-tier). */
+  /**
+   * Decides which renderer operations run. Without one, every renderer
+   * operation is refused (`NookForbiddenError` in the renderer) and a
+   * warning is logged at open. Pass `allowCollections([...])`, your own
+   * `Authorizer`, or `new PermissiveAuthorizer()` to allow everything.
+   */
   authorizer?: Authorizer;
 }
 
@@ -33,7 +40,7 @@ export interface HostHandle {
   /**
    * Accepts one Electron `MessagePortMain`. Wraps it as a `ServerTransport`
    * and registers with the Host. The renderer can then handshake on this
-   * port via `connectNook` (Task 13).
+   * port via `connectNook`.
    */
   connectPort(port: ElectronMessagePortMain, sender: SenderInfo): void;
   /**
@@ -50,7 +57,11 @@ export interface HostHandle {
    * `exposeNookBridge()`.
    */
   attach(win: AttachableWindow): () => void;
-  /** Closes the database, detaches every attached window and drains all ports. */
+  /**
+   * Detaches every attached window, says `bye` to every connected renderer
+   * (its pending calls reject with `NookClosedError`), drains all ports and
+   * closes the database.
+   */
   close(): Promise<void>;
 }
 
@@ -68,13 +79,15 @@ export interface ElectronMessagePortMain {
 }
 
 /**
- * Wraps `port` as a `ServerTransport`. `drop` closes the port from this
- * side and runs the close handler, so the Host releases the port's state even
- * when Electron does not report a close for a locally closed port.
+ * Wraps `port` as a `ServerTransport`. `drop` says `bye` to the renderer,
+ * closes the port from this side and runs the close handler, so the Host
+ * releases the port's state even when Electron does not report a close for
+ * a locally closed port.
  */
 function wrapPort(port: ElectronMessagePortMain): { transport: ServerTransport; drop: () => void } {
   let onMessageHandler: ((env: Envelope) => void) | null = null;
   let onCloseHandler: (() => void) | null = null;
+  // `e.data` is whatever the renderer posted; the Host validates it.
   port.on('message', (e) => {
     onMessageHandler?.(e.data as Envelope);
   });
@@ -96,7 +109,15 @@ function wrapPort(port: ElectronMessagePortMain): { transport: ServerTransport; 
       port.close();
     },
   };
+  let dropped = false;
   const drop = (): void => {
+    if (dropped) return;
+    dropped = true;
+    try {
+      port.postMessage({ type: 'bye', reason: 'window detached' } satisfies Envelope);
+    } catch {
+      // Already closed on the other side.
+    }
     port.close();
     onCloseHandler?.();
   };
@@ -138,7 +159,15 @@ export async function openHost<TSchema extends SchemaShape>(
   options: OpenHostOptions<TSchema>,
 ): Promise<HostHandle> {
   const db = await open(path, { schema: options.schema });
-  const authorizer = options.authorizer ?? new PermissiveAuthorizer();
+  let authorizer = options.authorizer;
+  if (authorizer === undefined) {
+    console.warn(
+      '[nookdb] openHost: no authorizer given, so every renderer operation is refused. ' +
+        "Pass one to openHost, e.g. { authorizer: allowCollections(['todos']) }, " +
+        'or { authorizer: new PermissiveAuthorizer() } to allow everything.',
+    );
+    authorizer = new DenyAllAuthorizer();
+  }
   const host = new Host<TSchema>(db, options.schema, authorizer);
   const attached = new Set<() => void>();
   const connect = (port: ElectronMessagePortMain, sender: SenderInfo): (() => void) => {
@@ -173,4 +202,4 @@ export { Host };
 export type { ServerTransport };
 export type { SenderInfo, Authorizer, BridgeOp, BridgeOpKind };
 export type { AttachableWindow, AttachableWebContents };
-export { PermissiveAuthorizer };
+export { allowCollections, DenyAllAuthorizer, PermissiveAuthorizer };

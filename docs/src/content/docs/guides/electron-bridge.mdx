@@ -1,6 +1,6 @@
 ---
 title: Electron bridge
-description: Main + preload + renderer setup, schema-hash handshake, Authorizer, and what a renderer cannot do yet.
+description: Main + preload + renderer setup, schema-hash handshake, Authorizer, timeouts, and what a renderer cannot do yet.
 ---
 
 The `@nookdb/electron` package lets Electron renderers use the same `db.users.find(...)` / `db.users.live(...)` API as the main process — no IPC code, no manual serialization.
@@ -16,16 +16,19 @@ The `@nookdb/electron` package lets Electron renderers use the same `db.users.fi
 ### `main.ts`
 
 ```ts
-import { app, BrowserWindow, MessageChannelMain } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openHost } from '@nookdb/electron/main';
+import { allowCollections, openHost } from '@nookdb/electron/main';
 import { schema } from '../shared/schema';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 app.whenReady().then(async () => {
-  const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema });
+  const host = await openHost(join(app.getPath('userData'), 'app.db'), {
+    schema,
+    authorizer: allowCollections(['users']),
+  });
 
   const win = new BrowserWindow({
     webPreferences: {
@@ -35,35 +38,27 @@ app.whenReady().then(async () => {
     },
   });
 
-  // One MessageChannel per window: main keeps one end, the window gets the other.
-  const { port1, port2 } = new MessageChannelMain();
-  host.connectPort(port1, {
-    frameUrl: null,
-    origin: null,
-    webContentsId: win.webContents.id,
-  });
-  win.webContents.once('did-finish-load', () => {
-    win.webContents.postMessage('nook:port', null, [port2]);
-  });
-
+  host.attach(win);
   await win.loadFile(join(here, '../dist/index.html'));
 });
 ```
 
 Three details matter here:
 
-- **Post the port after the page has loaded** (`did-finish-load`). The preload's listener is what receives it.
-- **`sandbox: false`.** In an ESM project the preload is built as an ES module (`preload.mjs`), and Electron only loads ES-module preloads in unsandboxed windows.
-- **The second argument of `connectPort`** describes the window to your [Authorizer](#authorizer). `frameUrl` and `origin` are `string | null`; pass what you know. With the default permissive authorizer they are not used.
-
-For more windows, repeat the `MessageChannelMain` block for each one against the same `host`.
+- **Pass an `authorizer`.** Without one, `openHost` refuses every renderer operation and logs a warning. `allowCollections([...])` allows everything on the listed collections; see [Authorizer](#authorizer) for finer rules.
+- **`host.attach(win)`** gives the window its port, again after every reload or navigation, and disconnects it when the window is destroyed. Call it once per window. (`host.connectPort(port, sender)` with your own `MessageChannelMain` still works if you need to manage ports yourself; post the other end on the `nook:port` channel.)
+- **`sandbox: false`.** In an ESM project the preload is built as an ES module (`preload.mjs`), and Electron only loads ES-module preloads in unsandboxed windows. A sandboxed window works too if your bundler emits the preload as CommonJS.
 
 ### `preload.ts`
 
 ```ts
+import { ipcRenderer } from 'electron';
 import { exposeNookBridge } from '@nookdb/electron/preload';
-exposeNookBridge();
+
+exposeNookBridge(ipcRenderer);
 ```
+
+The preload keeps the port until the page's `connectNook()` asks for it, then hands it over. It only answers requests from the page's own window and posts the port to the page's own origin, so an embedded frame cannot take it. (In a CommonJS or bundled preload, `exposeNookBridge()` without an argument also works.)
 
 ### `renderer.ts`
 
@@ -76,6 +71,14 @@ const admins = await db.users.find({ role: 'admin' });
 for await (const list of db.users.live({ role: 'admin' })) render(list);
 ```
 
+`@nookdb/electron/renderer` imports nothing from Node.js. It uses only `nookdb/schema`, the browser-safe part of `nookdb` (the `s` builder, the error classes, `LiveQuery`, the types), so the renderer bundle never pulls in the native binding loader. Build your shared schema module from `nookdb/schema` too:
+
+```ts
+// shared/schema.ts
+import { s } from 'nookdb/schema';
+export const schema = { users: s.collection({ id: s.id(), role: s.enum(['admin', 'user']) }) };
+```
+
 The renderer-side `db` is a typed proxy. Method calls forward to the main-process Host over the MessageChannel; live subscriptions push from main back to renderer. Its type is `RemoteDatabase<typeof schema>`, exported from `@nookdb/electron/renderer`: the schema's collections plus `close()` and `disconnect()`, which close the bridge.
 
 The two example apps, [`electron-todo`](https://github.com/nookwright/nookdb/tree/main/examples/electron-todo) and [`electron-notes`](https://github.com/nookwright/nookdb/tree/main/examples/electron-notes), are complete runnable versions of this setup.
@@ -86,26 +89,47 @@ When a renderer connects, it sends its schema hash. Main compares to its own; on
 
 ## Authorizer
 
-Default: every renderer can call every op. To gate, pass an `authorizer` whose `authorize(sender, op)` returns `true` to allow and `false` to deny. It may return a promise.
+Every renderer operation goes through the host's authorizer before it runs. **Without an `authorizer`, `openHost` refuses every operation** and logs one warning when it opens. Pick one of:
+
+- `allowCollections(['todos', 'notes'])`: everything on the listed collections, nothing else.
+- `new PermissiveAuthorizer()`: everything, for every window. Use it only when every page you load is your own.
+- Your own `Authorizer`: an object whose `authorize(sender, op)` returns `true` to allow and `false` to deny. It may return a promise.
 
 ```ts
 import { openHost, type Authorizer } from '@nookdb/electron/main';
 
 const acl: Authorizer = {
   authorize(sender, op) {
-    if (sender.frameUrl?.startsWith('app://')) return true;
-    return op.kind === 'find' || op.kind === 'findOne' || op.kind === 'count' || op.kind === 'subscribe';
+    if (op.collection !== 'notes') return false;
+    if (op.kind === 'insert') return typeof op.doc?.title === 'string';
+    if (op.kind === 'delete') return sender.origin === 'app://main';
+    return true; // find, findOne, count, subscribe
   },
 };
 
 const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, authorizer: acl });
 ```
 
-- `sender` is the object you gave `connectPort` for that window.
-- `op` is `{ collection, kind, args }`. `kind` is one of `insert`, `find`, `findOne`, `count`, `delete` or `subscribe` (a `live()` query).
-- A renderer's `update()` reaches the Host as a `find` followed by a `delete` and an `insert` per document, so it is allowed only where all three are.
+- `sender` is `{ frameUrl, origin, webContentsId }` for the window. `attach` fills it in from the page URL; with `connectPort` it is the object you passed.
+- `op` is `{ collection, kind, filter?, doc?, options? }`, already parsed: `filter`, `doc` and `options` are plain objects, never JSON strings.
 
-A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb/electron/renderer`.
+| `kind`      | `filter` | `doc` | `options` (sort / limit / offset) |
+| ----------- | -------- | ----- | --------------------------------- |
+| `insert`    |          | yes   |                                   |
+| `find`      | yes      |       | when the renderer passed any      |
+| `findOne`   | yes      |       | when the renderer passed any      |
+| `count`     | yes      |       | when the renderer passed any      |
+| `delete`    | yes      |       |                                   |
+| `subscribe` | yes      |       | when the renderer passed any      |
+
+`subscribe` is a `live()` query. A renderer's `update()` reaches the host as a `find` followed by a `delete` and an `insert` per document, so it is allowed only where all three are. Treat `op`'s objects as read-only: the host runs the same objects after you allow them.
+
+A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb/electron/renderer`. Requests that are not well-formed (wrong field types, a filter that is not an object, a collection the schema does not declare) are refused with `NookInvalidArgError` before the authorizer is asked.
+
+## Timeouts and closing
+
+- **Every renderer call has a timeout**, 30 seconds by default. A call the host does not answer in time rejects with `NookTimeoutError` (from `@nookdb/electron/renderer`). Change it with `connectNook({ schema, timeoutMs })`; `0` waits forever.
+- **When the host goes away** (`host.close()`, the window is detached, or the main process ends the port), pending calls reject with `NookClosedError`, live queries call their `onError` with it, and later calls reject with it at once.
 
 ## What about live() across windows?
 
@@ -121,5 +145,5 @@ The renderer proxy covers the collection methods: `insert`, `find`, `findOne`, `
 
 Two limits on the main-process side belong here too:
 
-- **`openHost` does not hand you the database.** Its return value has `connectPort` and `close` only, so main-process code cannot query the database it hosts.
+- **`openHost` does not hand you the database.** Its return value has `attach`, `connectPort` and `close` only, so main-process code cannot query the database it hosts.
 - **The file is locked while the Host is open.** A second `open()` of the same file, including by the `nookdb` CLI, fails with a `NookStorageError`. Run `nookdb backup` and the other CLI commands while the app is closed.

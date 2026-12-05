@@ -8,12 +8,14 @@ declare global {
       connect(): Promise<{ ok: boolean; name?: string; message?: string }>;
       insertAdmin(id: string): Promise<{ ok: boolean; name?: string; message?: string }>;
       findAdmins(): Promise<Array<{ id: string; role: string }>>;
-      liveStart(): Promise<void>;
-      liveSnaps(): Promise<number[]>;
-      liveDispose(): Promise<void>;
-      disconnect(): Promise<void>;
-      getSetupError(): Promise<string | null>;
+      findResult(): Promise<{ ok: boolean; name?: string; value?: unknown[] }>;
+      liveStart(): void;
+      liveSnaps(): number[];
+      liveErrors(): string[];
+      liveDispose(): void;
+      disconnect(): void;
     };
+    __nookLoadError?: string;
   }
 }
 
@@ -22,7 +24,7 @@ const __dirname = path.dirname(__filename);
 
 const mainEntry = path.resolve(__dirname, 'fixtures', 'main.cjs');
 
-type Mode = 'happy' | 'mismatch' | 'deny' | 'attach';
+type Mode = 'happy' | 'mismatch' | 'deny' | 'attach' | 'no-authorizer';
 
 async function launch(mode: Mode): Promise<ElectronApplication> {
   return electron.launch({
@@ -32,25 +34,18 @@ async function launch(mode: Mode): Promise<ElectronApplication> {
 }
 
 /**
- * Wait until the preload's async setup() has completed.
- * The preload resolves a setupComplete promise that all API methods await.
- * We call getSetupError() to detect failures; null means success.
- *
- * Because contextBridge exposeInMainWorld is synchronous, window.__nook
- * is available immediately in the renderer, but methods internally await setup.
- * waitForNook just ensures the first getSetupError() call doesn't timeout.
+ * Waits until the page script (fixtures/renderer.mjs) has loaded and set
+ * `window.__nook`, or fails with the module load error.
  */
 async function waitForNook(win: Page): Promise<void> {
-  // Wait for the window.__nook object to appear (contextBridge registers it)
-  await win.waitForFunction(() => typeof window.__nook !== 'undefined', undefined, {
-    timeout: 10_000,
-    polling: 100,
-  });
-
-  // Then wait for setup to either succeed or fail (getSetupError resolves either way)
-  const err = await win.evaluate(() => window.__nook.getSetupError());
+  await win.waitForFunction(
+    () => typeof window.__nook !== 'undefined' || typeof window.__nookLoadError === 'string',
+    undefined,
+    { timeout: 10_000, polling: 100 },
+  );
+  const err = await win.evaluate(() => window.__nookLoadError ?? null);
   if (err !== null) {
-    throw new Error(`Preload setup failed: ${err}`);
+    throw new Error(`Page script failed to load: ${err}`);
   }
 }
 
@@ -105,11 +100,9 @@ test('cross-process live snapshots arrive', async () => {
     await win.evaluate(() => window.__nook.insertAdmin('a1'));
     await win.evaluate(() => window.__nook.insertAdmin('a2'));
 
-    // Wait for live emissions to settle (M3 retro: 200ms non-flaky pattern)
-    await new Promise<void>((r) => setTimeout(r, 300));
-
-    const snaps = await win.evaluate(() => window.__nook.liveSnaps());
-    expect(snaps.at(-1)).toBe(2);
+    await expect
+      .poll(async () => (await win.evaluate(() => window.__nook.liveSnaps())).at(-1))
+      .toBe(2);
 
     await win.evaluate(() => window.__nook.liveDispose());
   } finally {
@@ -128,9 +121,8 @@ test('authorizer-deny throws NookForbiddenError in renderer', async () => {
     const connectResult = await win.evaluate(() => window.__nook.connect());
     expect(connectResult.ok).toBe(true);
 
-    // insertAdmin returns { ok, name, message } — contextBridge cannot propagate
-    // custom error names (it flattens all errors to plain Error), so the preload
-    // returns the error descriptor as a plain object instead of throwing.
+    // insertAdmin returns { ok, name, message }, since evaluate() cannot carry
+    // a custom error class across.
     const result = await win.evaluate(() => window.__nook.insertAdmin('x1'));
 
     expect(result.ok).toBe(false);
@@ -181,6 +173,55 @@ test('host.attach connects the window and reconnects it after a reload', async (
     await win.evaluate(() => window.__nook.insertAdmin('r2'));
     const admins = await win.evaluate(() => window.__nook.findAdmins());
     expect(admins.map((a) => a.id).sort()).toEqual(['r1', 'r2']);
+  } finally {
+    await app.close();
+  }
+});
+
+// ─── Scenario: no authorizer → every operation refused, one warning ──────────
+
+test('openHost without an authorizer refuses renderer operations', async () => {
+  const app = await launch('no-authorizer');
+  try {
+    const win = await app.firstWindow();
+    await waitForNook(win);
+
+    expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
+    const insert = await win.evaluate(() => window.__nook.insertAdmin('x1'));
+    expect(insert).toMatchObject({ ok: false, name: 'NookForbiddenError' });
+    const find = await win.evaluate(() => window.__nook.findResult());
+    expect(find).toMatchObject({ ok: false, name: 'NookForbiddenError' });
+
+    const warnings = await app.evaluate(
+      () => (globalThis as unknown as { __nookWarnings: string[] }).__nookWarnings,
+    );
+    expect(warnings.filter((w) => w.includes('authorizer'))).toHaveLength(1);
+  } finally {
+    await app.close();
+  }
+});
+
+// ─── Scenario: host.close() reaches the renderer ─────────────────────────────
+
+test('when the host closes, the renderer sees NookClosedError', async () => {
+  const app = await launch('attach');
+  try {
+    const win = await app.firstWindow();
+    await waitForNook(win);
+
+    expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
+    await win.evaluate(() => window.__nook.liveStart());
+    await expect.poll(() => win.evaluate(() => window.__nook.liveSnaps().length)).toBe(1);
+
+    await app.evaluate(async () => {
+      await (globalThis as unknown as { __nookHost: { close(): Promise<void> } }).__nookHost.close();
+    });
+
+    await expect
+      .poll(() => win.evaluate(() => window.__nook.liveErrors()))
+      .toEqual(['NookClosedError']);
+    const find = await win.evaluate(() => window.__nook.findResult());
+    expect(find).toMatchObject({ ok: false, name: 'NookClosedError' });
   } finally {
     await app.close();
   }

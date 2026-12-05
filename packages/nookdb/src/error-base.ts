@@ -1,0 +1,28 @@
+/**
+ * The base error classes. Kept free of Node built-ins so the browser-safe
+ * `nookdb/schema` entry can share them with the main entry (one class, so
+ * `instanceof` works across both).
+ */
+import type { PlatformDescriptor } from './loader.js';
+
+export class NookError extends Error {
+  override readonly name: string = 'NookError';
+  constructor(message: string) {
+    super(message);
+    // Restore the prototype chain after `super(message)` so `instanceof`
+    // works in environments that transpile `class` to ES5 functions
+    // (sub-ES2015 targets). On ES2022 emit this is a no-op but harmless.
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export class NookPlatformError extends NookError {
+  override readonly name = 'NookPlatformError';
+  constructor(
+    message: string,
+    public readonly descriptor: PlatformDescriptor,
+  ) {
+    super(message);
+    Object.setPrototypeOf(this, NookPlatformError.prototype);
+  }
+}

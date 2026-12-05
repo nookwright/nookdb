@@ -1,4 +1,4 @@
-import { NookError, NookPlatformError } from './loader.js';
+import { NookError, NookPlatformError } from './error-base.js';
 
 export { NookError, NookPlatformError };
 

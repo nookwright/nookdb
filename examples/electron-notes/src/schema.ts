@@ -1,4 +1,4 @@
-import { s } from 'nookdb';
+import { s } from 'nookdb/schema';
 
 export const schema = {
   notes: s

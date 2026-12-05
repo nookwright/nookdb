@@ -1,7 +1,7 @@
 /**
- * Reactive query handle (`LiveQuery<T>`, PRD §7.3).
+ * Reactive query handle (`LiveQuery<T>`).
  *
- * `collection.live(...)` (Task 10) returns this **synchronously** while
+ * `collection.live(...)` returns this **synchronously** while
  * the underlying native registration (`LiveNative.live`) runs
  * asynchronously. Declared in this module (with its own `LiveNative`
  * surface) so the proxy is unit-testable against a stub — it needs no
@@ -22,9 +22,13 @@
  * - If `dispose()` is called *before* the async native registration
  *   resolves, the constructor's `.then` handler cancels the core
  *   subscription so it cannot leak.
+ * - Updates that arrive before the initial snapshot are held back and
+ *   applied, in arrival order, right after it, so the older initial
+ *   snapshot never overwrites a newer update.
+ * - `subscribe()` on a query that already failed calls `onError` at once.
  */
 
-import { mapNativeError, type NookError } from './errors.js';
+import { mapNativeError, NookError } from './errors.js';
 
 /** Native subscription surface (declared here so the proxy is unit-testable with a stub). */
 export interface LiveNative {
@@ -51,7 +55,7 @@ interface IterDriver<T> {
 }
 
 /**
- * A reactive query handle (PRD §7.3). Returned **synchronously** from
+ * A reactive query handle. Returned **synchronously** from
  * `collection.live(...)`; the underlying native registration runs
  * asynchronously, so `.value` is `[]` until the first snapshot
  * resolves, then holds the latest. `subscribe`/`for await` follow
@@ -69,6 +73,8 @@ export class LiveQuery<T> {
   #received = false;
   #failure: NookError | undefined;
   #readyWaiters: { resolve: () => void; reject: (e: NookError) => void }[] = [];
+  /** Envelopes that arrived before the initial snapshot; `null` once it is applied. */
+  #early: string[] | null = [];
 
   constructor(
     native: LiveNative,
@@ -78,7 +84,8 @@ export class LiveQuery<T> {
   ) {
     void native
       .live(collection, JSON.stringify(filter), optionsJson, (env) => {
-        this.#onEnvelope(env);
+        if (this.#early !== null) this.#early.push(env);
+        else this.#onEnvelope(env);
       })
       .then(({ subscriptionId, initialJson }) => {
         this.#subscriptionId = subscriptionId;
@@ -90,10 +97,14 @@ export class LiveQuery<T> {
           return;
         }
         this.#native = native;
+        const early = this.#early ?? [];
+        this.#early = null;
         this.#onEnvelope(initialJson);
+        for (const env of early) this.#onEnvelope(env);
       })
       .catch((err: unknown) => {
-        this.#fail(mapNativeError(err));
+        this.#early = null;
+        this.#fail(err instanceof NookError ? err : mapNativeError(err));
       });
   }
 
@@ -121,6 +132,10 @@ export class LiveQuery<T> {
   }
 
   subscribe(next: (v: T[]) => void, onError?: (e: NookError) => void): () => void {
+    if (this.#failure !== undefined) {
+      onError?.(this.#failure);
+      return () => {};
+    }
     if (this.#disposed) return () => {};
     const rec: Subscriber<T> = { next, onError };
     this.#subs.add(rec);
@@ -134,7 +149,7 @@ export class LiveQuery<T> {
     const queue: T[][] = [];
     let pending: ((r: IteratorResult<T[]>) => void) | undefined;
     let pendingReject: ((e: unknown) => void) | undefined;
-    let failWith: unknown;
+    let failWith: unknown = this.#failure;
     let ended = false;
     const driver: IterDriver<T> = {
       push: (v: T[]) => {

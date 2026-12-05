@@ -114,7 +114,7 @@ describe('Host — handshake', () => {
 });
 
 describe('Host — query routing', () => {
-  it('executes find through the M3 typed path and responds ok:true with the rows', async () => {
+  it('executes find through the typed collection path and responds ok:true with the rows', async () => {
     const ctx = await setup();
     try {
       await ctx.db.users.insert({ role: 'admin' });

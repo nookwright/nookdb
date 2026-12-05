@@ -5,11 +5,9 @@ export type { BridgeOp, BridgeOpKind };
 /**
  * Identifying information about the renderer making a bridge request.
  *
- * `frameUrl` is the renderer's `window.location.href` at preload time
- * (snapshotted once when the bridge port is exposed). `origin` is the
- * parsed origin, or `null` for non-`http(s)` URLs (e.g. `file://` in
- * dev). `webContentsId` is Electron's identifier for the source
- * WebContents.
+ * `frameUrl` is the page URL when the port was connected. `origin` is the
+ * parsed origin, or `null` for opaque origins (e.g. `file://`).
+ * `webContentsId` is Electron's identifier for the source WebContents.
  */
 export interface SenderInfo {
   frameUrl: string | null;
@@ -18,26 +16,48 @@ export interface SenderInfo {
 }
 
 /**
- * Pluggable per-op authorizer for the @nookdb/electron bridge
- * (PRD §8.6; extension seam — spec §6 / extension §6).
+ * Per-operation access check for the @nookdb/electron bridge.
  *
- * Host invokes `await Promise.resolve(authorizer.authorize(sender, op))`
- * before executing every `query` and `subscribe` envelope. Deny → the
- * renderer receives `{ ok:false, error: { kind:'forbidden', ... } }`.
- * `subscribe-cancel` is NOT authorized (the renderer is cancelling its
- * own subscription; port-close cleanup is also unconditional).
+ * The host calls `authorize(sender, op)` before every `insert`, `find`,
+ * `findOne`, `count`, `delete` and `subscribe` a renderer sends, after the
+ * request has been parsed and validated. `op` carries parsed objects (see
+ * {@link BridgeOp}): `filter`, `doc` and `options`, never JSON strings.
+ * Return (or resolve) `true` to allow; `false` makes the renderer's call
+ * reject with `NookForbiddenError`. A thrown error is reported to the
+ * renderer as a failed call. Cancelling a subscription is not authorized
+ * (a renderer may always drop its own subscription).
  *
- * The default is `PermissiveAuthorizer`. An external integrator
- * may ship a richer multi-tenant authorizer; no Pro code exists in
- * MIT core pre-1.0 — only this stable interface.
+ * `openHost` refuses every operation when no authorizer is given. Pass
+ * {@link allowCollections} for the common case, a class of your own for
+ * anything finer, or {@link PermissiveAuthorizer} to allow everything.
  */
 export interface Authorizer {
   authorize(sender: SenderInfo, op: BridgeOp): boolean | Promise<boolean>;
 }
 
-/** Free-tier default: permits every op. */
+/** Allows every operation on every collection. Opt in explicitly. */
 export class PermissiveAuthorizer implements Authorizer {
   authorize(): boolean {
     return true;
   }
+}
+
+/** Refuses every operation. What `openHost` uses when no authorizer is given. */
+export class DenyAllAuthorizer implements Authorizer {
+  authorize(): boolean {
+    return false;
+  }
+}
+
+/**
+ * Allows every operation on the named collections and refuses the rest:
+ * `openHost(path, { schema, authorizer: allowCollections(['todos']) })`.
+ */
+export function allowCollections(names: readonly string[]): Authorizer {
+  const allowed = new Set(names);
+  return {
+    authorize(_sender: SenderInfo, op: BridgeOp): boolean {
+      return allowed.has(op.collection);
+    },
+  };
 }

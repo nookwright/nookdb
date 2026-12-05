@@ -1,9 +1,17 @@
 import tseslint from '@typescript-eslint/eslint-plugin';
 import tsparser from '@typescript-eslint/parser';
-import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { dirname, resolve } from 'path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// eslint-plugin-react-hooks is a devDependency of @nookdb/react only, so
+// resolve it from that package.
+const reactRequire = createRequire(resolve(__dirname, 'packages/react/package.json'));
+const { default: reactHooks } = await import(
+  pathToFileURL(reactRequire.resolve('eslint-plugin-react-hooks')).href
+);
 
 /** Shared TypeScript rule set — used verbatim by both the nookdb and react blocks.
  * Centralised here to prevent silent divergence when rules are tuned later.
@@ -64,8 +72,8 @@ export default [
         ecmaFeatures: { jsx: true },
       },
     },
-    plugins: { '@typescript-eslint': tseslint },
-    rules: { ...sharedTsRules },
+    plugins: { '@typescript-eslint': tseslint, 'react-hooks': reactHooks },
+    rules: { ...sharedTsRules, ...reactHooks.configs.recommended.rules },
   },
   {
     files: ['packages/react/src/**/__tests__/**/*.{ts,tsx}'],

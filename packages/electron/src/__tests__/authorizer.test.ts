@@ -12,7 +12,7 @@ const fakeSender: SenderInfo = {
   webContentsId: 1,
 };
 
-describe('PermissiveAuthorizer (free-tier default)', () => {
+describe('PermissiveAuthorizer', () => {
   it('permits every op kind on every collection', async () => {
     const a = new PermissiveAuthorizer();
     for (const kind of ['insert', 'find', 'findOne', 'count', 'delete', 'subscribe'] as const) {

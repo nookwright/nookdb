@@ -23,8 +23,6 @@
  * conventional client-side defaults.
  */
 
-import { randomFillSync } from 'node:crypto';
-
 /**
  * Minimal structural view of a builder's accumulated state. Mirrors the
  * `@internal FieldState` in `s.ts` (kept local so this module does not
@@ -67,12 +65,13 @@ interface CollectionView {
  * Rendered as the canonical lowercase hyphenated hex form
  * `xxxxxxxx-xxxx-7xxx-yxxx-xxxxxxxxxxxx`. `node:crypto.randomUUID` is v4
  * only, so this is a small dedicated v7 implementation seeded from the
- * platform CSPRNG (`randomFillSync`). The hex rendering contains no
+ * platform CSPRNG (Web Crypto `crypto.getRandomValues`, a global in
+ * Node and in browsers, so this module needs no Node built-in). The hex rendering contains no
  * embedded NUL bytes, so a generated id is a valid `\0`-free doc_id.
  */
 export function uuidV7(): string {
   const bytes = new Uint8Array(16);
-  randomFillSync(bytes);
+  globalThis.crypto.getRandomValues(bytes);
 
   // 48-bit big-endian Unix-ms timestamp into bytes 0..5.
   const ts = Date.now();

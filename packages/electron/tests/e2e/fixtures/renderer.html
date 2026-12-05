@@ -1,5 +1,22 @@
 <!doctype html>
 <html>
-  <head><meta charset="utf-8" /><title>nook e2e</title></head>
+  <head>
+    <meta charset="utf-8" />
+    <title>nook e2e</title>
+    <!--
+      The page has no Node.js (contextIsolation on, nodeIntegration off), so
+      this runs @nookdb/electron/renderer the way a bundled app does. The
+      import map stands in for the bundler: the renderer entry needs nothing
+      from nookdb beyond the browser-safe 'nookdb/schema' entry.
+    -->
+    <script type="importmap">
+      { "imports": { "nookdb/schema": "../../../node_modules/nookdb/dist/schema-entry.js" } }
+    </script>
+    <script type="module">
+      import('./renderer.mjs').catch((err) => {
+        window.__nookLoadError = String((err && err.stack) || err);
+      });
+    </script>
+  </head>
   <body></body>
 </html>

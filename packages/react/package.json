@@ -52,13 +52,14 @@
     "react": "^18 || ^19"
   },
   "devDependencies": {
-    "nookdb": "workspace:*",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
     "@testing-library/react": "^14.3.1",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
     "jsdom": "^24.1.0",
+    "nookdb": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "typescript": "^5.4.0",
     "vitest": "^1.5.0"
   }

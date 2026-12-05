@@ -1,12 +1,19 @@
 // @vitest-environment node
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NookSchemaError, open, s, type SchemaShape } from 'nookdb';
+import {
+  NookClosedError,
+  NookInvalidArgError,
+  NookSchemaError,
+  open,
+  s,
+  type SchemaShape,
+} from 'nookdb';
 import { Host, type ServerTransport, type SenderInfo } from '../main/host.js';
 import { PermissiveAuthorizer } from '../shared/authorizer.js';
-import { connectNook, type RemoteDatabase } from '../renderer/index.js';
+import { connectNook, NookTimeoutError, type RemoteDatabase } from '../renderer/index.js';
 import type { Envelope, Transport } from '../shared/wire.js';
 
 const sender: SenderInfo = { frameUrl: 'app://x/i.html', origin: null, webContentsId: 1 };
@@ -149,4 +156,71 @@ describe('connectNook reserved collection names', () => {
       expect(posted).toBe(false);
     },
   );
+});
+
+describe('connectNook robustness', () => {
+  it('rejects with NookTimeoutError when the host never answers the handshake', async () => {
+    const { client } = makePortPair(); // nobody listens on the server side
+    await expect(
+      connectNook({ schema: peopleSchema, transport: client, timeoutMs: 30 }),
+    ).rejects.toBeInstanceOf(NookTimeoutError);
+  });
+
+  it('a call the host does not answer rejects with NookTimeoutError', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'renderer-'));
+    const db = await open(join(dir, 'app.db'), { schema: peopleSchema });
+    // An authorizer that never decides keeps the call pending forever.
+    const host = new Host(db, peopleSchema, { authorize: () => new Promise<boolean>(() => {}) });
+    const { client, server } = makePortPair();
+    host.acceptClient(server, sender);
+    try {
+      const remote = await connectNook({ schema: peopleSchema, transport: client, timeoutMs: 40 });
+      await expect(remote.people.count()).rejects.toBeInstanceOf(NookTimeoutError);
+    } finally {
+      await host.close();
+      db.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('when the host closes, pending calls reject and live queries get onError with NookClosedError', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'renderer-'));
+    const db = await open(join(dir, 'app.db'), { schema: peopleSchema });
+    let release: (() => void) | undefined;
+    const host = new Host(db, peopleSchema, {
+      authorize: (_s, op) =>
+        op.kind === 'count' ? new Promise<boolean>((r) => (release = () => r(true))) : true,
+    });
+    const { client, server } = makePortPair();
+    host.acceptClient(server, sender);
+    try {
+      const remote = await connectNook({ schema: peopleSchema, transport: client });
+      const lq = remote.people.live();
+      await lq.ready();
+      const errors: unknown[] = [];
+      lq.subscribe(
+        () => {},
+        (e) => errors.push(e),
+      );
+      const pending = remote.people.count();
+      await new Promise((r) => setTimeout(r, 10));
+      await host.close();
+      await expect(pending).rejects.toBeInstanceOf(NookClosedError);
+      await vi.waitFor(() => expect(errors).toHaveLength(1));
+      expect(errors[0]).toBeInstanceOf(NookClosedError);
+      await expect(remote.people.find()).rejects.toBeInstanceOf(NookClosedError);
+    } finally {
+      release?.();
+      db.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a host error by its explicit kind', async () => {
+    await withBridge(peopleSchema, async (remote) => {
+      await expect(remote.people.find({ name: { $regex: 'x' } })).rejects.toBeInstanceOf(
+        NookInvalidArgError,
+      );
+    });
+  });
 });

@@ -21,7 +21,7 @@ describe('mapBridgeError', () => {
     expect(e.message).toBe('denied');
   });
 
-  it('maps kind:"schema" to NookSchemaError via the M3 [kind] prefix path', () => {
+  it('maps kind:"schema" to NookSchemaError by its kind', () => {
     const ser: SerializedError = { kind: 'schema', message: 'descriptor mismatch' };
     const e = mapBridgeError(ser);
     expect(e).toBeInstanceOf(NookSchemaError);

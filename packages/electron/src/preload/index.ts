@@ -1,54 +1,79 @@
 /**
  * Preload-side bridge installer.
  *
- * Called once from the Electron preload script. Listens for a
- * main-process `nook:port` IPC message that transfers a
- * `MessagePortMain` and rebroadcasts it as a `window.postMessage` event
- * the renderer picks up via `window.addEventListener('message', ...)`.
+ * Call it once from the window's preload script:
  *
- * Usage (preload.ts):
- *
+ *     import { ipcRenderer } from 'electron';
  *     import { exposeNookBridge } from '@nookdb/electron/preload';
- *     exposeNookBridge();
  *
- * The main-side application code sends the port with:
+ *     exposeNookBridge(ipcRenderer);
  *
- *     hostHandle.attach(win);
+ * The main process sends the bridge port with `host.attach(win)` (or by
+ * hand: `webContents.postMessage('nook:port', null, [port2])`). The preload
+ * keeps the port until the page's `connectNook()` asks for it, then
+ * transfers it to the page. Only requests posted by the page's own window
+ * are answered, and the port is posted to the page's own origin.
  *
- * or by hand:
- *
- *     const { port1, port2 } = new MessageChannelMain();
- *     hostHandle.connectPort(port1, { frameUrl, origin, webContentsId });
- *     webContents.postMessage('nook:port', null, [port2]);
+ * `ipcRenderer` may be omitted where a CommonJS `require` is available
+ * (CommonJS or bundled preloads, sandboxed or not); an unbundled ES module
+ * preload must pass it.
  */
 
-interface IpcRendererLite {
-  on(
-    channel: 'nook:port',
-    listener: (event: { ports: MessagePort[] }) => void,
-  ): void;
+import {
+  PORT_CHANNEL,
+  PORT_MESSAGE,
+  PORT_REQUEST,
+  selfTargetOrigin,
+  type PortWindow,
+} from '../shared/channel.js';
+
+/** The part of Electron's `ipcRenderer` the bridge uses. */
+export interface IpcRendererLike {
+  on(channel: string, listener: (event: { ports: readonly MessagePort[] }) => void): unknown;
 }
 
-// Electron's preload context exposes `ipcRenderer` from `electron`.
-// Avoid a hard import so the package doesn't drag `electron` into
-// bundling outside an Electron context.
-// `declare var` is a TypeScript ambient declaration (type-only); ESLint's
-// no-var rule does not apply to ambient `declare var` statements.
-declare var ipcRenderer: IpcRendererLite | undefined;
+function ipcFromRequire(): IpcRendererLike | undefined {
+  if (typeof require !== 'function') return undefined;
+  let mod: unknown;
+  try {
+    mod = require('electron');
+  } catch {
+    return undefined;
+  }
+  const ipc = (mod as { ipcRenderer?: IpcRendererLike } | null)?.ipcRenderer;
+  return typeof ipc?.on === 'function' ? ipc : undefined;
+}
 
-export function exposeNookBridge(): void {
-  // Access via globalThis to satisfy typed access without importing electron.
-  const ipc =
-    typeof ipcRenderer !== 'undefined' ? ipcRenderer : undefined;
+export function exposeNookBridge(ipcRenderer?: IpcRendererLike, win: PortWindow = window): void {
+  const ipc = ipcRenderer ?? ipcFromRequire();
   if (ipc === undefined) {
     throw new Error(
-      '[invalid_arg] exposeNookBridge: ipcRenderer is not available — call from an Electron preload script',
+      "[invalid_arg] exposeNookBridge: ipcRenderer is not available. Call it from an Electron preload as exposeNookBridge(ipcRenderer), with ipcRenderer imported from 'electron'",
     );
   }
-  ipc.on('nook:port', (event) => {
+
+  let held: MessagePort | null = null;
+  let requested = false;
+  const deliver = (): void => {
+    if (held === null || !requested) return;
+    const port = held;
+    held = null;
+    requested = false;
+    win.postMessage(PORT_MESSAGE, selfTargetOrigin(win.location.origin), [port]);
+  };
+
+  ipc.on(PORT_CHANNEL, (event) => {
     const port = event.ports[0];
     if (port === undefined) return;
-    // Re-broadcast inside the renderer; `connectNook` picks this up.
-    window.postMessage('nook:port', '*', [port]);
+    // A newer port (the main process reconnected) replaces one not yet taken.
+    held?.close();
+    held = port;
+    deliver();
+  });
+
+  win.addEventListener('message', (event: MessageEvent) => {
+    if (event.source !== win || event.data !== PORT_REQUEST) return;
+    requested = true;
+    deliver();
   });
 }

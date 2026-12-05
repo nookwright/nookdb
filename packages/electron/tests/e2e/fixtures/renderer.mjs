@@ -1,0 +1,74 @@
+/**
+ * Page script for the @nookdb/electron E2E harness. Runs in the page's main
+ * world (no Node.js) and talks to the database only through connectNook,
+ * which picks up the port relayed by the preload's exposeNookBridge.
+ */
+import { connectNook } from '../../../dist/renderer/index.js';
+import { schema, alternateSchema } from './shared-schema.mjs';
+
+const mode = new URLSearchParams(location.search).get('mode') ?? 'happy';
+const usedSchema = mode === 'mismatch' ? alternateSchema : schema;
+
+let db = null;
+let lq = null;
+let off = null;
+let snaps = [];
+let liveErrors = [];
+
+function describe(err) {
+  return { ok: false, name: err?.name ?? 'Error', message: err?.message ?? String(err) };
+}
+
+window.__nook = {
+  async connect() {
+    try {
+      db = await connectNook({ schema: usedSchema });
+      return { ok: true };
+    } catch (err) {
+      return describe(err);
+    }
+  },
+  async insertAdmin(id) {
+    try {
+      await db.users.insert({ id, role: 'admin' });
+      return { ok: true };
+    } catch (err) {
+      return describe(err);
+    }
+  },
+  async findAdmins() {
+    return db.users.find({ role: 'admin' });
+  },
+  async findResult() {
+    try {
+      return { ok: true, value: await db.users.find({ role: 'admin' }) };
+    } catch (err) {
+      return describe(err);
+    }
+  },
+  liveStart() {
+    snaps = [];
+    liveErrors = [];
+    lq = db.users.live({ role: 'admin' });
+    off = lq.subscribe(
+      (v) => snaps.push(v.length),
+      (e) => liveErrors.push(e.name),
+    );
+  },
+  liveSnaps() {
+    return [...snaps];
+  },
+  liveErrors() {
+    return [...liveErrors];
+  },
+  liveDispose() {
+    off?.();
+    off = null;
+    lq?.dispose();
+    lq = null;
+  },
+  disconnect() {
+    db?.disconnect();
+    db = null;
+  },
+};
