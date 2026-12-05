@@ -1,0 +1,76 @@
+# @nookdb/mcp
+
+[Model Context Protocol](https://modelcontextprotocol.io) server for [`nookdb`](https://www.npmjs.com/package/nookdb). Point an MCP client at a database file and it can list collections, read the schema, and run queries. Read-only by default.
+
+## Run it
+
+```
+npx -y @nookdb/mcp ./app.db
+npx -y @nookdb/mcp ./app.db --schema ./schema.mjs
+npx -y @nookdb/mcp ./app.db --schema ./schema.mjs --write
+```
+
+| Option | Description |
+| --- | --- |
+| `<db-path>` | An existing database file. It is never created. |
+| `--schema <module>` | A module exporting `schema` (the object your app passes to `open`). Enables typed queries in the core, `explain`, and exact schema details. |
+| `--write` | Also expose `insert`, `update` and `delete`. Needs `--schema`. |
+| `--max-results <n>` | Most documents one `find` call returns (default 100, at most 10000). |
+
+The server speaks MCP over stdio, so MCP clients start it as a child process. A typical client entry:
+
+```json
+{
+  "mcpServers": {
+    "nookdb": {
+      "command": "npx",
+      "args": ["-y", "@nookdb/mcp", "/absolute/path/to/app.db", "--schema", "/absolute/path/to/schema.mjs"]
+    }
+  }
+}
+```
+
+`nookdb mcp <db>` from [`@nookdb/cli`](https://www.npmjs.com/package/@nookdb/cli) starts the same server.
+
+## Tools
+
+| Tool | When | What it does |
+| --- | --- | --- |
+| `list_collections` | always | Collection names with document counts. |
+| `describe_schema` | always | With a schema: id field, fields with types and constraints, indexes. Without: field names and JSON types sampled from stored documents. |
+| `find` | always | `filter`, `sort`, `limit`, `offset`. Capped at `--max-results`; the response says `truncated` and gives `nextOffset`. |
+| `count` | always | Number of documents matching a filter. |
+| `explain` | with `--schema` | The query plan: index used, scan kind, documents examined. |
+| `insert` | with `--write` | 1 to 100 documents in one transaction. |
+| `update` | with `--write` | Update operators (`$set`, `$unset`, `$inc`, `$push`, `$pull`) on matching documents, atomically. |
+| `delete` | with `--write` | Deletes matching documents. |
+
+`update` and `delete` refuse to run without a filter unless the call passes `all: true`. Errors come back as tool errors carrying the nookdb error kind, for example `[conflict] write conflict: users.email duplicate`.
+
+## Without a schema
+
+The stored file holds documents but not the schema, so without `--schema` the server opens the database schema-less and read-only: `find` and `count` read every document of the collection and evaluate the filter and sort in the server, with the same operators and rules as the core. This is fine for app-sized data; give `--schema` for large collections so queries use indexes.
+
+## Library
+
+```ts
+import { createNookMcpServer } from '@nookdb/mcp';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { schema } from './schema.js';
+
+const { server, close } = await createNookMcpServer({ path: './app.db', schema, write: false });
+await server.connect(new StdioServerTransport());
+```
+
+`runStdioServer(options)` does the same and resolves when the client disconnects. `loadSchemaModule(file)` imports a schema module the way `--schema` does.
+
+## Notes
+
+- A nookdb file can be open in one process at a time. While the server runs, your app cannot open the file, and the server cannot start while the app has it open (it reports that the file is in use). To explore data while the app runs, serve a copy: take a backup from the app and restore it to another path.
+- Opening with a schema brings the file's indexes in line with that schema, the same as your app's `open` does.
+
+See https://nookdb.pages.dev/guides/mcp/.
+
+## License
+
+MIT

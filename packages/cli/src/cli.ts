@@ -4,6 +4,7 @@ import { registerBackupCommand } from './commands/backup.js';
 import { registerRestoreCommand } from './commands/restore.js';
 import { registerMigrateCommand } from './commands/migrate.js';
 import { registerInspectCommand } from './commands/inspect.js';
+import { registerMcpCommand } from './commands/mcp.js';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json') as { version: string };
@@ -32,6 +33,7 @@ export function buildProgram(ctx: ProgramCtx): Command {
   registerRestoreCommand(program, ctx);
   registerMigrateCommand(program, ctx);
   registerInspectCommand(program, ctx);
+  registerMcpCommand(program, ctx);
 
   return program;
 }

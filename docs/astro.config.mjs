@@ -24,6 +24,7 @@ export default defineConfig({
             { label: 'Solid: createLive', link: '/guides/solid/' },
             { label: 'Migrations', link: '/guides/migrations/' },
             { label: 'CLI', link: '/guides/cli/' },
+            { label: 'MCP server', link: '/guides/mcp/' },
             { label: 'Electron bridge', link: '/guides/electron-bridge/' },
             { label: 'Backup / restore', link: '/guides/backup-restore/' },
             { label: 'Migrating from sehawq.db v5', link: '/guides/migrating-from-sehawq-v5/' },

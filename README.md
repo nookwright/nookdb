@@ -54,7 +54,8 @@ pnpm add @nookdb/vue        # useLive composable for Vue
 pnpm add @nookdb/svelte     # liveStore for Svelte 4 and 5
 pnpm add @nookdb/solid      # createLive for Solid
 pnpm add @nookdb/electron   # main / preload / renderer bridge
-pnpm add -D @nookdb/cli     # nookdb backup | restore | migrate | inspect
+pnpm add -D @nookdb/cli     # nookdb backup | restore | migrate | inspect | mcp
+npx -y @nookdb/mcp ./app.db # MCP server: query a database from an MCP client
 ```
 
 Prebuilt native binaries ship for Linux x64 (glibc + musl) and arm64 (glibc), macOS x64/arm64, and Windows x64/arm64. Requires **Node 22+**.
@@ -183,7 +184,8 @@ nookdb inspect ./app.db
 | `@nookdb/svelte`    | `liveStore` for Svelte 4 and 5                            |
 | `@nookdb/solid`     | `createLive` for Solid                                    |
 | `@nookdb/electron`  | Multi-process bridge — `/main`, `/preload`, `/renderer`   |
-| `@nookdb/cli`       | `nookdb` CLI — `backup`, `restore`, `migrate`, `inspect`  |
+| `@nookdb/cli`       | `nookdb` CLI — `backup`, `restore`, `migrate`, `inspect`, `mcp` |
+| `@nookdb/mcp`       | MCP server — query a database from an MCP client, read-only by default |
 
 ## Development
 

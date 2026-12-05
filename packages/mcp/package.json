@@ -1,0 +1,64 @@
+{
+  "name": "@nookdb/mcp",
+  "version": "1.1.0",
+  "description": "Model Context Protocol server for nookdb — let an MCP client query a local database, read-only by default.",
+  "homepage": "https://github.com/nookwright/nookdb/tree/main/packages/mcp#readme",
+  "keywords": [
+    "nookdb",
+    "mcp",
+    "model-context-protocol",
+    "database",
+    "local-first"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nookwright/nookdb.git",
+    "directory": "packages/mcp"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "bin": {
+    "nookdb-mcp": "./bin/nookdb-mcp.mjs"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "bin",
+    "dist",
+    "!dist/.tsbuildinfo",
+    "src",
+    "!src/**/__tests__",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint src --max-warnings 0",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "nookdb": "workspace:*",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.0",
+    "typescript": "^5.4.0",
+    "vitest": "^1.5.0"
+  },
+  "engines": {
+    "node": ">= 22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

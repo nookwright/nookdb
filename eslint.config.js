@@ -147,4 +147,25 @@ export default [
       '@typescript-eslint/no-unsafe-assignment': 'off',
     },
   },
+  // --- @nookdb/mcp (typed lint for .ts) ---
+  {
+    files: ['packages/mcp/src/**/*.ts'],
+    languageOptions: {
+      parser: tsparser,
+      parserOptions: {
+        ecmaVersion: 2022,
+        sourceType: 'module',
+        project: [resolve(__dirname, 'packages/mcp/tsconfig.eslint.json')],
+        tsconfigRootDir: __dirname,
+      },
+    },
+    plugins: { '@typescript-eslint': tseslint },
+    rules: { ...sharedTsRules },
+  },
+  {
+    files: ['packages/mcp/src/**/__tests__/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+    },
+  },
 ];

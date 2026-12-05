@@ -24,6 +24,7 @@ npx @nookdb/cli inspect ./app.db
 | `nookdb migrate run <db> --migrations <module>` | Run the module's pending migrations (`up` is an alias). |
 | `nookdb migrate run <db> --versions 1,2,3` | Record versions as applied without running code. |
 | `nookdb inspect <db>` | Print schema, collection counts, index summary. |
+| `nookdb mcp <db> [--schema <module>] [--write]` | Serve the database to an MCP client over stdio; read-only unless `--write`. |
 
 Exit codes: `0` success, `1` runtime failure, `2` usage error (missing argument, unknown command).
 

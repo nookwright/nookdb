@@ -1,0 +1,155 @@
+---
+title: MCP server
+description: Let an AI assistant query a nookdb database through the Model Context Protocol, read-only by default.
+---
+
+`@nookdb/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for one nookdb database file. MCP is the protocol desktop assistants and code editors use to call local tools; with this server connected, you can ask questions such as "how many users signed up this week?" or "which notes are tagged `draft`?" and the assistant answers by listing collections, reading the schema, and running `find` and `count` against your file.
+
+The server is **read-only unless you start it with `--write`**, never creates files, and only ever touches the one database you give it.
+
+## Start it
+
+```bash
+npx -y @nookdb/mcp ./app.db
+# or, with @nookdb/cli installed:
+nookdb mcp ./app.db
+```
+
+MCP clients start the server themselves as a child process and talk to it over stdin/stdout, so you normally put the command in the client's configuration (below) rather than running it by hand.
+
+| Option | Description |
+| --- | --- |
+| `<db-path>` | An existing database file. A missing file is an error; it is never created. |
+| `--schema <module>` | A module exporting `schema`, the object your app passes to `open(path, { schema })`. Recommended. |
+| `--write` | Also expose `insert`, `update` and `delete`. Requires `--schema`. |
+| `--max-results <n>` | Most documents one `find` call returns. Default `100`, at most `10000`. |
+
+## The schema module
+
+The database file stores documents but not the schema, so give the server the same schema your app uses. Any module that exports `schema` works, as a named export or on its default export; a migrations module for [`nookdb migrate run`](/guides/cli/) already qualifies.
+
+```js
+// schema.mjs
+import { s } from 'nookdb';
+
+export const schema = {
+  users: s
+    .collection({
+      id: s.id(),
+      email: s.string().email(),
+      role: s.enum(['admin', 'user']),
+      createdAt: s.date(),
+    })
+    .uniqueIndex('email')
+    .index('createdAt'),
+};
+```
+
+With a schema, queries run in the database engine and use your indexes, `describe_schema` reports exact fields, constraints and indexes, and `explain` is available.
+
+Without a schema the server still works, read-only: `describe_schema` reports field names and JSON types sampled from up to 50 stored documents per collection, and `find` / `count` read every document of the collection and evaluate the filter and sort in the server, with the same operators and rules as the engine. That is fine for app-sized data; pass `--schema` for large collections.
+
+## Tools
+
+| Tool | Available | Arguments | Result |
+| --- | --- | --- | --- |
+| `list_collections` | always | none | `{ collections: [{ name, documents }] }` |
+| `describe_schema` | always | `collection?` | Fields, types, constraints and indexes per collection (or sampled field names without a schema). |
+| `find` | always | `collection`, `filter?`, `sort?`, `limit?`, `offset?` | `{ documents, returned, offset, limit, truncated, nextOffset? }` |
+| `count` | always | `collection`, `filter?` | `{ count }` |
+| `explain` | with `--schema` | same as `find` | `{ plan: { index, kind, sortedByIndex, residual, examined, returned } }` |
+| `insert` | with `--write` | `collection`, `documents` (1 to 100) | `{ inserted }` |
+| `update` | with `--write` | `collection`, `filter?`, `update`, `all?` | `{ matched }` |
+| `delete` | with `--write` | `collection`, `filter?`, `all?` | `{ deleted }` |
+
+- `filter` is a nookdb [query filter](/guides/queries/): `{ field: value }`, operators such as `$gte`, `$in`, `$startsWith`, `$contains`, and `$or` / `$and`.
+- `sort` is a list of `{ field, direction }`, highest priority first.
+- `find` returns at most `--max-results` documents per call, even when a larger `limit` is asked for. When more documents match, the response has `truncated: true` and `nextOffset` for the next page. Very large pages are also cut short to keep each response under about one megabyte.
+- `insert` runs in one transaction: if one document fails validation or hits a unique index, none is inserted. The id field and fields with defaults may be omitted.
+- `update` takes the [update operators](/guides/queries/#update) `$set`, `$unset`, `$inc`, `$push` and `$pull` (a plain object is shorthand for `$set`) and is atomic.
+- `update` and `delete` without a filter, or with an empty one, are refused unless the call also passes `all: true`.
+
+Errors come back to the client as tool errors in the form `[kind] message`, using the same kinds as the [error reference](/reference/errors/), for example `[schema] schema error: field "age" out of range` or `[invalid_arg] unknown collection "user"; collections: notes, users`. The server keeps running after an error.
+
+## Connect a client
+
+Use absolute paths: clients start the server from their own working directory.
+
+**Claude Desktop** — edit `claude_desktop_config.json` (Settings → Developer → Edit Config):
+
+```json
+{
+  "mcpServers": {
+    "nookdb": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@nookdb/mcp",
+        "/Users/me/Library/Application Support/MyApp/app.db",
+        "--schema",
+        "/Users/me/code/myapp/schema.mjs"
+      ]
+    }
+  }
+}
+```
+
+**Cursor** — the same `mcpServers` block in `.cursor/mcp.json` in your project, or `~/.cursor/mcp.json` for every project.
+
+**VS Code** — `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "nookdb": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@nookdb/mcp", "${workspaceFolder}/data/app.db", "--schema", "${workspaceFolder}/schema.mjs"]
+    }
+  }
+}
+```
+
+**Claude Code** — from your project directory:
+
+```bash
+claude mcp add nookdb -- npx -y @nookdb/mcp ./data/app.db --schema ./schema.mjs
+```
+
+On Windows, if the client cannot find `npx`, use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "@nookdb/mcp", …]`. To use a globally installed `@nookdb/cli` instead, set `"command": "nookdb"` and start the arguments with `"mcp"`.
+
+## Security notes
+
+- **Read-only is the default.** Without `--write` the write tools do not exist, so a client cannot call them. Turn writes on only for a database you are prepared to lose changes in, and keep a [backup](/guides/backup-restore/).
+- **Writes are validated.** `--write` requires the schema, so every insert and update goes through the same validation and index maintenance as your app. Schema-less writes are not offered.
+- **One file only.** The server exposes no backup, restore or file tools and accepts no paths from the client; collection names are checked against the database.
+- **Bounded results.** `find` is capped by `--max-results`, `insert` by 100 documents per call.
+- **Prompt injection.** Document contents are passed to the assistant as data. Text stored in your database could try to steer the assistant; review what it proposes before approving write tool calls.
+- **The schema module is code.** `--schema` imports and runs the module, like `nookdb migrate run` does. Only point it at your own files.
+- Opening with a schema brings the file's indexes in line with that schema, exactly as your app's `open` does, so use the schema version that matches the file.
+
+## One process at a time
+
+A nookdb file can be open in one process at a time. While the server runs, your app cannot open the database, and if the app has it open the server fails to start with:
+
+```
+[storage] the database file ./app.db is in use by another process (an app probably has it open). …
+```
+
+To explore data while your app is running, serve a copy: call `db.backup('./copy.nbkp')` from the app, restore it with `nookdb restore ./copy.nbkp ./copy.db --create`, and point the server at `./copy.db`.
+
+## Library use
+
+```ts
+import { createNookMcpServer, runStdioServer } from '@nookdb/mcp';
+import { schema } from './schema.js';
+
+// Serve over stdio until the client disconnects:
+await runStdioServer({ path: './app.db', schema });
+
+// Or connect any MCP transport yourself:
+const { server, close } = await createNookMcpServer({ path: './app.db', schema, maxResults: 50 });
+await server.connect(transport);
+// …
+await close();
+```
