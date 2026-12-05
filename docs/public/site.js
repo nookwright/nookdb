@@ -7,13 +7,13 @@
 // After a new run, copy each case's operations per second (`hz`) here and
 // update `run`. Rows: [key, nookdb ops/s, better-sqlite3 ops/s, items returned].
 const SPEED = {
-  run: { docs: 10000, os: 'Windows x64', node: 'Node 22', date: '2026-12-04' },
+  run: { docs: 10000, os: 'Windows x64', node: 'Node 22', date: '2026-12-05' },
   rows: [
-    ['insert', 418, 131, 0],          // save one item
-    ['byId', 18207, 18230, 0],        // find one by id
-    ['byIndex', 280, 488, 2000],      // find by an indexed field
-    ['scan', 54, 126, 10000],         // read every item
-    ['count', 535, 10403, 0],         // count by an indexed field
+    ['insert', 429, 137, 0],          // save one item
+    ['byId', 24806, 28073, 0],        // find one by id
+    ['byIndex', 704, 562, 2000],      // find by an indexed field
+    ['scan', 198, 135, 10000],        // read every item
+    ['count', 7513, 11814, 0],        // count by an indexed field
   ],
 };
 // ═════════════════════════════════════════════════════════════════════════
@@ -238,8 +238,8 @@ const SPEED = {
   // ── Speed bars ──────────────────────────────────────────
   // Everything here is drawn from SPEED at the top of this file.
   const fmt = (n) => num(n);
-  // A rounded ratio for the headlines: 3.2 → 3, 19.4 → 20.
-  const roughly = (r) => num(r < 10 ? Math.round(r) : Math.round(r / 5) * 5);
+  // A rounded ratio for the headlines: 1.47 → 1.5, 3.2 → 3, 19.4 → 20.
+  const roughly = (r) => (r < 2 ? num(r, 1) : num(r < 10 ? Math.round(r) : Math.round(r / 5) * 5));
   $('#bench-meta').textContent = T.meta(SPEED.run);
   for (const [key, n, q, returned] of SPEED.rows) {
     const name = T.bench[key];

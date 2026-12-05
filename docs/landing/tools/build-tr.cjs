@@ -370,7 +370,7 @@ const T = [
     '<li><b>SQL gerekiyorsa:</b> join, <code>GROUP BY</code>, raporlar. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>'],
   ['<li><b>Your app is a website</b> or a PWA, not Electron. Use <a href="https://dexie.org/">Dexie</a>.</li>', '<li><b>Uygulaman Electron değil de</b> bir web sitesi ya da PWA ise. <a href="https://dexie.org/">Dexie</a> kullan.</li>'],
   ['<li><b>Data must sync between devices</b> or to a server. Use <a href="https://rxdb.info/">RxDB</a>.</li>', '<li><b>Veriler cihazlar arasında</b> ya da bir sunucuyla eşitlenmeliyse. <a href="https://rxdb.info/">RxDB</a> kullan.</li>'],
-  ['<li><b>You count or scan very large collections constantly.</b> See the speed section above.</li>', '<li><b>Çok büyük koleksiyonları sürekli sayıyor ya da tarıyorsan.</b> Yukarıdaki hız bölümüne göz at.</li>'],
+  ['<li><b>You count very large collections constantly.</b> See the speed section above.</li>', '<li><b>Çok büyük koleksiyonları sürekli sayıyorsan.</b> Yukarıdaki hız bölümüne göz at.</li>'],
   ['<li><b>Windows must group writes</b> so they all succeed or all fail. <code>db.transaction()</code> cannot be called from a window yet.</li>',
     '<li><b>Pencerelerin yazma işlemlerini gruplaması gerekiyorsa,</b> yani hepsi birlikte ya başarılı ya başarısız olmalıysa. <code>db.transaction()</code> pencereden henüz çağrılamıyor.</li>'],
   ['>Questions people ask</h3>', '>Sık sorulan sorular</h3>'],
