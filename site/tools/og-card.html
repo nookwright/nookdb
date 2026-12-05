@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- Source for img/og.png (1200x630): open at 1200x630 and screenshot. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>nookdb share card</title>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@900&family=Architects+Daughter&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Condensed:wght@400&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    color: #1c3767;
+    background-color: #f3efe3;
+    background-image:
+      linear-gradient(rgba(28,55,103,.075) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(28,55,103,.075) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .frame {
+    position: absolute;
+    inset: 30px;
+    border: 3px solid #1c3767;
+    outline: 1.5px solid #1c3767;
+    outline-offset: 7px;
+    display: grid;
+    grid-template-columns: 590px 1fr;
+  }
+  .left { padding: 40px 0 0 44px; position: relative; }
+  .kicker { font: 600 15px/1 "IBM Plex Mono", monospace; letter-spacing: .16em; }
+  h1 { font: 900 88px/.88 "Big Shoulders Display", sans-serif; text-transform: uppercase; margin: 34px 0 30px; white-space: nowrap; }
+  .lede { font: 400 25px/1.35 "IBM Plex Sans Condensed", sans-serif; color: rgba(28,55,103,.75); margin: 0; max-width: 480px; }
+  .tb { position: absolute; left: 44px; bottom: 30px; display: flex; font: 500 14px/1.2 "IBM Plex Mono", monospace; }
+  .tb div { border: 1.5px solid #1c3767; margin-right: -1.5px; padding: 6px 14px; background: #f3efe3; }
+  .tb small { display: block; font-size: 10px; letter-spacing: .14em; color: rgba(28,55,103,.7); }
+  .tb .name { font: 900 30px/1 "Big Shoulders Display", sans-serif; letter-spacing: .05em; text-transform: uppercase; display: flex; align-items: center; }
+  svg { width: 100%; height: 100%; display: block; }
+  .wall { fill: none; stroke: #1c3767; stroke-width: 7; }
+  .iw { fill: none; stroke: #1c3767; stroke-width: 4; }
+  .thin { fill: none; stroke: #1c3767; stroke-width: 1.2; }
+  .swing { fill: none; stroke: #1c3767; stroke-width: 1.2; stroke-dasharray: 3 3; }
+  .red { fill: none; stroke: #c4422d; stroke-width: 2; stroke-dasharray: 6 5; }
+  .redsolid { fill: none; stroke: #c4422d; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  text { font-family: "IBM Plex Mono", monospace; font-size: 13px; fill: #1c3767; letter-spacing: .08em; }
+  .room { font-weight: 600; font-size: 14px; }
+  .note { font-family: "Architects Daughter", cursive; font-size: 18px; fill: #c4422d; letter-spacing: 0; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="left">
+    <div class="kicker">A DATABASE FOR ELECTRON APPS</div>
+    <h1>One database.<br>Every window.</h1>
+    <p class="lede">A database for Electron apps. One file on the user's computer, and every window stays up to date on its own.</p>
+    <div class="tb"><div class="name">nookdb</div><div><small>REV</small>1.1.0</div><div><small>LICENSE</small>MIT</div><div><small>INSTALL</small>npm i nookdb</div></div>
+  </div>
+  <svg viewBox="20 0 640 490" preserveAspectRatio="xMidYMid meet">
+    <line class="thin" x1="40" y1="22" x2="600" y2="22"/>
+    <line class="thin" x1="40" y1="14" x2="40" y2="30"/><line class="thin" x1="600" y1="14" x2="600" y2="30"/>
+    <rect x="250" y="12" width="140" height="20" fill="#f3efe3"/>
+    <text x="320" y="27" text-anchor="middle">YOUR APP</text>
+    <path class="wall" d="M40 50 H600 V420 H380 V380 A60 60 0 0 0 260 380 V420 H40 Z"/>
+    <path class="iw" d="M226 50 V230 M413 50 V230"/>
+    <path class="iw" d="M40 230 H96 M146 230 H284 M334 230 H470 M520 230 H600"/>
+    <path class="swing" d="M96 230 A50 50 0 0 1 146 180"/><line class="thin" x1="146" y1="230" x2="146" y2="180"/>
+    <path class="swing" d="M284 230 A50 50 0 0 1 334 180"/><line class="thin" x1="334" y1="230" x2="334" y2="180"/>
+    <path class="swing" d="M470 230 A50 50 0 0 1 520 180"/><line class="thin" x1="520" y1="230" x2="520" y2="180"/>
+    <text class="room" x="133" y="112" text-anchor="middle">WINDOW 1</text><text x="133" y="132" text-anchor="middle">a page</text>
+    <text class="room" x="320" y="112" text-anchor="middle">WINDOW 2</text><text x="320" y="132" text-anchor="middle">a page</text>
+    <text class="room" x="506" y="112" text-anchor="middle">WINDOW 3</text><text x="506" y="132" text-anchor="middle">a page</text>
+    <path d="M260 420 V380 A60 60 0 0 1 380 380 V420 Z" fill="#c4422d" opacity=".08"/>
+    <ellipse class="thin" cx="320" cy="388" rx="24" ry="7" fill="#f3efe3"/>
+    <path class="thin" d="M296 388 V412 A24 7 0 0 0 344 412 V388"/>
+    <text class="room" x="320" y="452" text-anchor="middle">THE NOOK · MAIN PROCESS · APP.DB</text>
+    <path class="red" d="M121 236 C 140 330, 250 360, 300 372"/><path class="red" d="M309 236 L 318 362"/><path class="red" d="M495 236 C 480 330, 390 360, 340 372"/>
+    <text class="note" x="418" y="362">one line per window,</text><text class="note" x="418" y="386">nothing to wire up</text>
+    <path class="redsolid" d="M150 395 C 200 400, 230 400, 252 396 M244 389 L253 396 L243 402"/><text class="note" x="56" y="392">data lives here</text>
+  </svg>
+</div>
+</body>
+</html>
