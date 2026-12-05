@@ -1,0 +1,119 @@
+---
+title: 'Svelte: liveStore'
+description: The liveStore helper from @nookdb/svelte — reactive live queries as Svelte stores, for Svelte 4 and 5.
+---
+
+`@nookdb/svelte` wraps a [`live()` query](/guides/reactive-live/) in a Svelte store. It works with Svelte 4 and Svelte 5.
+
+```
+npm install @nookdb/svelte nookdb svelte
+```
+
+Peer dependencies: `nookdb ^2.0.0`, `svelte ^4 || ^5`.
+
+## API
+
+```ts
+import { liveStore } from '@nookdb/svelte';
+
+const todos = liveStore(() => db.todos.live(filter, options));
+const todos = liveStore(deps, (values) => db.todos.live(/* built from values */));
+```
+
+`liveStore` returns a readable store of the latest snapshot, so `$todos` is the array itself (`[]` until the first snapshot arrives). Two companion stores hang off it:
+
+| Store         | Value               | Meaning                                                         |
+| ------------- | ------------------- | --------------------------------------------------------------- |
+| `todos`       | `T[]`               | The latest snapshot.                                            |
+| `todos.error` | `NookError \| null` | Set if the query fails. `todos` keeps the last snapshot.        |
+| `todos.ready` | `boolean`           | `true` once the current query has delivered its first snapshot. |
+
+Svelte's `$` prefix works on top-level variables only, so destructure the companions you use: `const { error, ready } = todos;`.
+
+### Lifecycle
+
+The query starts when the store, or one of its companions, gets its first subscriber. Every subscriber shares that one query, and it is disposed when the last one unsubscribes. In a component that is when the component is destroyed. A later subscriber starts a fresh query.
+
+### Dependency stores
+
+Pass one store, or an array of stores, before the factory to build the query from their values, as `derived` does. When a value changes, the old query is disposed and the factory runs again. The new query starts from scratch: `$todos` is `[]`, `ready` is `false` and `error` is `null` until it delivers.
+
+```ts
+const role = writable('admin');
+const limit = writable(20);
+const users = liveStore([role, limit], ([$role, $limit]) =>
+  db.users.live({ role: $role }, { limit: $limit }),
+);
+```
+
+The factory may return `null` or `undefined` to run no query for now.
+
+### Errors
+
+A recompute error ends a query. The error lands in `error`, and the store keeps the last snapshot it delivered. The error belongs to that query: as soon as a dependency change creates a new one, `error` is back to `null`.
+
+## In an Electron renderer
+
+Set up the main process and preload as described in the [Electron bridge guide](/guides/electron-bridge/). In the renderer, connect once and share the database:
+
+```ts
+// src/db.ts
+import { connectNook } from '@nookdb/electron/renderer';
+import { schema } from '../shared/schema';
+
+export const db = await connectNook({ schema });
+```
+
+```svelte
+<!-- src/TodoList.svelte -->
+<script lang="ts">
+  import { writable } from 'svelte/store';
+  import { liveStore } from '@nookdb/svelte';
+  import { db } from './db';
+
+  const showDone = writable(false);
+  const todos = liveStore(showDone, (done) =>
+    db.todos.live({ done }, { sort: { title: 'asc' } }),
+  );
+  const { error } = todos;
+</script>
+
+<label><input type="checkbox" bind:checked={$showDone} /> Show done</label>
+{#if $error}
+  <p>Could not load todos: {$error.message}</p>
+{/if}
+<ul>
+  {#each $todos as todo (todo.id)}
+    <li>{todo.title}</li>
+  {/each}
+</ul>
+```
+
+`@nookdb/svelte` imports its types from `nookdb/schema`, the browser-safe entry, so nothing from Node.js ends up in the renderer bundle.
+
+### Svelte 5 runes
+
+Stores keep working in Svelte 5, including the `$todos` syntax in runes-mode components. The package ships plain JavaScript with no Svelte compile step, so it has no runes-specific helper. To read a store as a rune-backed value in script, wrap it with Svelte's own `fromStore`:
+
+```ts
+import { fromStore } from 'svelte/store';
+
+const todos = fromStore(liveStore(() => db.todos.live()));
+// todos.current is the latest snapshot
+```
+
+## In the main process
+
+Stores are plain JavaScript, so `liveStore` also works with a database opened by `nookdb` directly:
+
+```ts
+import { open } from 'nookdb';
+import { liveStore } from '@nookdb/svelte';
+import { schema } from './shared/schema';
+
+const db = await open('./app.db', { schema });
+const openTodos = liveStore(() => db.todos.live({ done: false }));
+const unsubscribe = openTodos.subscribe((list) => console.log(`${list.length} open todos`));
+// later: disposes the query
+unsubscribe();
+```

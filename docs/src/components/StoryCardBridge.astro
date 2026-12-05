@@ -95,7 +95,7 @@ const todos = <span class="br__fn br__fn--mint">useLive</span>(() =&gt;
           </div>
         </div>
 
-        <p class="br__note">One typed channel does the IPC: query results are serialized across the process boundary, and a per-window <code>Authorizer</code> gates what each renderer is allowed to read. Same API in any framework — <code>useLive</code> is the React convenience from <code>@nookdb/react</code>; Vue, Svelte and vanilla consume the <code>LiveQuery.subscribe()</code> / AsyncIterator surface directly. <a href="/guides/electron-bridge/">How the bridge works →</a></p>
+        <p class="br__note">One typed channel does the IPC: query results are serialized across the process boundary, and a per-window <code>Authorizer</code> gates what each renderer is allowed to read. Same API in any framework — <code>@nookdb/react</code>, <code>@nookdb/vue</code>, <code>@nookdb/svelte</code> and <code>@nookdb/solid</code> wrap live queries in each framework's own reactivity; vanilla code uses the <code>LiveQuery.subscribe()</code> / AsyncIterator surface directly. <a href="/guides/electron-bridge/">How the bridge works →</a></p>
       </div>
     </div>
   </div>

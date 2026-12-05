@@ -25,7 +25,7 @@ body:
     id: nookdb-version
     attributes:
       label: nookdb version
-      description: Output of `npm ls nookdb @nookdb/electron @nookdb/react` (or the versions from your lockfile).
+      description: Output of `npm ls nookdb @nookdb/electron @nookdb/react @nookdb/vue @nookdb/svelte @nookdb/solid` (or the versions from your lockfile).
       placeholder: nookdb@2.0.0
     validations:
       required: true

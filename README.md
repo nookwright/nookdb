@@ -50,6 +50,9 @@ Companion packages (install as needed):
 
 ```bash
 pnpm add @nookdb/react      # useLive hook for React
+pnpm add @nookdb/vue        # useLive composable for Vue
+pnpm add @nookdb/svelte     # liveStore for Svelte 4 and 5
+pnpm add @nookdb/solid      # createLive for Solid
 pnpm add @nookdb/electron   # main / preload / renderer bridge
 pnpm add -D @nookdb/cli     # nookdb backup | restore | migrate | inspect
 ```
@@ -117,6 +120,16 @@ function AdminList({ db }) {
 }
 ```
 
+### Vue, Svelte and Solid
+
+```ts
+const { data: admins } = useLive(() => db.users.live({ role: 'admin' }));      // @nookdb/vue
+const admins = liveStore(() => db.users.live({ role: 'admin' }));             // @nookdb/svelte
+const [admins] = createLive(() => db.users.live({ role: 'admin' }));          // @nookdb/solid
+```
+
+Each helper disposes the query when the component goes away and rebuilds it when a value it reads changes. See the [Vue](https://nookdb.pages.dev/guides/vue/), [Svelte](https://nookdb.pages.dev/guides/svelte/) and [Solid](https://nookdb.pages.dev/guides/solid/) guides.
+
 ### Electron multi-process
 
 The renderer uses the same `db.users.find(...)` / `db.users.live(...)` shape as the main process — no IPC code, no manual serialization.
@@ -166,6 +179,9 @@ nookdb inspect ./app.db
 | ------------------- | --------------------------------------------------------- |
 | `nookdb`            | Core TypeScript API (schema, queries, reactive)           |
 | `@nookdb/react`     | `useLive` hook for React                                  |
+| `@nookdb/vue`       | `useLive` composable for Vue                              |
+| `@nookdb/svelte`    | `liveStore` for Svelte 4 and 5                            |
+| `@nookdb/solid`     | `createLive` for Solid                                    |
 | `@nookdb/electron`  | Multi-process bridge — `/main`, `/preload`, `/renderer`   |
 | `@nookdb/cli`       | `nookdb` CLI — `backup`, `restore`, `migrate`, `inspect`  |
 

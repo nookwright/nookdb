@@ -21,7 +21,7 @@ Do **not** open a public issue for security reports.
 ## Scope
 
 In-scope:
-- The published npm packages: `nookdb`, `@nookdb/react`, `@nookdb/electron`, `@nookdb/cli`, `@nookdb/binding`, `@nookdb/binding-<triple>`.
+- The published npm packages: `nookdb`, `@nookdb/react`, `@nookdb/vue`, `@nookdb/svelte`, `@nookdb/solid`, `@nookdb/electron`, `@nookdb/cli`, `@nookdb/binding`, `@nookdb/binding-<triple>`.
 - The crates.io package: `nookdb-core`.
 
 Out of scope:

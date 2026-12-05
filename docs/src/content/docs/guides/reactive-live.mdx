@@ -1,6 +1,6 @@
 ---
 title: 'Reactive: live()'
-description: Snapshot semantics, subscribe vs AsyncIterator, useLive() for React.
+description: Snapshot semantics, subscribe vs AsyncIterator, and helpers for React, Vue, Svelte and Solid.
 ---
 
 Every collection has a `.live(filter?, options?)` sibling of `find` that emits a new snapshot on every committed write that touches a matching document. It takes the same [filters and options](/guides/queries/) as `find`, including `sort`, `limit` and `offset`.
@@ -54,6 +54,18 @@ function AdminList({ db }) {
 ```
 
 The hook handles subscription and cleanup, and returns the current snapshot. It is always an array: empty on the first render, then the data. The live query is recreated when a value in the dependency array changes, so list anything the filter depends on. A recompute error is rethrown during render, where a React error boundary can catch it.
+
+## Vue, Svelte and Solid
+
+The same live queries have helpers for other UI frameworks. Each one subscribes for you, disposes the query when the component goes away, and rebuilds it when a value the query depends on changes:
+
+| Package          | Helper                                                       | Guide                         |
+| ---------------- | ------------------------------------------------------------ | ----------------------------- |
+| `@nookdb/vue`    | `useLive(() => db.users.live(...))` returns refs             | [Vue](/guides/vue/)           |
+| `@nookdb/svelte` | `liveStore(() => db.users.live(...))` returns a store        | [Svelte](/guides/svelte/)     |
+| `@nookdb/solid`  | `createLive(() => db.users.live(...))` returns an accessor   | [Solid](/guides/solid/)       |
+
+All of them work in an Electron renderer with the `db` from `connectNook`, and in the main process with the `db` from `open`.
 
 ## Coalescing
 

@@ -1,0 +1,101 @@
+---
+title: 'Vue: useLive'
+description: The useLive composable from @nookdb/vue — reactive live queries as Vue refs.
+---
+
+`@nookdb/vue` wraps a [`live()` query](/guides/reactive-live/) in a composable. It handles subscription and cleanup and exposes the snapshots as refs.
+
+```
+npm install @nookdb/vue nookdb vue
+```
+
+Peer dependencies: `nookdb ^2.0.0`, `vue ^3.3`.
+
+## API
+
+```ts
+import { useLive } from '@nookdb/vue';
+
+const { data, error, ready, stop } = useLive(() => db.todos.live(filter, options));
+```
+
+| Field   | Type                     | Meaning                                                              |
+| ------- | ------------------------ | -------------------------------------------------------------------- |
+| `data`  | `Ref<T[]>`               | The latest snapshot. `[]` until the first one arrives.               |
+| `error` | `Ref<NookError \| null>` | Set if the query fails. `data` keeps the last snapshot.              |
+| `ready` | `Ref<boolean>`           | `true` once the current query has delivered its first snapshot.      |
+| `stop`  | `() => void`             | Disposes the query early. Called for you when the scope is disposed. |
+
+The refs are read-only. The query is disposed when the component unmounts, or when the `effectScope` it was created in stops.
+
+### Reactive sources
+
+The function you pass is reactive: every ref, prop or reactive property it reads is tracked. When one of them changes, the old query is disposed and the function runs again. The new query starts from scratch: `data` is `[]`, `ready` is `false` and `error` is `null` until it delivers.
+
+Return `null` or `undefined` to run no query for now, for example until a prop is set:
+
+```ts
+const { data: comments } = useLive(() =>
+  props.postId ? db.comments.live({ postId: props.postId }) : null,
+);
+```
+
+### Errors
+
+A recompute error ends a query. The error lands in `error`, and `data` keeps the last snapshot it delivered. The error belongs to that query: as soon as a dependency change creates a new one, `error` is back to `null`.
+
+## In an Electron renderer
+
+Set up the main process and preload as described in the [Electron bridge guide](/guides/electron-bridge/). In the renderer, connect once and share the database:
+
+```ts
+// src/db.ts
+import { connectNook } from '@nookdb/electron/renderer';
+import { schema } from '../shared/schema';
+
+export const db = await connectNook({ schema });
+```
+
+```vue
+<!-- src/TodoList.vue -->
+<script setup lang="ts">
+import { ref } from 'vue';
+import { useLive } from '@nookdb/vue';
+import { db } from './db';
+
+const showDone = ref(false);
+const { data: todos, error } = useLive(() =>
+  db.todos.live({ done: showDone.value }, { sort: { title: 'asc' } }),
+);
+</script>
+
+<template>
+  <label><input type="checkbox" v-model="showDone" /> Show done</label>
+  <p v-if="error">Could not load todos: {{ error.message }}</p>
+  <ul>
+    <li v-for="todo in todos" :key="todo.id">{{ todo.title }}</li>
+  </ul>
+</template>
+```
+
+Toggling the checkbox disposes the old query and starts a new one. `@nookdb/vue` imports its types from `nookdb/schema`, the browser-safe entry, so nothing from Node.js ends up in the renderer bundle.
+
+## In the main process
+
+Vue's reactivity runs without a DOM, so `useLive` also works with a database opened by `nookdb` directly. Run it inside an `effectScope`:
+
+```ts
+import { effectScope, watch } from 'vue';
+import { open } from 'nookdb';
+import { useLive } from '@nookdb/vue';
+import { schema } from './shared/schema';
+
+const db = await open('./app.db', { schema });
+const scope = effectScope();
+scope.run(() => {
+  const { data } = useLive(() => db.todos.live({ done: false }));
+  watch(data, (list) => console.log(`${list.length} open todos`));
+});
+// later: disposes the query
+scope.stop();
+```

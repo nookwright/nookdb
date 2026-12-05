@@ -82,6 +82,29 @@ export default [
       '@typescript-eslint/unbound-method': 'off',
     },
   },
+  // --- @nookdb/vue, @nookdb/svelte, @nookdb/solid (typed lint for .ts) ---
+  ...['vue', 'svelte', 'solid'].flatMap((pkg) => [
+    {
+      files: [`packages/${pkg}/src/**/*.ts`],
+      languageOptions: {
+        parser: tsparser,
+        parserOptions: {
+          ecmaVersion: 2022,
+          sourceType: 'module',
+          project: [resolve(__dirname, `packages/${pkg}/tsconfig.eslint.json`)],
+          tsconfigRootDir: __dirname,
+        },
+      },
+      plugins: { '@typescript-eslint': tseslint },
+      rules: { ...sharedTsRules },
+    },
+    {
+      files: [`packages/${pkg}/src/**/__tests__/**/*.ts`],
+      rules: {
+        '@typescript-eslint/no-unsafe-assignment': 'off',
+      },
+    },
+  ]),
   // --- @nookdb/electron (typed lint for .ts) ---
   {
     files: ['packages/electron/src/**/*.ts'],

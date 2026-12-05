@@ -1,0 +1,61 @@
+{
+  "name": "@nookdb/vue",
+  "version": "1.1.0",
+  "description": "Vue composables for nookdb — reactive live queries for Vue apps.",
+  "homepage": "https://github.com/nookwright/nookdb/tree/main/packages/vue#readme",
+  "keywords": [
+    "nookdb",
+    "vue",
+    "database",
+    "reactive",
+    "composable"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nookwright/nookdb.git",
+    "directory": "packages/vue"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/.tsbuildinfo",
+    "src",
+    "!src/**/__tests__",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src --max-warnings=0"
+  },
+  "engines": {
+    "node": ">= 22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "peerDependencies": {
+    "nookdb": "^2.0.0",
+    "vue": "^3.3.0"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.0",
+    "nookdb": "workspace:*",
+    "typescript": "^5.4.0",
+    "vitest": "^1.5.0",
+    "vue": "^3.5.0"
+  }
+}
