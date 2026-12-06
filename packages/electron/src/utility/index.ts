@@ -140,6 +140,12 @@ export interface UtilityDeps {
   newChannel: () => { port1: ElectronMessagePortMain; port2: ElectronMessagePortMain };
   /** The script the utility process runs. */
   entry: string;
+  /**
+   * Calls `listener` once when the app quits (Electron's `app` `quit`
+   * event), and returns a function that removes it. Electron ends every
+   * utility process right after that event, which is not a crash.
+   */
+  onQuit?: (listener: () => void) => () => void;
 }
 
 function electronDeps(): UtilityDeps {
@@ -151,6 +157,10 @@ function electronDeps(): UtilityDeps {
   }
   const electron = mod as
     | {
+        app?: {
+          once(event: 'quit', listener: () => void): unknown;
+          removeListener(event: 'quit', listener: () => void): unknown;
+        };
         utilityProcess?: {
           fork(path: string, args: string[], options: object): UtilityProcessLike;
         };
@@ -167,10 +177,21 @@ function electronDeps(): UtilityDeps {
       'openUtilityHost: utilityProcess is not available. Call it from the Electron main process (Electron 28 or newer)',
     );
   }
+  const app = electron?.app;
   return {
     fork: (entry) => utilityProcess.fork(entry, [], { serviceName: 'nookdb' }),
     newChannel: () => new Channel(),
     entry: fileURLToPath(new URL('./process.js', import.meta.url)),
+    ...(app === undefined
+      ? {}
+      : {
+          onQuit: (listener: () => void) => {
+            app.once('quit', listener);
+            return () => {
+              app.removeListener('quit', listener);
+            };
+          },
+        }),
   };
 }
 
@@ -301,6 +322,8 @@ export async function createUtilityHost(
   let child: UtilityProcessLike | undefined;
   let ready = false;
   let closing: Promise<void> | undefined;
+  /** The app is quitting: Electron ends the utility process, which is not a crash. */
+  let quitting = false;
   let dead = false;
   let generation = 0;
   let restarts = 0;
@@ -393,7 +416,7 @@ export async function createUtilityHost(
           );
           return;
         }
-        if (closing === undefined) onCrash(code);
+        if (closing === undefined && !quitting) onCrash(code);
       });
     });
   };
@@ -474,6 +497,14 @@ export async function createUtilityHost(
     forgetKey();
     throw err;
   }
+  // Quitting ends the utility process: no crash report, no restart. The
+  // close request may not arrive before Electron ends the process; the
+  // database's commits are durable either way.
+  const stopWatchingQuit = deps.onQuit?.(() => {
+    quitting = true;
+    if (ready) post({ type: 'nook:close' });
+    die();
+  });
   if (!hasAuthorizer) {
     console.warn(
       '[nookdb] openUtilityHost: no authorizer given, so every renderer operation is refused. ' +
@@ -506,6 +537,7 @@ export async function createUtilityHost(
     },
     close(): Promise<void> {
       closing ??= (async () => {
+        stopWatchingQuit?.();
         for (const att of [...attachments]) att.control?.detach();
         closeQueue();
         const proc = child;

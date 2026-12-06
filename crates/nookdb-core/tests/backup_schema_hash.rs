@@ -23,6 +23,10 @@ fn restore_fails_when_backup_and_current_schema_hashes_differ() {
     .unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("backup schema hash mismatch"), "got: {msg}");
+    assert!(
+        !msg.contains("  "),
+        "one sentence, no indentation runs: {msg}"
+    );
     // The message says how to get past it.
     assert!(msg.contains("skipSchemaCheck"), "got: {msg}");
 }

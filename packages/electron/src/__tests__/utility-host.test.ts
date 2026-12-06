@@ -576,6 +576,45 @@ describe('openUtilityHost (in-process fakes)', () => {
     await expect(host.close()).resolves.toBeUndefined();
   });
 
+  it('the process ending as the app quits is not a crash: no restart, no report', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const h = harness({ [MODULE]: { schema, authorizer: allowCollections(['todos']) } });
+    const quitListeners = new Set<() => void>();
+    h.deps.onQuit = (listener) => {
+      quitListeners.add(listener);
+      return () => quitListeners.delete(listener);
+    };
+    const host = await createUtilityHost(':memory:', { module: MODULE, restart: true }, h.deps);
+    open.push(host);
+    expect(quitListeners.size).toBe(1);
+    const exits: UtilityExitEvent[] = [];
+    host.onExit((e) => exits.push(e));
+    const db = await connectRenderer(host);
+    await db.todos.insert({ id: 'a', title: 'x' });
+
+    // Electron fires `quit`, then ends every utility process.
+    for (const l of [...quitListeners]) l();
+    expect(h.processes[0]?.fromMain.at(-1)).toEqual({ type: 'nook:close' });
+    h.processes[0]?.kill();
+    await eventually(() => expect(host.pid).toBeUndefined());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.processes).toHaveLength(1);
+    expect(exits).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('close() stops watching for the app quitting', async () => {
+    const h = harness({ [MODULE]: { schema, authorizer: allowCollections(['todos']) } });
+    const quitListeners = new Set<() => void>();
+    h.deps.onQuit = (listener) => {
+      quitListeners.add(listener);
+      return () => quitListeners.delete(listener);
+    };
+    const host = await createUtilityHost(':memory:', { module: MODULE }, h.deps);
+    await host.close();
+    expect(quitListeners.size).toBe(0);
+  });
+
   it('rejects with NookStorageError when the process exits before it is ready', async () => {
     const h = harness({ [MODULE]: { schema } });
     const fork = h.deps.fork;

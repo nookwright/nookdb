@@ -680,6 +680,8 @@ fn backup_and_restore_round_trip() {
         .restore(&all(), &file, RestoreOpts::default())
         .unwrap_err();
     assert_eq!(kind(&err), "conflict", "{err}");
+    // The message reads as one sentence (no runs of indentation inside it).
+    assert!(!err.to_string().contains("  "), "{err}");
     let restored = e
         .restore(
             &all(),
@@ -696,6 +698,99 @@ fn backup_and_restore_round_trip() {
         rows,
         json!([{ "id": "t1", "title": "kept", "done": false }])
     );
+}
+
+/// The value of the last envelope `seen` received, if any.
+fn last_value(seen: &Arc<Mutex<Vec<String>>>) -> Option<Value> {
+    seen.lock().unwrap().last().map(|m| {
+        let env = parse(m);
+        assert_eq!(env["ok"], true, "live query failed: {m}");
+        env["value"].clone()
+    })
+}
+
+#[test]
+fn live_queries_follow_a_restore_and_keep_running_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let snap = dir.path().join("snap.nbkp");
+    let e = Engine::new(DbLocation::File(dir.path().join("app.db")), None);
+    let c = connect(&e);
+    e.insert(&all(), "todos", &todo("t1", "kept", false))
+        .unwrap();
+    e.backup(&all(), &snap).unwrap();
+    // After the backup: a todo the restore drops, and a user only the
+    // current database has (the backup holds no users at all).
+    e.insert(&all(), "todos", &todo("t2", "dropped", false))
+        .unwrap();
+    e.insert(
+        &all(),
+        "users",
+        &json!({ "id": "u1", "name": "Ada" }).to_string(),
+    )
+    .unwrap();
+
+    let (emit, todos) = recorder();
+    let list = e
+        .live(MAIN, &all(), c, "todos", "{}", None, None, emit)
+        .unwrap();
+    assert_eq!(
+        parse(&list.initial_json)["value"].as_array().unwrap().len(),
+        2
+    );
+    let (emit, count) = recorder();
+    e.live(MAIN, &all(), c, "todos", "{}", None, Some("count"), emit)
+        .unwrap();
+    let (emit, users) = recorder();
+    let u = e
+        .live(MAIN, &all(), c, "users", "{}", None, None, emit)
+        .unwrap();
+    assert_eq!(parse(&u.initial_json)["value"].as_array().unwrap().len(), 1);
+    let (emit, search) = recorder();
+    e.live(
+        MAIN,
+        &all(),
+        c,
+        "todos",
+        "{}",
+        Some(r#"{"query":"dropped"}"#),
+        Some("search"),
+        emit,
+    )
+    .unwrap();
+
+    e.restore(
+        &all(),
+        &snap,
+        RestoreOpts {
+            allow_overwrite: true,
+            skip_schema_check: false,
+        },
+    )
+    .unwrap();
+
+    let kept = json!([{ "id": "t1", "title": "kept", "done": false }]);
+    wait_until("the list to show the restored todos", || {
+        last_value(&todos).as_ref() == Some(&kept)
+    });
+    wait_until("the count to follow the restore", || {
+        last_value(&count) == Some(json!(1))
+    });
+    wait_until("a collection the backup lacks to empty", || {
+        last_value(&users) == Some(json!([]))
+    });
+    wait_until("the search index to follow the restore", || {
+        last_value(&search) == Some(json!([]))
+    });
+
+    // The subscriptions keep running on the restored data.
+    e.insert(&all(), "todos", &todo("t3", "after", false))
+        .unwrap();
+    wait_until("the list to show a write made after the restore", || {
+        last_value(&todos).is_some_and(|v| v.as_array().is_some_and(|a| a.len() == 2))
+    });
+    wait_until("the count to follow a write made after the restore", || {
+        last_value(&count) == Some(json!(2))
+    });
 }
 
 #[test]

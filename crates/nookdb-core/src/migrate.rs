@@ -173,7 +173,8 @@ impl<'a> Runner<'a> {
         if let Some(low) = pending.first().filter(|v| **v < highest) {
             return Err(NookError::Migration {
                 msg: format!(
-                    "migration {low} is pending but version {highest} is already applied;                      new migrations need a version higher than every applied one"
+                    "migration {low} is pending but version {highest} is already applied; \
+                     new migrations need a version higher than every applied one"
                 ),
             });
         }

@@ -4,7 +4,6 @@ import { readFile, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   NookInvalidArgError,
   NookStorageError,
@@ -14,6 +13,7 @@ import {
   type SchemaDatabase,
   type SchemaShape,
 } from 'nookdb';
+import { distAsset } from '../assets.js';
 import { createStudioSource } from '../source/create-source.js';
 import { StudioReadOnlyError, toWireError } from '../source/errors.js';
 import { dispatchRpc, WRITE_METHODS } from '../source/rpc.js';
@@ -55,7 +55,7 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 
 /** The built UI shipped in the package (`dist/ui`). */
 export function defaultUiDir(): string {
-  return fileURLToPath(new URL('../ui/', import.meta.url));
+  return distAsset('ui/');
 }
 
 /** Options of {@link serveStudio}. */

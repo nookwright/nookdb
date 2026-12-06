@@ -36,7 +36,8 @@
     "./electron": {
       "types": "./dist/electron/index.d.ts",
       "import": "./dist/electron/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
