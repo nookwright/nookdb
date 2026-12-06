@@ -104,9 +104,12 @@ const KIND_TO_CLASS: Readonly<Record<string, new (msg: string) => NookError>> = 
  * Converts an error thrown by the native NAPI binding into one of the
  * typed `NookError` subclasses based on the `[kind]` prefix the Rust
  * side emits. Falls back to a generic `NookError` for unknown prefixes
- * or non-Error inputs.
+ * or non-Error inputs. An error that already is a `NookError` (thrown by a
+ * non-NAPI native implementation, such as the Tauri client) is returned
+ * unchanged.
  */
 export function mapNativeError(err: unknown): NookError {
+  if (err instanceof NookError) return err;
   if (!(err instanceof Error)) {
     return new NookError(String(err));
   }

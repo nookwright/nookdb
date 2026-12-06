@@ -1,0 +1,894 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PermissionFile",
+  "description": "Permission file that can define a default permission, a set of permissions or a list of inlined permissions.",
+  "type": "object",
+  "properties": {
+    "default": {
+      "description": "The default permission set for the plugin",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DefaultPermission"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set": {
+      "description": "A list of permissions sets defined",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PermissionSet"
+      }
+    },
+    "permission": {
+      "description": "A list of inlined permissions",
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Permission"
+      }
+    }
+  },
+  "definitions": {
+    "DefaultPermission": {
+      "description": "The default permission set of the plugin.\n\nWorks similarly to a permission with the \"default\" identifier.",
+      "type": "object",
+      "required": [
+        "permissions"
+      ],
+      "properties": {
+        "version": {
+          "description": "The version of the permission.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1.0
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does. Tauri convention is to use `<h4>` headings in markdown content for Tauri documentation generation purposes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissions": {
+          "description": "All permissions this set contains.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PermissionSet": {
+      "description": "A set of direct permissions grouped together under a new name.",
+      "type": "object",
+      "required": [
+        "description",
+        "identifier",
+        "permissions"
+      ],
+      "properties": {
+        "identifier": {
+          "description": "A unique identifier for the permission.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "All permissions this set contains.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PermissionKind"
+          }
+        }
+      }
+    },
+    "Permission": {
+      "description": "Descriptions of explicit privileges of commands.\n\nIt can enable commands to be accessible in the frontend of the application.\n\nIf the scope is defined it can be used to fine grain control the access of individual or multiple commands.",
+      "type": "object",
+      "required": [
+        "identifier"
+      ],
+      "properties": {
+        "version": {
+          "description": "The version of the permission.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1.0
+        },
+        "identifier": {
+          "description": "A unique identifier for the permission.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does. Tauri internal convention is to use `<h4>` headings in markdown content for Tauri documentation generation purposes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commands": {
+          "description": "Allowed or denied commands when using this permission.",
+          "default": {
+            "allow": [],
+            "deny": []
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/Commands"
+            }
+          ]
+        },
+        "scope": {
+          "description": "Allowed or denied scoped when using this permission.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Scopes"
+            }
+          ]
+        },
+        "platforms": {
+          "description": "Target platforms this permission applies. By default all platforms are affected by this permission.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Target"
+          }
+        }
+      }
+    },
+    "Commands": {
+      "description": "Allowed and denied commands inside a permission.\n\nIf two commands clash inside of `allow` and `deny`, it should be denied by default.",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Allowed command.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "description": "Denied command, which takes priority.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Scopes": {
+      "description": "An argument for fine grained behavior control of Tauri commands.\n\nIt can be of any serde serializable type and is used to allow or prevent certain actions inside a Tauri command. The configured scope is passed to the command and will be enforced by the command implementation.\n\n## Example\n\n```json { \"allow\": [{ \"path\": \"$HOME/**\" }], \"deny\": [{ \"path\": \"$HOME/secret.txt\" }] } ```",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Data that defines what is allowed by the scope.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        },
+        "deny": {
+          "description": "Data that defines what is denied by the scope. This should be prioritized by validation logic.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        }
+      }
+    },
+    "Value": {
+      "description": "All supported ACL values.",
+      "anyOf": [
+        {
+          "description": "Represents a null JSON value.",
+          "type": "null"
+        },
+        {
+          "description": "Represents a [`bool`].",
+          "type": "boolean"
+        },
+        {
+          "description": "Represents a valid ACL [`Number`].",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Number"
+            }
+          ]
+        },
+        {
+          "description": "Represents a [`String`].",
+          "type": "string"
+        },
+        {
+          "description": "Represents a list of other [`Value`]s.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        },
+        {
+          "description": "Represents a map of [`String`] keys to [`Value`]s.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Value"
+          }
+        }
+      ]
+    },
+    "Number": {
+      "description": "A valid ACL number.",
+      "anyOf": [
+        {
+          "description": "Represents an [`i64`].",
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "description": "Represents a [`f64`].",
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "Target": {
+      "description": "Platform target.",
+      "oneOf": [
+        {
+          "description": "MacOS.",
+          "type": "string",
+          "enum": [
+            "macOS"
+          ]
+        },
+        {
+          "description": "Windows.",
+          "type": "string",
+          "enum": [
+            "windows"
+          ]
+        },
+        {
+          "description": "Linux.",
+          "type": "string",
+          "enum": [
+            "linux"
+          ]
+        },
+        {
+          "description": "Android.",
+          "type": "string",
+          "enum": [
+            "android"
+          ]
+        },
+        {
+          "description": "iOS.",
+          "type": "string",
+          "enum": [
+            "iOS"
+          ]
+        }
+      ]
+    },
+    "PermissionKind": {
+      "type": "string",
+      "oneOf": [
+        {
+          "description": "Enables the aggregate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-aggregate",
+          "markdownDescription": "Enables the aggregate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the aggregate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-aggregate",
+          "markdownDescription": "Denies the aggregate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-backup",
+          "markdownDescription": "Enables the backup command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-backup",
+          "markdownDescription": "Denies the backup command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the begin_tx command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-begin-tx",
+          "markdownDescription": "Enables the begin_tx command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the begin_tx command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-begin-tx",
+          "markdownDescription": "Denies the begin_tx command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the change_log_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-change-log-read",
+          "markdownDescription": "Enables the change_log_read command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the change_log_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-change-log-read",
+          "markdownDescription": "Denies the change_log_read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clear_undo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-undo",
+          "markdownDescription": "Enables the clear_undo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_undo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-undo",
+          "markdownDescription": "Denies the clear_undo command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-close",
+          "markdownDescription": "Enables the close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-close",
+          "markdownDescription": "Denies the close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the commit_tx command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-commit-tx",
+          "markdownDescription": "Enables the commit_tx command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the commit_tx command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-commit-tx",
+          "markdownDescription": "Denies the commit_tx command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the count command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-count",
+          "markdownDescription": "Enables the count command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the count command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-count",
+          "markdownDescription": "Denies the count command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-many",
+          "markdownDescription": "Enables the delete_many command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-many",
+          "markdownDescription": "Denies the delete_many command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the explain command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-explain",
+          "markdownDescription": "Enables the explain command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the explain command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-explain",
+          "markdownDescription": "Denies the explain command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the explain_aggregate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-explain-aggregate",
+          "markdownDescription": "Enables the explain_aggregate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the explain_aggregate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-explain-aggregate",
+          "markdownDescription": "Denies the explain_aggregate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the explain_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-explain-search",
+          "markdownDescription": "Enables the explain_search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the explain_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-explain-search",
+          "markdownDescription": "Denies the explain_search command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the find command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-find",
+          "markdownDescription": "Enables the find command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the find command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-find",
+          "markdownDescription": "Denies the find command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the find_one command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-find-one",
+          "markdownDescription": "Enables the find_one command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the find_one command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-find-one",
+          "markdownDescription": "Denies the find_one command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the insert command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-insert",
+          "markdownDescription": "Enables the insert command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the insert command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-insert",
+          "markdownDescription": "Denies the insert command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the insert_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-insert-many",
+          "markdownDescription": "Enables the insert_many command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the insert_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-insert-many",
+          "markdownDescription": "Denies the insert_many command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_collection_names command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-collection-names",
+          "markdownDescription": "Enables the list_collection_names command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_collection_names command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-collection-names",
+          "markdownDescription": "Denies the list_collection_names command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the live command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-live",
+          "markdownDescription": "Enables the live command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the live command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-live",
+          "markdownDescription": "Denies the live command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the live_cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-live-cancel",
+          "markdownDescription": "Enables the live_cancel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the live_cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-live-cancel",
+          "markdownDescription": "Denies the live_cancel command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the migrate_list_applied command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-migrate-list-applied",
+          "markdownDescription": "Enables the migrate_list_applied command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the migrate_list_applied command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-migrate-list-applied",
+          "markdownDescription": "Denies the migrate_list_applied command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the migrate_list_pending command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-migrate-list-pending",
+          "markdownDescription": "Enables the migrate_list_pending command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the migrate_list_pending command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-migrate-list-pending",
+          "markdownDescription": "Denies the migrate_list_pending command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the migrate_plan command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-migrate-plan",
+          "markdownDescription": "Enables the migrate_plan command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the migrate_plan command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-migrate-plan",
+          "markdownDescription": "Denies the migrate_plan command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the migrate_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-migrate-run",
+          "markdownDescription": "Enables the migrate_run command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the migrate_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-migrate-run",
+          "markdownDescription": "Denies the migrate_run command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the migrate_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-migrate-status",
+          "markdownDescription": "Enables the migrate_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the migrate_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-migrate-status",
+          "markdownDescription": "Denies the migrate_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open",
+          "markdownDescription": "Enables the open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open",
+          "markdownDescription": "Denies the open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the redo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-redo",
+          "markdownDescription": "Enables the redo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the redo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-redo",
+          "markdownDescription": "Denies the redo command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the restore command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restore",
+          "markdownDescription": "Enables the restore command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the restore command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restore",
+          "markdownDescription": "Denies the restore command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the rollback_tx command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-rollback-tx",
+          "markdownDescription": "Enables the rollback_tx command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the rollback_tx command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-rollback-tx",
+          "markdownDescription": "Denies the rollback_tx command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-search",
+          "markdownDescription": "Enables the search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-search",
+          "markdownDescription": "Denies the search command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_aggregate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-aggregate",
+          "markdownDescription": "Enables the tx_aggregate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_aggregate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-aggregate",
+          "markdownDescription": "Denies the tx_aggregate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_count command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-count",
+          "markdownDescription": "Enables the tx_count command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_count command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-count",
+          "markdownDescription": "Denies the tx_count command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_delete_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-delete-many",
+          "markdownDescription": "Enables the tx_delete_many command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_delete_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-delete-many",
+          "markdownDescription": "Denies the tx_delete_many command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_find command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-find",
+          "markdownDescription": "Enables the tx_find command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_find command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-find",
+          "markdownDescription": "Denies the tx_find command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_find_one command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-find-one",
+          "markdownDescription": "Enables the tx_find_one command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_find_one command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-find-one",
+          "markdownDescription": "Denies the tx_find_one command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_insert command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-insert",
+          "markdownDescription": "Enables the tx_insert command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_insert command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-insert",
+          "markdownDescription": "Denies the tx_insert command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_insert_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-insert-many",
+          "markdownDescription": "Enables the tx_insert_many command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_insert_many command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-insert-many",
+          "markdownDescription": "Denies the tx_insert_many command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_record_migration command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-record-migration",
+          "markdownDescription": "Enables the tx_record_migration command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_record_migration command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-record-migration",
+          "markdownDescription": "Denies the tx_record_migration command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-search",
+          "markdownDescription": "Enables the tx_search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-search",
+          "markdownDescription": "Denies the tx_search command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-update",
+          "markdownDescription": "Enables the tx_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-update",
+          "markdownDescription": "Denies the tx_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tx_upsert command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tx-upsert",
+          "markdownDescription": "Enables the tx_upsert command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tx_upsert command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tx-upsert",
+          "markdownDescription": "Denies the tx_upsert command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the undo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-undo",
+          "markdownDescription": "Enables the undo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the undo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-undo",
+          "markdownDescription": "Denies the undo command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the undo_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-undo-state",
+          "markdownDescription": "Enables the undo_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the undo_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-undo-state",
+          "markdownDescription": "Denies the undo_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the unwatch_commits command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-unwatch-commits",
+          "markdownDescription": "Enables the unwatch_commits command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the unwatch_commits command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-unwatch-commits",
+          "markdownDescription": "Denies the unwatch_commits command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update",
+          "markdownDescription": "Enables the update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update",
+          "markdownDescription": "Denies the update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the upsert command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-upsert",
+          "markdownDescription": "Enables the upsert command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the upsert command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-upsert",
+          "markdownDescription": "Denies the upsert command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the verify_references command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-verify-references",
+          "markdownDescription": "Enables the verify_references command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the verify_references command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-verify-references",
+          "markdownDescription": "Denies the verify_references command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the watch_commits command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-watch-commits",
+          "markdownDescription": "Enables the watch_commits command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the watch_commits command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-watch-commits",
+          "markdownDescription": "Denies the watch_commits command without any pre-configured scope."
+        },
+        {
+          "description": "Reads and writes every collection: queries, live queries, inserts, updates,\ndeletes, transactions, migrations, the change log and undo. Backup and\nrestore, which take file paths from the webview, are not included: add\n`nookdb:allow-backup` / `nookdb:allow-restore` to opt in. Restrict the\ncollections with `nookdb:scope` or by attaching `allow` / `deny` entries.\n\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-verify-references`\n- `allow-undo-state`\n- `allow-watch-commits`\n- `allow-unwatch-commits`\n- `allow-migrate-status`\n- `allow-migrate-plan`\n- `allow-migrate-list-applied`\n- `allow-migrate-list-pending`\n- `allow-list-collection-names`\n- `allow-find`\n- `allow-find-one`\n- `allow-count`\n- `allow-explain`\n- `allow-search`\n- `allow-explain-search`\n- `allow-aggregate`\n- `allow-explain-aggregate`\n- `allow-live`\n- `allow-live-cancel`\n- `allow-change-log-read`\n- `allow-insert`\n- `allow-insert-many`\n- `allow-delete-many`\n- `allow-update`\n- `allow-upsert`\n- `allow-begin-tx`\n- `allow-commit-tx`\n- `allow-rollback-tx`\n- `allow-tx-insert`\n- `allow-tx-insert-many`\n- `allow-tx-find`\n- `allow-tx-find-one`\n- `allow-tx-count`\n- `allow-tx-search`\n- `allow-tx-aggregate`\n- `allow-tx-delete-many`\n- `allow-tx-update`\n- `allow-tx-upsert`\n- `allow-tx-record-migration`\n- `allow-migrate-run`\n- `allow-undo`\n- `allow-redo`\n- `allow-clear-undo`",
+          "type": "string",
+          "const": "default",
+          "markdownDescription": "Reads and writes every collection: queries, live queries, inserts, updates,\ndeletes, transactions, migrations, the change log and undo. Backup and\nrestore, which take file paths from the webview, are not included: add\n`nookdb:allow-backup` / `nookdb:allow-restore` to opt in. Restrict the\ncollections with `nookdb:scope` or by attaching `allow` / `deny` entries.\n\n#### This default permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-verify-references`\n- `allow-undo-state`\n- `allow-watch-commits`\n- `allow-unwatch-commits`\n- `allow-migrate-status`\n- `allow-migrate-plan`\n- `allow-migrate-list-applied`\n- `allow-migrate-list-pending`\n- `allow-list-collection-names`\n- `allow-find`\n- `allow-find-one`\n- `allow-count`\n- `allow-explain`\n- `allow-search`\n- `allow-explain-search`\n- `allow-aggregate`\n- `allow-explain-aggregate`\n- `allow-live`\n- `allow-live-cancel`\n- `allow-change-log-read`\n- `allow-insert`\n- `allow-insert-many`\n- `allow-delete-many`\n- `allow-update`\n- `allow-upsert`\n- `allow-begin-tx`\n- `allow-commit-tx`\n- `allow-rollback-tx`\n- `allow-tx-insert`\n- `allow-tx-insert-many`\n- `allow-tx-find`\n- `allow-tx-find-one`\n- `allow-tx-count`\n- `allow-tx-search`\n- `allow-tx-aggregate`\n- `allow-tx-delete-many`\n- `allow-tx-update`\n- `allow-tx-upsert`\n- `allow-tx-record-migration`\n- `allow-migrate-run`\n- `allow-undo`\n- `allow-redo`\n- `allow-clear-undo`"
+        },
+        {
+          "description": "Connects and reads: queries, live queries, search, aggregations, explain,\nthe change log and the undo state. Every write, transaction, migration run,\nundo / redo, backup and restore is refused. A window with this set can\nconnect with a `migrations` list only when none of them is pending.\n\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-verify-references`\n- `allow-undo-state`\n- `allow-watch-commits`\n- `allow-unwatch-commits`\n- `allow-migrate-status`\n- `allow-migrate-plan`\n- `allow-migrate-list-applied`\n- `allow-migrate-list-pending`\n- `allow-list-collection-names`\n- `allow-find`\n- `allow-find-one`\n- `allow-count`\n- `allow-explain`\n- `allow-search`\n- `allow-explain-search`\n- `allow-aggregate`\n- `allow-explain-aggregate`\n- `allow-live`\n- `allow-live-cancel`\n- `allow-change-log-read`",
+          "type": "string",
+          "const": "read-only",
+          "markdownDescription": "Connects and reads: queries, live queries, search, aggregations, explain,\nthe change log and the undo state. Every write, transaction, migration run,\nundo / redo, backup and restore is refused. A window with this set can\nconnect with a `migrations` list only when none of them is pending.\n\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-verify-references`\n- `allow-undo-state`\n- `allow-watch-commits`\n- `allow-unwatch-commits`\n- `allow-migrate-status`\n- `allow-migrate-plan`\n- `allow-migrate-list-applied`\n- `allow-migrate-list-pending`\n- `allow-list-collection-names`\n- `allow-find`\n- `allow-find-one`\n- `allow-count`\n- `allow-explain`\n- `allow-search`\n- `allow-explain-search`\n- `allow-aggregate`\n- `allow-explain-aggregate`\n- `allow-live`\n- `allow-live-cancel`\n- `allow-change-log-read`"
+        },
+        {
+          "description": "Everything in `read-only`, plus inserts, updates, deletes, transactions,\nmigrations, undo and redo. The same as `default`.\n\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-verify-references`\n- `allow-undo-state`\n- `allow-watch-commits`\n- `allow-unwatch-commits`\n- `allow-migrate-status`\n- `allow-migrate-plan`\n- `allow-migrate-list-applied`\n- `allow-migrate-list-pending`\n- `allow-list-collection-names`\n- `allow-find`\n- `allow-find-one`\n- `allow-count`\n- `allow-explain`\n- `allow-search`\n- `allow-explain-search`\n- `allow-aggregate`\n- `allow-explain-aggregate`\n- `allow-live`\n- `allow-live-cancel`\n- `allow-change-log-read`\n- `allow-insert`\n- `allow-insert-many`\n- `allow-delete-many`\n- `allow-update`\n- `allow-upsert`\n- `allow-begin-tx`\n- `allow-commit-tx`\n- `allow-rollback-tx`\n- `allow-tx-insert`\n- `allow-tx-insert-many`\n- `allow-tx-find`\n- `allow-tx-find-one`\n- `allow-tx-count`\n- `allow-tx-search`\n- `allow-tx-aggregate`\n- `allow-tx-delete-many`\n- `allow-tx-update`\n- `allow-tx-upsert`\n- `allow-tx-record-migration`\n- `allow-migrate-run`\n- `allow-undo`\n- `allow-redo`\n- `allow-clear-undo`",
+          "type": "string",
+          "const": "read-write",
+          "markdownDescription": "Everything in `read-only`, plus inserts, updates, deletes, transactions,\nmigrations, undo and redo. The same as `default`.\n\n#### This permission set includes:\n\n- `allow-open`\n- `allow-close`\n- `allow-verify-references`\n- `allow-undo-state`\n- `allow-watch-commits`\n- `allow-unwatch-commits`\n- `allow-migrate-status`\n- `allow-migrate-plan`\n- `allow-migrate-list-applied`\n- `allow-migrate-list-pending`\n- `allow-list-collection-names`\n- `allow-find`\n- `allow-find-one`\n- `allow-count`\n- `allow-explain`\n- `allow-search`\n- `allow-explain-search`\n- `allow-aggregate`\n- `allow-explain-aggregate`\n- `allow-live`\n- `allow-live-cancel`\n- `allow-change-log-read`\n- `allow-insert`\n- `allow-insert-many`\n- `allow-delete-many`\n- `allow-update`\n- `allow-upsert`\n- `allow-begin-tx`\n- `allow-commit-tx`\n- `allow-rollback-tx`\n- `allow-tx-insert`\n- `allow-tx-insert-many`\n- `allow-tx-find`\n- `allow-tx-find-one`\n- `allow-tx-count`\n- `allow-tx-search`\n- `allow-tx-aggregate`\n- `allow-tx-delete-many`\n- `allow-tx-update`\n- `allow-tx-upsert`\n- `allow-tx-record-migration`\n- `allow-migrate-run`\n- `allow-undo`\n- `allow-redo`\n- `allow-clear-undo`"
+        },
+        {
+          "description": "`db.backup(path)` and `db.restore(path)`. Both take a file path from the\nwebview (a relative path is resolved against the app data directory) and\nreach every collection, so they are refused while the collection scope is\nrestricted.\n\n#### This permission set includes:\n\n- `allow-backup`\n- `allow-restore`",
+          "type": "string",
+          "const": "backup-restore",
+          "markdownDescription": "`db.backup(path)` and `db.restore(path)`. Both take a file path from the\nwebview (a relative path is resolved against the app data directory) and\nreach every collection, so they are refused while the collection scope is\nrestricted.\n\n#### This permission set includes:\n\n- `allow-backup`\n- `allow-restore`"
+        },
+        {
+          "description": "Grants no command. Use it to set the collection scope for every nookdb\ncommand: `{ \"identifier\": \"nookdb:scope\", \"allow\": [{ \"collection\": \"todos\" }] }`.\n",
+          "type": "string",
+          "const": "scope",
+          "markdownDescription": "Grants no command. Use it to set the collection scope for every nookdb\ncommand: `{ \"identifier\": \"nookdb:scope\", \"allow\": [{ \"collection\": \"todos\" }] }`.\n"
+        }
+      ]
+    }
+  }
+}

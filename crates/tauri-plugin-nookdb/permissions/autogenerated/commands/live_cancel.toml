@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-live-cancel"
+description = "Enables the live_cancel command without any pre-configured scope."
+commands.allow = ["live_cancel"]
+
+[[permission]]
+identifier = "deny-live-cancel"
+description = "Denies the live_cancel command without any pre-configured scope."
+commands.deny = ["live_cancel"]

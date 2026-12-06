@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window reads and writes the todo database.",
+  "windows": ["main"],
+  "permissions": ["core:default", "nookdb:default"]
+}

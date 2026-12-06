@@ -40,6 +40,7 @@ export default defineConfig({
             { label: 'CLI', link: '/guides/cli/' },
             { label: 'MCP server', link: '/guides/mcp/' },
             { label: 'Electron bridge', link: '/guides/electron-bridge/' },
+            { label: 'Tauri', link: '/guides/tauri/' },
             { label: 'Backup / restore', link: '/guides/backup-restore/' },
             { label: 'Testing your app', link: '/guides/testing/' },
             { label: 'Migrating from sehawq.db v5', link: '/guides/migrating-from-sehawq-v5/' },

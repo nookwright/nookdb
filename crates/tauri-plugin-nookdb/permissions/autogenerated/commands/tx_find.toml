@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-tx-find"
+description = "Enables the tx_find command without any pre-configured scope."
+commands.allow = ["tx_find"]
+
+[[permission]]
+identifier = "deny-tx-find"
+description = "Denies the tx_find command without any pre-configured scope."
+commands.deny = ["tx_find"]

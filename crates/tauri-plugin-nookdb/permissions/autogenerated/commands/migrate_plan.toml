@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-migrate-plan"
+description = "Enables the migrate_plan command without any pre-configured scope."
+commands.allow = ["migrate_plan"]
+
+[[permission]]
+identifier = "deny-migrate-plan"
+description = "Denies the migrate_plan command without any pre-configured scope."
+commands.deny = ["migrate_plan"]

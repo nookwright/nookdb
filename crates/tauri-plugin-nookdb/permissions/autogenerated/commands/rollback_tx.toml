@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-rollback-tx"
+description = "Enables the rollback_tx command without any pre-configured scope."
+commands.allow = ["rollback_tx"]
+
+[[permission]]
+identifier = "deny-rollback-tx"
+description = "Denies the rollback_tx command without any pre-configured scope."
+commands.deny = ["rollback_tx"]

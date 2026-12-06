@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-commit-tx"
+description = "Enables the commit_tx command without any pre-configured scope."
+commands.allow = ["commit_tx"]
+
+[[permission]]
+identifier = "deny-commit-tx"
+description = "Denies the commit_tx command without any pre-configured scope."
+commands.deny = ["commit_tx"]

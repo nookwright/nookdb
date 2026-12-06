@@ -4,6 +4,13 @@ members = [
     "crates/nookdb-core",
     "crates/nookdb-napi",
 ]
+# The Tauri plugin and the Tauri example are their own workspaces: Tauri's
+# dependency tree (and, for the example, the system WebView libraries) stays
+# out of the core build and test jobs.
+exclude = [
+    "crates/tauri-plugin-nookdb",
+    "examples/tauri-todo/src-tauri",
+]
 
 [workspace.package]
 version = "1.1.0"

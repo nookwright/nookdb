@@ -130,6 +130,25 @@ This needs an ESM project (`"type": "module"` in `package.json`) and a window cr
 
 The wire protocol is structured-clone over `MessageChannel`. A schema handshake rejects mismatched schemas on connect; per-renderer subscriptions clean up on disconnect.
 
+## …or in a Tauri app
+
+Tauri 2 apps use the `tauri-plugin-nookdb` crate, which runs the Rust core in the app process, and `@nookdb/tauri` in the webview. The API is the same:
+
+```rust title="src-tauri/src/main.rs"
+tauri::Builder::default()
+    .plugin(tauri_plugin_nookdb::Builder::new().path("app.db").build())
+```
+
+```ts title="src/main.ts"
+import { connectNook } from '@nookdb/tauri';
+import { schema } from './schema'; // built with `s` from 'nookdb/schema'
+
+const db = await connectNook({ schema });
+const admins = await db.users.find({ role: 'admin' });
+```
+
+Grant `nookdb:default` in the window's capability. The [Tauri guide](/guides/tauri/) covers permissions, collection scopes and migrations.
+
 ## Errors are typed
 
 nookdb errors aren't string-matched — they're a discriminated `NookError` hierarchy you can `instanceof`-narrow on. The Rust core is the authoritative validator; the TS layer turns each failure into the matching subclass:

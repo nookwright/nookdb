@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-tx-insert-many"
+description = "Enables the tx_insert_many command without any pre-configured scope."
+commands.allow = ["tx_insert_many"]
+
+[[permission]]
+identifier = "deny-tx-insert-many"
+description = "Denies the tx_insert_many command without any pre-configured scope."
+commands.deny = ["tx_insert_many"]

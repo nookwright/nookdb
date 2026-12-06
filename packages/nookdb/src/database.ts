@@ -45,6 +45,7 @@ import {
   HISTORY_MEMBER_NAMES,
   makeHistoryMembers,
   registerCommitWatch,
+  type HistoryBackend,
   type HistoryMembers,
 } from './changes.js';
 import { nativeHistoryBackend, type HistoryNative } from './history-native.js';
@@ -661,14 +662,20 @@ export async function runMigrations<TSchema extends SchemaShape>(
  * `try/catch → mapNativeError` pattern as {@link Database.close}.
  * `migrationVersions` are the versions of the `migrations` passed to
  * `open`, reported as pending by `migrateStatus` until applied.
+ * `historyBackend` replaces the change log / undo backend built from the
+ * native binding (a native implementation whose calls are all
+ * asynchronous, such as the Tauri client, supplies its own).
  */
 export function makeSchemaDatabase<TSchema extends SchemaShape>(
   native: NativeSchemaDatabase,
   schema: TSchema,
   migrationVersions: readonly number[] = [],
+  historyBackend?: HistoryBackend,
 ): SchemaDatabase<TSchema> {
   const registered = [...migrationVersions].sort((a, b) => a - b);
-  const backend = nativeHistoryBackend(native as NativeSchemaDatabase & Partial<HistoryNative>);
+  const backend =
+    historyBackend ??
+    nativeHistoryBackend(native as NativeSchemaDatabase & Partial<HistoryNative>);
   const history = makeHistoryMembers<TSchema>(backend);
   const handle: Record<string, unknown> = {
     close(): void {

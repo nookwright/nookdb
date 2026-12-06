@@ -1,0 +1,51 @@
+[package]
+name = "tauri-plugin-nookdb"
+version = "1.1.0"
+authors = ["Nook contributors"]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/nookwright/nookdb"
+homepage = "https://nookdb.pages.dev/guides/tauri/"
+rust-version = "1.78"
+description = "Tauri 2 plugin for nookdb: a schema-first, reactive, local-first database, driven from the webview with @nookdb/tauri."
+keywords = ["tauri", "tauri-plugin", "database", "reactive", "local-first"]
+categories = ["database", "gui"]
+readme = "README.md"
+# Required by `tauri-plugin`'s build script: the plugin's permissions are
+# exported to the app through the `links` metadata.
+links = "tauri-plugin-nookdb"
+exclude = ["/tests"]
+
+# Standalone workspace: Tauri pulls in a large dependency tree (and webkit2gtk
+# on Linux for the apps that use it), so this crate stays out of the root
+# workspace and its fast gate. It has its own CI job.
+[workspace]
+
+[dependencies]
+nookdb-core = { version = "1.1.0", path = "../nookdb-core" }
+# No default features: the plugin is generic over the Tauri runtime, so it
+# does not need the WebView runtime itself (the app enables it).
+tauri = { version = "2.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+tauri-plugin = { version = "2.6", features = ["build"] }
+schemars = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_imports = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+missing_docs_in_private_items = "allow"
+module_name_repetitions = "allow"
+
+# redb runs every test's storage; unoptimised it dominates the test time.
+[profile.dev.package.redb]
+opt-level = 3

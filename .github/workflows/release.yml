@@ -137,7 +137,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
-          for dir in crates/nookdb-napi packages/nookdb packages/react packages/vue packages/svelte packages/solid packages/electron packages/mcp packages/cli; do
+          for dir in crates/nookdb-napi packages/nookdb packages/react packages/vue packages/svelte packages/solid packages/electron packages/tauri packages/mcp packages/cli; do
             echo "--- $dir ---"
             if [ "$DRY_RUN" = "true" ]; then
               ( cd "$dir" && npm pack --dry-run )
@@ -147,7 +147,7 @@ jobs:
           done
 
   publish-crates:
-    name: Publish nookdb-core to crates.io
+    name: Publish nookdb-core and tauri-plugin-nookdb to crates.io
     needs: publish-dispatcher-and-main
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -166,6 +166,23 @@ jobs:
             cargo publish -p nookdb-core --dry-run
           else
             cargo publish -p nookdb-core
+          fi
+      # tauri-plugin-nookdb is its own workspace (excluded from the root one)
+      # and depends on the nookdb-core version published just above; cargo
+      # publish waits until that version is in the crates.io index. A dry run
+      # cannot resolve an unpublished nookdb-core, so it checks the packaged
+      # file list (permissions included) instead.
+      - name: cargo publish tauri-plugin-nookdb (dry-run when requested)
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          manifest=crates/tauri-plugin-nookdb/Cargo.toml
+          if [ "$DRY_RUN" = "true" ]; then
+            cargo package --manifest-path "$manifest" --list
+          else
+            cargo publish --manifest-path "$manifest"
           fi
 
   github-release:

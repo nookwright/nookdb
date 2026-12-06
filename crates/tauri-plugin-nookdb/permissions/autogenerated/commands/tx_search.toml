@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-tx-search"
+description = "Enables the tx_search command without any pre-configured scope."
+commands.allow = ["tx_search"]
+
+[[permission]]
+identifier = "deny-tx-search"
+description = "Denies the tx_search command without any pre-configured scope."
+commands.deny = ["tx_search"]

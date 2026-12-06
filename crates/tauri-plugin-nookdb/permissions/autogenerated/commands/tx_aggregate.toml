@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-tx-aggregate"
+description = "Enables the tx_aggregate command without any pre-configured scope."
+commands.allow = ["tx_aggregate"]
+
+[[permission]]
+identifier = "deny-tx-aggregate"
+description = "Denies the tx_aggregate command without any pre-configured scope."
+commands.deny = ["tx_aggregate"]

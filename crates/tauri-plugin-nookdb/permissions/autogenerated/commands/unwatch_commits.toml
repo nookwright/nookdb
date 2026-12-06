@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-unwatch-commits"
+description = "Enables the unwatch_commits command without any pre-configured scope."
+commands.allow = ["unwatch_commits"]
+
+[[permission]]
+identifier = "deny-unwatch-commits"
+description = "Denies the unwatch_commits command without any pre-configured scope."
+commands.deny = ["unwatch_commits"]

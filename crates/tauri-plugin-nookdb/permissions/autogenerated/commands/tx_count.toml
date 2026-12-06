@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-tx-count"
+description = "Enables the tx_count command without any pre-configured scope."
+commands.allow = ["tx_count"]
+
+[[permission]]
+identifier = "deny-tx-count"
+description = "Denies the tx_count command without any pre-configured scope."
+commands.deny = ["tx_count"]

@@ -360,6 +360,8 @@ In the renderer, `transaction` rejects with `NookTransactionError` when the host
 ## Other packages
 
 - `@nookdb/electron/main` (`openHost`, the `Authorizer` type), `@nookdb/electron/preload` (`exposeNookBridge`), `@nookdb/electron/renderer` (`connectNook`, `NookForbiddenError`, the `RemoteDatabase` type with [`transaction`](/guides/electron-bridge/#renderer-transactions)), `@nookdb/electron/utility` ([`openUtilityHost`](/guides/electron-bridge/#main-process-or-utility-process), which runs the host in an Electron utility process) — the [multi-process bridge](/guides/electron-bridge/).
+- `@nookdb/tauri` (`connectNook`, `NookForbiddenError`, the `TauriDatabase`, `ConnectNookOptions`, `ChangeLogOptions` and `UndoOptions` types) — nookdb in a [Tauri 2 webview](/guides/tauri/), over the `tauri-plugin-nookdb` crate. `connectNook({ schema, migrations?, changeLog?, undo? })` resolves to the same handle as `open()`; `close()` closes the connection, not the database.
+- `nookdb/adapter` (`makeSchemaDatabase`, `runMigrations`, `validateMigrations`, the `NativeSchemaDatabase` type) — builds the typed handle over a native implementation other than the Node binding. Runtime packages use it; applications do not need it.
 - `@nookdb/react` — the `useLive` and [`useUndo`](/guides/change-log-undo/#undo-buttons) hooks.
 - `@nookdb/vue` — the [`useLive` composable](/guides/vue/) and `useUndo`.
 - `@nookdb/svelte` — the [`liveStore` store](/guides/svelte/) and `undoStore`.

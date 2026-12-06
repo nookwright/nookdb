@@ -1,0 +1,60 @@
+{
+  "name": "@nookdb/tauri",
+  "version": "1.1.0",
+  "description": "Tauri 2 client for nookdb: the typed database handle, live queries and transactions in the webview, over tauri-plugin-nookdb.",
+  "homepage": "https://nookdb.pages.dev/guides/tauri/",
+  "keywords": [
+    "nookdb",
+    "tauri",
+    "database",
+    "local-first",
+    "reactive"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nookwright/nookdb.git",
+    "directory": "packages/tauri"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/.tsbuildinfo",
+    "src",
+    "!src/**/__tests__",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src --max-warnings=0"
+  },
+  "engines": {
+    "node": ">= 22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "peerDependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "nookdb": "^2.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "nookdb": "workspace:*",
+    "typescript": "^5.4.0",
+    "vitest": "^1.5.0"
+  }
+}

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-tx-record-migration"
+description = "Enables the tx_record_migration command without any pre-configured scope."
+commands.allow = ["tx_record_migration"]
+
+[[permission]]
+identifier = "deny-tx-record-migration"
+description = "Denies the tx_record_migration command without any pre-configured scope."
+commands.deny = ["tx_record_migration"]
