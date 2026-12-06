@@ -46,6 +46,7 @@
   },
   "dependencies": {
     "@nookdb/mcp": "workspace:*",
+    "@nookdb/studio": "workspace:*",
     "commander": "^12.1.0",
     "kleur": "^4.1.5",
     "nookdb": "workspace:*"

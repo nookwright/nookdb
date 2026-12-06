@@ -39,6 +39,7 @@ export default defineConfig({
             { label: 'Change log and undo', link: '/guides/change-log-undo/' },
             { label: 'CLI', link: '/guides/cli/' },
             { label: 'MCP server', link: '/guides/mcp/' },
+            { label: 'Studio', link: '/guides/studio/' },
             { label: 'Electron bridge', link: '/guides/electron-bridge/' },
             { label: 'Tauri', link: '/guides/tauri/' },
             { label: 'Backup / restore', link: '/guides/backup-restore/' },

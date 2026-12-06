@@ -189,6 +189,15 @@ function electronChannelFactory(): () => ElectronChannel {
 }
 
 /**
+ * Key of the non-enumerable `{ db, schema, changeLog }` record on a handle
+ * returned by {@link openHost}, for development tools in the main process
+ * (registered with `Symbol.for`, so they need no import).
+ *
+ * @internal
+ */
+const HOST_INTERNALS: unique symbol = Symbol.for('nookdb.host.internals');
+
+/**
  * Opens the database at `path` in the main process and returns the handle
  * renderers connect to. `':memory:'` opens a new in-memory database instead
  * of a file, which is handy for tests and demos: its data is gone once the
@@ -233,7 +242,7 @@ export async function openHost<TSchema extends SchemaShape>(
     return drop;
   };
 
-  return {
+  const handle: HostHandle = {
     connectPort(port: ElectronMessagePortMain, sender: SenderInfo): void {
       connect(port, sender);
     },
@@ -252,6 +261,16 @@ export async function openHost<TSchema extends SchemaShape>(
       (db as unknown as { close(): void }).close();
     },
   };
+  // For development tools running in the same process (nookdb Studio uses it
+  // to run explain and to learn the schema). Not part of the public API.
+  Object.defineProperty(handle, HOST_INTERNALS, {
+    value: {
+      db,
+      schema: options.schema,
+      changeLog: options.changeLog !== undefined && options.changeLog !== false,
+    },
+  });
+  return handle;
 }
 
 // Re-exports for @nookdb/electron/main consumers.

@@ -137,7 +137,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
-          for dir in crates/nookdb-napi packages/nookdb packages/react packages/vue packages/svelte packages/solid packages/electron packages/tauri packages/mcp packages/cli; do
+          for dir in crates/nookdb-napi packages/nookdb packages/react packages/vue packages/svelte packages/solid packages/electron packages/tauri packages/mcp packages/studio packages/cli; do
             echo "--- $dir ---"
             if [ "$DRY_RUN" = "true" ]; then
               ( cd "$dir" && npm pack --dry-run )

@@ -117,6 +117,23 @@ Options:
 
 The command prints nothing on stdout, which carries the protocol, and returns when the client disconnects. MCP clients normally start it themselves, e.g. `"command": "nookdb", "args": ["mcp", "/path/to/app.db"]`.
 
+### `nookdb studio <db> --schema <module>`
+
+Opens a database file in nookdb Studio, a development tool in your browser for browsing, filtering, editing and explaining queries. It serves Studio on `127.0.0.1` with a random per-session token in the URL, read-only unless you pass `--write`, and runs until Ctrl+C. See [Studio](/guides/studio/) for the screens, the attached Electron mode and the security notes.
+
+```bash
+nookdb studio ./app.db --schema ./schema.mjs
+```
+
+Options:
+- `--schema <module>` — required; a module exporting `schema` (named or on its default export).
+- `--write` — allow inserting, editing and deleting documents.
+- `--change-log` — open with the change log on; use it when your app records one, so Studio shows the history and its own edits are logged.
+- `--port <n>` — port on 127.0.0.1 (default: a free port).
+- `--no-open` — print the URL without opening a browser.
+
+The file must not be open in another process, and while Studio runs your app cannot open it either.
+
 ### `nookdb export <db> --collection <name>`
 
 Writes the documents of one collection as JSON, JSON Lines or CSV, to stdout or to a file.

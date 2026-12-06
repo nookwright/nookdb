@@ -1,0 +1,87 @@
+{
+  "name": "@nookdb/studio",
+  "version": "1.1.0",
+  "description": "nookdb Studio — a development tool to browse, query, explain and watch a nookdb database, from the CLI or next to a running Electron app.",
+  "homepage": "https://github.com/nookwright/nookdb/tree/main/packages/studio#readme",
+  "keywords": [
+    "nookdb",
+    "studio",
+    "database",
+    "devtools",
+    "electron",
+    "local-first"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nookwright/nookdb.git",
+    "directory": "packages/studio"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./source": {
+      "types": "./dist/source/index.d.ts",
+      "import": "./dist/source/index.js"
+    },
+    "./electron": {
+      "types": "./dist/electron/index.d.ts",
+      "import": "./dist/electron/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/.tsbuildinfo",
+    "!dist/__tests__",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && vite build && vite build -c vite.preload.config.ts",
+    "lint": "eslint src --max-warnings 0",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.ui.json"
+  },
+  "dependencies": {
+    "nookdb": "workspace:*"
+  },
+  "peerDependencies": {
+    "@nookdb/electron": "^2.0.0",
+    "electron": ">=28"
+  },
+  "peerDependenciesMeta": {
+    "@nookdb/electron": {
+      "optional": true
+    },
+    "electron": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@fontsource/architects-daughter": "^5.3.0",
+    "@fontsource/big-shoulders-display": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@nookdb/electron": "workspace:*",
+    "@types/node": "^20.12.0",
+    "electron": "^30.0.0",
+    "jsdom": "^24.1.0",
+    "preact": "^10.29.0",
+    "typescript": "^5.4.0",
+    "vite": "^5.4.0",
+    "vitest": "^1.5.0"
+  },
+  "engines": {
+    "node": ">= 22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

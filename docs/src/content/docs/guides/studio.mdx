@@ -1,0 +1,147 @@
+---
+title: Studio
+description: Browse, filter, edit and explain a nookdb database while you build your app, from the CLI or from a window next to your running Electron app.
+---
+
+`@nookdb/studio` is a development tool for looking inside a nookdb database while you build your app. It lists your collections with live counts, shows documents in a table you can filter, sort and page through, opens a document as JSON and checks your edits against the schema, follows changes as they happen, explains how a query runs and which index it uses, and shows the schema as nookdb sees it.
+
+Studio is **opened from outside your app**. It is not an admin panel you embed in the product, and it never ships to your users:
+
+- **Offline:** `nookdb studio ./app.db --schema ./schema.mjs` opens a database file that no app has open and serves Studio in your browser, on your machine only.
+- **Attached:** `openStudio(host)` from `@nookdb/studio/electron` opens Studio in its own window next to your running Electron app, connected to the database the app already has open. You call it in development only.
+
+Both modes are **read-only unless you ask for write access**.
+
+> Screenshot: the Documents tab at 1280 × 800. On the left, the collections `notes 160`, `todos 3` and `users 48`, with an `fts` tag on the searchable ones. On top, chips reading `offline · file`, `change log` and a red `write`. The table shows `users` with typed columns (`role` as enum tags, `age` right-aligned, dates shortened) under a filter box holding `{ "role": "admin" }`.
+
+## Offline: from the CLI
+
+```bash
+npm install -D @nookdb/cli
+npx nookdb studio ./app.db --schema ./schema.mjs
+```
+
+```text
+nookdb studio · ./app.db · read-only
+
+  http://127.0.0.1:53817/k3C6b1…Q9w/
+
+Only this machine can connect, and only with this URL (it changes on every start).
+The database stays open, and locked, until you stop Studio: press Ctrl+C.
+```
+
+Your browser opens on that URL. Stop Studio with Ctrl+C; the file is closed and your app can open it again.
+
+| Option              | Description                                                                                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<db>`              | An existing database file. A missing file is an error (it is never created), and `:memory:` is refused.                                                                                                 |
+| `--schema <module>` | Required. A module exporting `schema`, the object your app passes to `open(path, { schema })`, as a named export or on its default export. The same module works for `nookdb mcp` and `nookdb migrate`. |
+| `--write`           | Allow inserting, editing and deleting documents.                                                                                                                                                        |
+| `--change-log`      | Open with the change log on. Use it when your app opens the database with `changeLog: true`: Studio then shows the recorded history, and its own edits are recorded too.                                |
+| `--port <n>`        | Port on 127.0.0.1. Default: a free port chosen by the system.                                                                                                                                           |
+| `--no-open`         | Print the URL without opening a browser.                                                                                                                                                                |
+
+A nookdb file can be open in one process at a time. If your app has it open, Studio stops with an "in use" error: quit the app, or use the attached mode below.
+
+**About `--change-log`.** When your app records a change log and Studio writes to the file without one (`--write` without `--change-log`), the log can no longer tell what happened in between, and your app drops the retained history the next time it opens the file. Pass `--change-log` with `--write` whenever your app uses the change log. Reading is always safe.
+
+## Attached: next to your Electron app
+
+In the Electron main process, after `openHost`:
+
+```ts
+import { app } from 'electron';
+import { allowCollections, openHost } from '@nookdb/electron/main';
+import { openStudio, withStudio } from '@nookdb/studio/electron';
+import { schema } from '../shared/schema';
+
+const authorizer = allowCollections(['todos']);
+
+app.whenReady().then(async () => {
+  const host = await openHost(dbPath, {
+    schema,
+    // Studio's window talks to the host like any renderer; withStudio lets
+    // it through and passes every other window to your authorizer.
+    authorizer: app.isPackaged ? authorizer : withStudio(authorizer),
+  });
+  // ... create your windows and host.attach(win) as usual ...
+
+  if (!app.isPackaged) openStudio(host); // development only
+});
+```
+
+`openStudio` opens a separate `BrowserWindow` (1280 × 800, sandboxed, context-isolated, no navigation or pop-ups) and attaches it to the host, so Studio reads through the same bridge as your renderers. Changes your app makes appear in Studio as they commit: the table refreshes through live queries, and the sidebar counts update.
+
+| Option            | Description                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `write`           | Allow edits from Studio. Default `false`.                                                                     |
+| `schema`          | The schema the host was opened with. Read from the host when it comes from `openHost`; pass it otherwise.     |
+| `title`           | Text after "nookdb studio" in the top bar. Default `app.getName()`.                                           |
+| `width`, `height` | Window size. Default 1280 × 800.                                                                              |
+| `allowPackaged`   | Default `false`: `openStudio` throws in a packaged app, so a forgotten call cannot ship Studio to your users. |
+
+It returns `{ window, webContentsId, close() }`. Closing the window disconnects it from the host; your app keeps running.
+
+**`withStudio(authorizer)`** wraps your authorizer: requests from a Studio window are allowed (reads always, writes only when that window was opened with `write: true`), and every other request goes to your authorizer unchanged. Without it, Studio is held to your app's rules, which is what you want in production and rarely what you want while debugging. Keep it behind `!app.isPackaged` too, as above.
+
+With the ES module form of an Electron main script, start your code from `app.whenReady().then(...)` rather than a top-level `await app.whenReady()`: Electron fires `ready` only after the main module has finished evaluating.
+
+## The screens
+
+Press `?` in Studio for the full list of keys. Everything works without the mouse.
+
+**Collections.** The sidebar lists every collection in the schema with its document count, kept current. `Shift+J` / `Shift+K` move to the next or previous one.
+
+**Documents** (`1`). A table of the collection with one column per schema field, typed: enum values as tags, booleans as ✓ / ✗, dates shortened, refs as links that open the referenced document. Type a filter in the filter box (`/` focuses it) as JSON, with the same syntax as `find`:
+
+```json
+{ "role": { "$in": ["admin", "editor"] }, "age": { "$gte": 18 } }
+```
+
+Studio checks it as you type and says what is wrong before running it: invalid JSON, an unknown field, an unknown operator, or an operand of the wrong type (`$in` needs an array, `$contains` works on array fields only). Click a column header to sort by it, Shift+click to add a second sort key. `[` and `]` page, `j` / `k` move through rows and `Enter` opens one. For collections with `.searchable()` fields, a search box (`s`) runs a full-text search with the usual query syntax (`local first`, `nook*`, `"exact phrase"`, `-draft`), ranked best first.
+
+> Screenshot: the table right after the app inserted a document. The new row at the bottom is briefly highlighted in pencil red, the `todos` count in the sidebar has gone from 3 to 4 and bumped, and the status bar reads `INSERT todos 01a2… just now`.
+
+**Document.** Opens on the right as formatted JSON in schema field order. With write access you can edit it: Studio validates the text against the collection's schema (the same Standard Schema validator that `insert` uses) on every keystroke and lists each problem with its path, and `Save` (`Ctrl+S`) is enabled only when the document is valid. `n` starts a new document from a template of the collection's fields. `Delete` asks for a second click. Read-only Studio shows the document and says how to get write access.
+
+**Explain** (`2`). How the table's current filter and sort run: the index used and how (`id lookup`, `equality lookup`, `lookup of each value`, `range scan`, `prefix scan`, `read in index order`), or a full scan, with how many documents were examined and returned, whether the order came from the index and whether a filter ran on top. For a full scan with a filter, Studio suggests the `.index(...)` that would turn it into a lookup. With a search, the panel shows each search clause, the terms it read and how many documents matched. The collection's indexes are listed alongside, with the one in use circled. An aggregate box runs `aggregate(spec)` and shows the rows together with `explainAggregate`, including whether the result came from the index alone.
+
+> Screenshot: the Explain tab for `{ "stars": { "$gte": 100 } }` on `notes`. A hand-drawn red ellipse circles the word STARS under "index", with "range scan" next to it, above four boxes: examined 26, returned 26, sorted by index no, residual filter no. On the right, the index list with `stars` circled and marked "used".
+
+**Schema** (`3`). Every field with its type, whether it is optional or nullable, its rules (`min 1`, `int`, `email`, a regex, enum values), whether it is indexed or searchable, where a ref points and what happens on delete, plus the collection's indexes, the collections that reference it, and the fields the database fills in (`.timestamps()`).
+
+**Changes** (`4`). A stream of inserts, updates and deletes as they commit, for the current collection or all of them. Expand an entry to see the document before and after, with the changed fields marked. When the database has a change log, entries come from it, with the history that was recorded before Studio opened. Without one, Studio follows the collections with live queries and shows changes from the moment it opened; for very large collections it reports only that the count changed. The chip in the top bar says which source is in use.
+
+## Safety
+
+Studio is a development tool and is built to stay one:
+
+- **Your machine only.** The offline server listens on `127.0.0.1` and nowhere else. Every URL carries a random token of 256 bits, new on every start; a request without it gets a bare `404`, so other local programs and web pages cannot find or use Studio. Requests with a `Host` header other than `127.0.0.1` or `localhost` are refused, which stops DNS rebinding, and API calls must be JSON `POST`s from Studio's own page.
+- **Strict page.** Studio's page loads nothing from the network (fonts and scripts are bundled), runs under a Content Security Policy that allows only its own files, cannot be framed and sends no referrer, so the token does not leak to other sites.
+- **Read-only by default.** Without `--write` or `write: true`, the server and the Electron bridge refuse every write before it reaches the database, whatever the page sends.
+- **Edits are checked.** Writes go through the normal nookdb API, with the schema validation, unique indexes, ref rules and `.timestamps()` your app gets. Studio cannot change a document's id.
+- **Not in your product.** `openStudio` throws in a packaged app unless you pass `allowPackaged: true`, and you keep the call (and `withStudio`) behind `!app.isPackaged`. The offline server can only open a file that no app has open.
+
+Treat the URL like a password while Studio runs: anyone who has it and can reach your machine's loopback interface can read the database, and with `--write`, change it.
+
+## Use as a library
+
+`@nookdb/studio` also exports the pieces the CLI is made of:
+
+```ts
+import { openBrowser, startStudioServer } from '@nookdb/studio';
+import { schema } from './schema.js';
+
+const studio = await startStudioServer({
+  path: './app.db',
+  schema,
+  write: false,
+  changeLog: false,
+});
+console.log(studio.url);
+await openBrowser(studio.url);
+// later
+await studio.close();
+```
+
+`serveStudio(source, options)` serves an existing data source, and `createStudioSource(db, options)` from `@nookdb/studio/source` builds one over an open database or a renderer handle, for tools that want Studio's view of a database without the UI.

@@ -189,4 +189,31 @@ export default [
       '@typescript-eslint/no-unsafe-assignment': 'off',
     },
   },
+  // --- @nookdb/studio (typed lint for the node side and the Preact UI) ---
+  {
+    files: ['packages/studio/src/**/*.{ts,tsx}'],
+    languageOptions: {
+      parser: tsparser,
+      parserOptions: {
+        ecmaVersion: 2022,
+        sourceType: 'module',
+        project: [
+          resolve(__dirname, 'packages/studio/tsconfig.eslint.json'),
+          resolve(__dirname, 'packages/studio/tsconfig.eslint-ui.json'),
+        ],
+        tsconfigRootDir: __dirname,
+        ecmaFeatures: { jsx: true },
+      },
+    },
+    plugins: { '@typescript-eslint': tseslint },
+    rules: { ...sharedTsRules },
+  },
+  {
+    files: ['packages/studio/src/**/__tests__/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-non-null-assertion': 'off',
+    },
+  },
 ];

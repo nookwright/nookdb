@@ -7,6 +7,7 @@ import { registerInspectCommand } from './commands/inspect.js';
 import { registerMcpCommand } from './commands/mcp.js';
 import { registerExportCommand } from './commands/export.js';
 import { registerImportCommand } from './commands/import.js';
+import { registerStudioCommand } from './commands/studio.js';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json') as { version: string };
@@ -54,6 +55,7 @@ export function buildProgram(ctx: ProgramCtx): Command {
   registerMcpCommand(program, ctx);
   registerExportCommand(program, ctx);
   registerImportCommand(program, ctx);
+  registerStudioCommand(program, ctx);
 
   return program;
 }

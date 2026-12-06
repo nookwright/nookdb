@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.ui.json",
+  "include": ["src/ui/**/*", "src/electron/preload.ts", "src/__tests__/**/*.tsx"],
+  "exclude": ["dist", "node_modules"]
+}
