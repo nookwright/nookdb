@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # @nookdb/mcp
 
 [Model Context Protocol](https://modelcontextprotocol.io) server for [`nookdb`](https://www.npmjs.com/package/nookdb). Point an MCP client at a database file and it can list collections, read the schema, and run queries. Read-only by default.

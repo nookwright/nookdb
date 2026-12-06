@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # @nookdb/studio
 
 A development tool for looking inside a [nookdb](https://nookdb.pages.dev) database while you build your app: collections with live counts, a document table with a JSON filter, sort, pagination and full-text search, schema-checked document editing, a change stream, the plan of each query with the index it uses, and the schema as nookdb sees it. Keyboard driven.

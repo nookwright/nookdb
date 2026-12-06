@@ -1,54 +1,440 @@
-/* Minimal Starlight theme tuning.
- *
- * Monochrome variant: Starlight's accent is retuned to a cream tone.
- * Anything beyond accent stays in Starlight's default theme to avoid
- * regressing docs readability. */
+/* nookdb docs theme: the landing page's drawing (public/site.css) carried into
+ * Starlight. Light mode is the blueprint: paper, a faint grid, navy ink and a
+ * red pencil. Dark mode is the same sheet at night: navy paper, cream ink.
+ * Fonts are self-hosted (public/fonts/fonts.css, linked from astro.config.mjs).
+ * Code blocks use the theme in src/styles/nookdb-code-theme.json. */
 
-:root,
-:root[data-theme='dark'] {
-  --sl-color-accent: #f2efea;
-  --sl-color-accent-high: #ffffff;
-  --sl-color-accent-low: rgba(242, 239, 234, 0.12);
-  --sl-color-text-accent: #f2efea;
+/* ── Brand tokens ──────────────────────────────────────── */
+:root {
+  --nook-paper: #f3efe3;
+  --nook-paper-2: #ece6d5;
+  --nook-card: #faf7ee;
+  --nook-ink: #1c3767;
+  --nook-pencil: #bb3b27;
+  --nook-navy-night: #0f1d38;
+  --nook-cream: #e9e4d4;
+
+  --sl-font: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --sl-font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
+  --nook-display: 'Big Shoulders Display', 'Arial Narrow', sans-serif;
+  --nook-hand: 'Architects Daughter', 'Comic Sans MS', cursive;
 }
 
-/* Bridge the docs background tone with the landing's warm near-black. */
-:root[data-theme='dark'] {
-  --sl-color-bg: #0b0a09;
+/* Dark (Starlight's default when no theme is chosen and the OS is dark). */
+:root {
+  --nook-bg: var(--nook-navy-night);
+  --nook-grid: rgba(233, 228, 212, 0.035);
+  --nook-rule: rgba(233, 228, 212, 0.55);
+  --nook-link-line: #f0a08c;
+  --nook-code-bg: #0a1530;
+  --nook-code-border: rgba(233, 228, 212, 0.28);
+  --nook-shadow: rgba(233, 228, 212, 0.22);
+
+  --sl-color-white: #f8f5ec;
+  --sl-color-gray-1: #ece7d8;
+  --sl-color-gray-2: #e2dccb;
+  --sl-color-gray-3: #b7bdcb;
+  --sl-color-gray-4: #8994ab;
+  --sl-color-gray-5: #34497a;
+  --sl-color-gray-6: #172a50;
+  --sl-color-black: var(--nook-bg);
+
+  --sl-color-accent-low: #23396a;
+  --sl-color-accent: #e9e4d4;
+  --sl-color-accent-high: #f8f5ec;
+  --sl-color-text: var(--sl-color-gray-2);
+  --sl-color-text-accent: #f3efe3;
+  --sl-color-text-invert: var(--nook-navy-night);
+  --sl-color-bg: var(--nook-bg);
+  --sl-color-bg-nav: var(--nook-bg);
+  --sl-color-bg-sidebar: var(--nook-bg);
+  --sl-color-bg-inline-code: #1d3562;
+  --sl-color-bg-accent: #e9e4d4;
+  --sl-color-hairline-light: rgba(233, 228, 212, 0.18);
+  --sl-color-hairline: rgba(233, 228, 212, 0.14);
+  --sl-color-hairline-shade: rgba(233, 228, 212, 0.55);
+  --sl-color-backdrop-overlay: rgba(10, 21, 48, 0.72);
+
+  /* Asides: ink, green, amber and pencil red, lifted for the dark sheet. */
+  --nook-note: #aac3ec;
+  --nook-tip: #9fd0a9;
+  --nook-caution: #f0c46e;
+  --nook-danger: #f4a08c;
 }
 
-/* ── Tokens for components embedded in docs pages (ArchitectureDiagramInline
- *    on the architecture overview). Kept minimal: only what those
- *    components actually reach for. */
-:root,
-:root[data-theme='dark'] {
-  /* Surfaces */
-  --bg-elevated: #1f1f24;
-  --bg-code: #0e0e12;
+:root[data-theme='light'] {
+  --nook-bg: var(--nook-paper);
+  --nook-grid: rgba(28, 55, 103, 0.055);
+  --nook-rule: var(--nook-ink);
+  --nook-link-line: var(--nook-pencil);
+  --nook-code-bg: #16294d;
+  --nook-code-border: var(--nook-ink);
+  --nook-shadow: var(--nook-ink);
 
-  /* Text */
-  --text-primary: #f2efea;
-  --text-secondary: rgba(242, 239, 234, 0.65);
-  --text-muted: #8e8a82;
+  --sl-color-white: #13284f;
+  --sl-color-gray-1: #1c3767;
+  --sl-color-gray-2: #1f3a69;
+  --sl-color-gray-3: #3e5480;
+  --sl-color-gray-4: #5d6e8f;
+  --sl-color-gray-5: #c8c5b6;
+  --sl-color-gray-6: var(--nook-paper-2);
+  --sl-color-gray-7: var(--nook-card);
+  --sl-color-black: var(--nook-bg);
 
-  /* Accent (monochrome cream) + mint flow accent */
-  --accent: #f2efea;
-  --accent-hover: #ffffff;
-  --accent-subtle: rgba(242, 239, 234, 0.12);
-  --mint: #a8c97f;
+  --sl-color-accent-low: #dde2ea;
+  --sl-color-accent: var(--nook-ink);
+  --sl-color-accent-high: #13284f;
+  --sl-color-text-accent: var(--nook-ink);
+  --sl-color-text-invert: var(--nook-paper);
+  --sl-color-bg-nav: var(--nook-bg);
+  --sl-color-bg-sidebar: var(--nook-bg);
+  --sl-color-bg-inline-code: var(--nook-paper-2);
+  --sl-color-bg-accent: var(--nook-ink);
+  --sl-color-hairline-light: rgba(28, 55, 103, 0.16);
+  --sl-color-hairline: rgba(28, 55, 103, 0.2);
+  --sl-color-hairline-shade: var(--nook-ink);
+  --sl-color-backdrop-overlay: rgba(28, 55, 103, 0.45);
 
-  /* Borders + lamp glow */
-  --border-default: rgba(255, 255, 255, 0.13);
-  --lamp-glow-color: #f2efea;
+  --nook-note: var(--nook-ink);
+  --nook-tip: #24603a;
+  --nook-caution: #7a5208;
+  --nook-danger: #a3321f;
+}
 
-  /* Type + motion */
-  --font-mono: 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace;
+/* ── Page ──────────────────────────────────────────────── */
+body {
+  background-color: var(--nook-bg);
+  background-image:
+    linear-gradient(var(--nook-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--nook-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+::selection {
+  background: var(--sl-color-text-accent);
+  color: var(--sl-color-text-invert);
+}
+:focus-visible {
+  outline: 2px dashed var(--nook-link-line);
+  outline-offset: 2px;
+}
+
+/* ── Header ────────────────────────────────────────────── */
+header.header {
+  border-bottom: 2px solid var(--nook-rule);
+}
+.sl-menu-button {
+  border-radius: 0;
+  border: 2px solid var(--nook-rule);
+  background: var(--nook-bg);
+  color: var(--sl-color-white);
+  box-shadow: none;
+}
+mobile-starlight-toc nav {
+  border-bottom: 2px solid var(--nook-rule);
+  background: var(--nook-bg);
+}
+mobile-starlight-toc .toggle {
+  border-radius: 0;
+  border: 2px solid var(--nook-rule);
+  background: var(--nook-bg);
+  color: var(--sl-color-white);
+}
+mobile-starlight-toc .dropdown {
+  border-radius: 0;
+  border: 2px solid var(--nook-rule);
+  background: var(--nook-bg);
+}
+.site-title {
+  gap: 0.6rem;
+  color: var(--sl-color-text-accent);
+}
+.site-title img {
+  height: 1.6rem;
+  width: auto;
+}
+.site-title span {
+  font: 900 1.6rem/1 var(--nook-display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sl-color-white);
+}
+site-search button[data-open-modal] {
+  border: 2px solid var(--nook-rule);
+  border-radius: 0;
+  background: transparent;
+  color: var(--sl-color-gray-2);
+}
+site-search button[data-open-modal]:hover {
+  border-color: var(--sl-color-text-accent);
+  color: var(--sl-color-white);
+}
+site-search button[data-open-modal] kbd {
+  border-radius: 0;
+  background: var(--sl-color-bg-inline-code);
+}
+starlight-theme-select select,
+starlight-lang-select select {
+  font-family: var(--sl-font);
+}
+dialog[aria-label] {
+  border-radius: 0;
+}
+
+/* ── Sidebar ───────────────────────────────────────────── */
+.sidebar-pane {
+  border-inline-end: 2px solid var(--sl-color-hairline);
+}
+nav.sidebar .top-level > li > details > summary .group-label .large {
+  font: 600 0.74rem/1.4 var(--sl-font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sl-color-gray-3);
+}
+nav.sidebar a {
+  border-radius: 0;
+}
+nav.sidebar a[aria-current='page'],
+nav.sidebar a[aria-current='page']:hover,
+nav.sidebar a[aria-current='page']:focus {
+  font-weight: 600;
+  background: var(--sl-color-text-accent);
+  color: var(--sl-color-text-invert);
+}
+
+/* ── Table of contents ─────────────────────────────────── */
+starlight-toc h2,
+mobile-starlight-toc .toggle {
+  font-family: var(--sl-font-mono);
+}
+starlight-toc h2 {
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sl-color-gray-3);
+}
+starlight-toc a[aria-current='true'],
+mobile-starlight-toc a[aria-current='true'] {
+  color: var(--sl-color-white);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--nook-link-line);
+}
+
+/* ── Page title and headings ───────────────────────────── */
+h1#_top,
+.sl-markdown-content h2 {
+  font-family: var(--nook-display);
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  line-height: 0.95;
+}
+h1#_top {
+  font-size: clamp(2.6rem, 6vw, 3.6rem);
+}
+.sl-markdown-content h2 {
+  font-size: clamp(2rem, 4.4vw, 2.6rem);
+}
+/* Code in a heading keeps its real spelling. */
+h1#_top code,
+.sl-markdown-content h2 code {
+  font-family: var(--sl-font-mono);
+  font-weight: 600;
+  font-size: 0.72em;
+  text-transform: none;
+}
+.sl-markdown-content h3,
+.sl-markdown-content h4 {
+  font-weight: 600;
+}
+.content-panel + .content-panel {
+  border-top-color: var(--sl-color-hairline);
+}
+
+/* ── Text ──────────────────────────────────────────────── */
+.sl-markdown-content a:not(:where(.not-content *)),
+.sl-markdown-content a:not(:where(.not-content *)) code {
+  color: var(--sl-color-text-accent);
+}
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-decoration-color: var(--nook-link-line);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  color: var(--sl-color-white);
+  text-decoration-thickness: 3px;
+}
+.sl-markdown-content strong {
+  color: var(--sl-color-white);
+  font-weight: 600;
+}
+.sl-markdown-content :not(pre) > code {
+  border-radius: 0;
+  color: var(--sl-color-white);
+}
+.sl-markdown-content blockquote {
+  border-inline-start: 3px solid var(--nook-link-line);
+  color: var(--sl-color-gray-2);
+}
+.sl-markdown-content hr {
+  border-top: 2px solid var(--sl-color-hairline);
+}
+.sl-markdown-content table {
+  border-collapse: collapse;
+}
+.sl-markdown-content th {
+  font: 600 0.78rem/1.4 var(--sl-font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sl-color-white);
+  border-bottom: 2px solid var(--nook-rule);
+}
+.sl-markdown-content td,
+.sl-markdown-content th {
+  border-color: var(--sl-color-hairline);
+}
+
+/* ── Asides ────────────────────────────────────────────── */
+.starlight-aside {
+  border: 2px solid var(--sl-color-asides-border);
+  border-inline-start-width: 6px;
+  color: var(--sl-color-white);
+}
+.starlight-aside--note {
+  --sl-color-asides-border: var(--nook-note);
+  --sl-color-asides-text-accent: var(--nook-note);
+  background-color: color-mix(in srgb, var(--nook-note) 9%, var(--nook-bg));
+}
+:root[data-theme='light'] .starlight-aside--note {
+  background-color: var(--nook-card);
+  box-shadow: 4px 4px 0 var(--nook-shadow);
+}
+.starlight-aside--tip {
+  --sl-color-asides-border: var(--nook-tip);
+  --sl-color-asides-text-accent: var(--nook-tip);
+  background-color: color-mix(in srgb, var(--nook-tip) 9%, var(--nook-bg));
+}
+.starlight-aside--caution {
+  --sl-color-asides-border: var(--nook-caution);
+  --sl-color-asides-text-accent: var(--nook-caution);
+  background-color: color-mix(in srgb, var(--nook-caution) 10%, var(--nook-bg));
+}
+.starlight-aside--danger {
+  --sl-color-asides-border: var(--nook-danger);
+  --sl-color-asides-text-accent: var(--nook-danger);
+  background-color: color-mix(in srgb, var(--nook-danger) 9%, var(--nook-bg));
+}
+.starlight-aside__title {
+  font: 600 0.8rem/1.3 var(--sl-font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.starlight-aside__content a {
+  color: inherit;
+}
+
+/* ── Tabs ──────────────────────────────────────────────── */
+starlight-tabs .tablist-wrapper {
+  border-bottom: 2px solid var(--sl-color-hairline);
+}
+starlight-tabs [role='tablist'] {
+  border-bottom: 0;
+}
+starlight-tabs [role='tab'] {
+  font: 500 0.9rem/1 var(--sl-font-mono);
+  color: var(--sl-color-gray-3);
+  border-bottom: 3px solid transparent;
+}
+starlight-tabs [role='tab'][aria-selected='true'] {
+  color: var(--sl-color-white);
+  font-weight: 600;
+  border-bottom-color: var(--nook-link-line);
+}
+
+/* ── Cards, link cards, badges, steps ──────────────────── */
+.card,
+.sl-link-card {
+  border: 2px solid var(--nook-rule);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--sl-color-gray-7, var(--sl-color-gray-6)) 60%, transparent);
+  box-shadow: 4px 4px 0 var(--nook-shadow);
+}
+.sl-link-card:hover {
+  border-color: var(--nook-link-line);
+  background: var(--sl-color-gray-6);
+}
+.sl-badge {
+  border-radius: 0;
+  font-family: var(--sl-font-mono);
+}
+.sl-steps > li::before {
+  border-radius: 0;
+  font-family: var(--sl-font-mono);
+}
+
+/* ── Previous / next ───────────────────────────────────── */
+.pagination-links a {
+  border: 2px solid var(--nook-rule);
+  border-radius: 0;
+  box-shadow: 4px 4px 0 var(--nook-shadow);
+  background: var(--nook-bg);
+  color: var(--sl-color-gray-2);
+}
+.pagination-links a:hover {
+  border-color: var(--nook-link-line);
+}
+.pagination-links a .link-title {
+  font: 900 1.5rem/1.05 var(--nook-display);
+  text-transform: uppercase;
+  color: var(--sl-color-white);
+}
+
+/* ── Footer bits ───────────────────────────────────────── */
+.meta,
+.meta a {
+  color: var(--sl-color-gray-3);
+}
+
+/* ── Code blocks (Expressive Code; colours in astro.config.mjs) ── */
+.expressive-code .frame {
+  box-shadow: none;
+}
+
+/* ── Tokens for components embedded in docs pages
+ *    (ArchitectureDiagramInline on the architecture overview). ── */
+:root {
+  --bg-elevated: #172a50;
+  --bg-code: #0a1530;
+  --text-primary: #f3efe3;
+  --text-secondary: #d4cfc0;
+  --text-muted: #b7bdcb;
+  --accent: #f0a08c;
+  --accent-hover: #f8f5ec;
+  --accent-subtle: rgba(233, 228, 212, 0.12);
+  --mint: #f0a08c;
+  --border-default: rgba(233, 228, 212, 0.3);
+  --lamp-glow-color: #e9e4d4;
+}
+:root[data-theme='light'] {
+  --bg-elevated: #faf7ee;
+  --bg-code: #faf7ee;
+  --text-primary: #1c3767;
+  --text-secondary: #2c4677;
+  --text-muted: #3e5480;
+  --accent: #bb3b27;
+  --accent-hover: #13284f;
+  --accent-subtle: rgba(28, 55, 103, 0.08);
+  --mint: #bb3b27;
+  --border-default: #1c3767;
+  --lamp-glow-color: #bb3b27;
+}
+:root {
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', monospace;
   --motion-dur: 320ms;
   --dur-fast: 150ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-
-  /* Radii */
-  --r-sm: 4px;
+  --r-sm: 0;
   --s-4: 16px;
   --s-6: 24px;
   --s-8: 32px;

@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # nookdb
 
 Schema-first, reactive, local-first database for Electron, Tauri and Node.js.

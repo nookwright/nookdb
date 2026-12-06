@@ -1,13 +1,12 @@
 <!doctype html>
-<!-- Source for img/og.png (1200x630): open at 1200x630 and screenshot. -->
+<!-- Source for img/og.png (1200x630). Render it with: node docs/landing/tools/render-brand.cjs
+     ?w=1280&h=640 gives the GitHub social preview size; the layout stretches to fit. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>nookdb share card</title>
-    <link
-      href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@900&family=Architects+Daughter&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Condensed:wght@400&display=block"
-      rel="stylesheet"
-    />
+    <!-- Self-hosted fonts: serve the docs/ folder (e.g. npx serve docs) and open /landing/tools/og-card.html. -->
+    <link href="../../public/fonts/fonts.css" rel="stylesheet" />
     <style>
       * {
         box-sizing: border-box;
@@ -15,8 +14,8 @@
       html,
       body {
         margin: 0;
-        width: 1200px;
-        height: 630px;
+        width: var(--w, 1200px);
+        height: var(--h, 630px);
         overflow: hidden;
       }
       body {
@@ -150,17 +149,23 @@
     </style>
   </head>
   <body>
+    <script>
+      // ?w=1280&h=640 resizes the card (GitHub social preview); the default is 1200x630.
+      const q = new URLSearchParams(location.search);
+      if (q.get('w')) document.documentElement.style.setProperty('--w', q.get('w') + 'px');
+      if (q.get('h')) document.documentElement.style.setProperty('--h', q.get('h') + 'px');
+    </script>
     <div class="frame">
       <div class="left">
-        <div class="kicker">A DATABASE FOR ELECTRON APPS</div>
+        <div class="kicker">A DATABASE FOR ELECTRON AND TAURI APPS</div>
         <h1>One database.<br />Every window.</h1>
         <p class="lede">
-          A database for Electron apps. One file on the user's computer, and every window stays up
-          to date on its own.
+          A database for Electron and Tauri apps. One file on the user's computer, and every window
+          stays up to date on its own.
         </p>
         <div class="tb">
           <div class="name">nookdb</div>
-          <div><small>REV</small>1.1.0</div>
+          <div><small>REV</small>2.0.0</div>
           <div><small>LICENSE</small>MIT</div>
           <div><small>INSTALL</small>npm i nookdb</div>
         </div>
@@ -189,9 +194,7 @@
         <path d="M260 420 V380 A60 60 0 0 1 380 380 V420 Z" fill="#c4422d" opacity=".08" />
         <ellipse class="thin" cx="320" cy="388" rx="24" ry="7" fill="#f3efe3" />
         <path class="thin" d="M296 388 V412 A24 7 0 0 0 344 412 V388" />
-        <text class="room" x="320" y="452" text-anchor="middle">
-          THE NOOK · MAIN PROCESS · APP.DB
-        </text>
+        <text class="room" x="320" y="452" text-anchor="middle">THE NOOK · ONE FILE · APP.DB</text>
         <path class="red" d="M121 236 C 140 330, 250 360, 300 372" />
         <path class="red" d="M309 236 L 318 362" />
         <path class="red" d="M495 236 C 480 330, 390 360, 340 372" />

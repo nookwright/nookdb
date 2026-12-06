@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # @nookdb/cli
 
 Command-line tool for [`nookdb`](https://www.npmjs.com/package/nookdb): backup, restore, migrate, inspect, export, import, mcp (serve a database to an MCP client) and studio (browse it in nookdb Studio).

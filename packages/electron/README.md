@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # @nookdb/electron
 
 Electron bridge for [`nookdb`](https://www.npmjs.com/package/nookdb): the main process (or a utility process) owns the database file, and every window gets a typed handle with the same API, live queries and transactions included. No IPC code to write.
