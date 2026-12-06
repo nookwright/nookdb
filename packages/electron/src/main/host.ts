@@ -22,6 +22,7 @@
  */
 
 import {
+  applyDefaults,
   NookInvalidArgError,
   relationsOf,
   watchCommits,
@@ -429,7 +430,12 @@ export class Host<TSchema extends SchemaShape> {
         return;
       }
       if (incoming !== this.#expectedDescriptor) {
-        this.#refuseHello(state, 'descriptor mismatch');
+        this.#refuseHello(
+          state,
+          'descriptor mismatch: the schema passed to connectNook differs from the schema the ' +
+            'main process opened the database with. Import the same schema module in both ' +
+            '(a renderer bundle built from an older schema also causes this)',
+        );
         return;
       }
       state.helloSeen = true;
@@ -923,6 +929,22 @@ export class Host<TSchema extends SchemaShape> {
     state.transport.close();
   }
 
+  /**
+   * Fills the generated id and the schema defaults of the documents an
+   * `insert`, `insertMany` or `upsert` writes, here in the main process
+   * (function defaults run here, never in the renderer). The authorizer then
+   * sees, and the collection stores, the same complete documents a
+   * main-process write of the same input would store.
+   */
+  #fillDefaults(op: BridgeOp): void {
+    const builder = this.#schema[op.collection];
+    if (builder === undefined) return;
+    const fill = (doc: unknown): Record<string, unknown> =>
+      applyDefaults(builder, doc as Record<string, unknown>);
+    if (op.kind === 'insertMany') op.docs = (op.docs ?? []).map(fill);
+    else if (DOC_OPS.has(op.kind) && op.doc !== undefined) op.doc = fill(op.doc);
+  }
+
   async #authorize(state: PortState, op: BridgeOp): Promise<boolean> {
     return Promise.resolve(this.#authorizer.authorize(state.sender, op));
   }
@@ -949,6 +971,7 @@ export class Host<TSchema extends SchemaShape> {
         req.search,
       );
       if (req.txId !== undefined) op.txId = req.txId;
+      this.#fillDefaults(op);
       const cascades = req.op === 'delete' ? this.#cascades.get(req.collection) : undefined;
       if (cascades !== undefined) op.cascades = [...cascades];
       if (!(await this.#authorize(state, op))) {

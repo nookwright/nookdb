@@ -39,8 +39,8 @@ Errors that originate in the Rust core cross the NAPI boundary as a plain messag
 ```text
 [storage] disk full while writing entries table
 [corruption] backup checksum mismatch
-[conflict] users.email = "ali@example.com" already exists
-[schema] backup schema hash mismatch
+[conflict] users.email duplicate: another document already has email = "ali@example.com"
+[schema] backup schema hash mismatch: the backup was made with another schema than this database's. …
 [reference] posts "p1": field "authorId" references users "u9", which does not exist
 [encryption] wrong encryption key
 ```

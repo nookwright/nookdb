@@ -58,4 +58,5 @@
 pub(crate) mod schema;
 mod verify;
 
+pub(crate) use verify::verify_in;
 pub use verify::{verify_references, ReferenceCheckReport};

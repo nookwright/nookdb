@@ -67,6 +67,7 @@ const PROBE_CHUNK = 200;
 
 interface TxColl {
   insert(doc: Doc): Promise<void>;
+  find(filter: Doc): Promise<Doc[]>;
   upsert(doc: Doc): Promise<'inserted' | 'replaced'>;
   delete(filter: Doc): Promise<number>;
   count(filter?: Doc): Promise<number>;
@@ -325,9 +326,9 @@ function isReferenced(schema: SchemaShape, name: string): boolean {
 class Importer {
   /**
    * In a collection other documents reference, deleting a document would
-   * apply its `onDelete` rule, so upsert mode replaces documents in place.
+   * apply its `onDelete` rule, so upsert mode never deletes there.
    */
-  private readonly replaceInPlace: boolean;
+  private readonly referenced: boolean;
 
   constructor(
     private readonly db: SchemaDatabase<SchemaShape>,
@@ -335,7 +336,7 @@ class Importer {
     private readonly mode: Mode,
     schema: SchemaShape,
   ) {
-    this.replaceInPlace = mode === 'upsert' && isReferenced(schema, info.name);
+    this.referenced = isReferenced(schema, info.name);
   }
 
   private collection(tx: Record<string, TxColl>): TxColl {
@@ -355,27 +356,63 @@ class Importer {
   }
 
   /**
-   * Buffers the writes for `records` in `tx`. In upsert mode the stored
-   * documents with the same ids are deleted first, so each record replaces
-   * its document as a whole (and records may swap unique values); in a
-   * collection other documents reference, each record is upserted instead,
-   * so the referencing documents are left alone. Resolves to how many
-   * documents were replaced.
+   * The ids of stored documents (among `records`' ids) holding a unique
+   * value that another record of the batch takes over: two records swap
+   * an email, say. Upserting them one by one would trip the unique index
+   * on the first one, so these documents are deleted before the batch is
+   * upserted. Empty without unique indexes, and in a collection other
+   * documents reference (a delete would apply their `onDelete` rule; there a
+   * swap is refused with the index's conflict error).
+   */
+  private async movers(coll: TxColl, records: Rec[]): Promise<string[]> {
+    const unique = this.info.uniqueIndexes;
+    if (unique.length === 0 || this.referenced) return [];
+    const ids = this.idsOf(records);
+    if (ids.length === 0) return [];
+    const idField = this.info.idField;
+    const stored = await coll.find({ [idField]: { $in: ids } });
+    if (stored.length === 0) return [];
+    const keyOf = (fields: string[], doc: Doc): string | undefined => {
+      const values = fields.map((f) => doc[f]);
+      return values.some((v) => v === undefined || v === null) ? undefined : JSON.stringify(values);
+    };
+    const movers = new Set<string>();
+    for (const fields of unique) {
+      const holder = new Map<string, string>();
+      for (const d of stored) {
+        const k = keyOf(fields, d);
+        if (k !== undefined) holder.set(k, d[idField] as string);
+      }
+      for (const r of records) {
+        const k = keyOf(fields, r.doc);
+        const owner = k === undefined ? undefined : holder.get(k);
+        if (owner !== undefined && owner !== r.doc[idField]) movers.add(owner);
+      }
+    }
+    return [...movers];
+  }
+
+  /**
+   * Buffers the writes for `records` in `tx`. In upsert mode each record is
+   * upserted: it replaces the stored document with its id as a whole, or is
+   * inserted. Stored documents whose unique value moves to another record
+   * of the batch are deleted first (see {@link movers}). Resolves to how
+   * many documents were replaced.
    */
   private async stage(tx: Record<string, TxColl>, records: Rec[]): Promise<number> {
     const coll = this.collection(tx);
+    if (this.mode === 'insert') {
+      for (const r of records) await coll.insert(r.doc);
+      return 0;
+    }
+    const movers = await this.movers(coll, records);
     let replaced = 0;
-    if (this.replaceInPlace) {
-      for (const r of records) {
-        if ((await coll.upsert(r.doc)) === 'replaced') replaced += 1;
-      }
-      return replaced;
+    if (movers.length > 0) {
+      replaced = await coll.delete({ [this.info.idField]: { $in: movers } });
     }
-    if (this.mode === 'upsert') {
-      const ids = this.idsOf(records);
-      if (ids.length > 0) replaced = await coll.delete({ [this.info.idField]: { $in: ids } });
+    for (const r of records) {
+      if ((await coll.upsert(r.doc)) === 'replaced') replaced += 1;
     }
-    for (const r of records) await coll.insert(r.doc);
     return replaced;
   }
 

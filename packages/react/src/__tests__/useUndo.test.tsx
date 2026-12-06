@@ -63,8 +63,8 @@ describe('useUndo', () => {
   it('follows canUndo / canRedo and calls the handle', async () => {
     const db = fakeSource();
     render(<Buttons db={db} />);
-    const undoBtn = screen.getByText('undo');
-    const redoBtn = screen.getByText('redo');
+    const undoBtn = screen.getByText<HTMLButtonElement>('undo');
+    const redoBtn = screen.getByText<HTMLButtonElement>('redo');
     expect(undoBtn.disabled).toBe(true);
     act(() => db.set({ canUndo: true, canRedo: false }));
     expect(undoBtn.disabled).toBe(false);
@@ -83,8 +83,8 @@ describe('useUndo', () => {
     const db = fakeSource();
     db.set({ canUndo: true, canRedo: true });
     render(<Buttons db={db} />);
-    expect(screen.getByText('undo').disabled).toBe(false);
-    expect(screen.getByText('redo').disabled).toBe(false);
+    expect(screen.getByText<HTMLButtonElement>('undo').disabled).toBe(false);
+    expect(screen.getByText<HTMLButtonElement>('redo').disabled).toBe(false);
   });
 
   it('stops listening on unmount', () => {
@@ -105,8 +105,8 @@ describe('useUndo', () => {
       return <Buttons db={handle} />;
     }
     render(<App />);
-    expect(screen.getByText('undo').disabled).toBe(true);
+    expect(screen.getByText<HTMLButtonElement>('undo').disabled).toBe(true);
     act(() => connect());
-    expect(screen.getByText('undo').disabled).toBe(false);
+    expect(screen.getByText<HTMLButtonElement>('undo').disabled).toBe(false);
   });
 });

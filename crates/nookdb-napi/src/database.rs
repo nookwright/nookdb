@@ -16,9 +16,10 @@ use nookdb_core::migrate::{is_reserved_collection, Runner};
 use nookdb_core::relations::verify_references;
 use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::search::SearchOptions;
+use nookdb_core::session::SessionOp;
 use nookdb_core::{
-    backup_to_path, restore_from_path, Database as CoreDatabase, EncryptionKey, NookError, Overlay,
-    RestoreOptions, WriteTx,
+    backup_to_path, restore_from_path_with_schema, Database as CoreDatabase, EncryptionKey,
+    NookError, RestoreOptions, WriteTx,
 };
 
 use crate::backup::{JsBackupStats, JsRestoreOptions, JsRestoreStats};
@@ -116,107 +117,9 @@ pub struct JsDatabase {
     pub(crate) commit_watch: Mutex<Option<nookdb_core::ObserverHandle>>,
 }
 
-/// One in-flight `db.transaction(cb)`.
-///
-/// Each operation is applied, when it is called, to an [`Overlay`]: the
-/// transaction's writes kept in memory on top of a committed snapshot. The
-/// operation's result and errors are therefore those of the transaction so
-/// far, and reads see its uncommitted writes, at the cost of that operation
-/// alone. Holding a real redb write transaction across the JS callback's
-/// awaits is not an option: it would block every other writer (and
-/// deadlock a callback that awaits a write outside the transaction), and
-/// redb's `WriteTransaction` is `!Send`.
-///
-/// The overlay does not hold the writer slot. When another write commits
-/// while the transaction is open, the overlay goes stale; the next
-/// operation rebuilds it by replaying `ops` on the latest committed state,
-/// so the transaction keeps seeing other writers' commits. At commit the
-/// buffered writes are written in one write transaction if the overlay is
-/// still current, otherwise `ops` are replayed inside it (and the commit
-/// fails if one of them no longer succeeds).
-pub(crate) struct TxSession {
-    /// Shared handle to the opened core DB, cloned at `begin` so a
-    /// concurrent `close()` does not race an operation or the commit (the
-    /// last in-flight `Arc` clone keeps the DB alive).
-    db: Arc<CoreDatabase>,
-    /// Compiled schema; `begin_write_txn` rejects a database opened
-    /// without one.
-    schema: Arc<SchemaIr>,
-    /// The operations applied so far, in call order. A failed operation is
-    /// not recorded.
-    ops: Vec<PendingOp>,
-    /// `ops` applied to a committed snapshot. `None` before the first
-    /// operation, and after a failed rebuild (the next operation retries).
-    overlay: Option<Overlay>,
-    /// Set once the transaction is committed. An operation that was
-    /// already waiting for the session lock then fails instead of running
-    /// on a transaction that no longer exists.
-    ended: bool,
-    /// `false` keeps the commit out of the undo history.
-    undoable: bool,
-}
-
-impl TxSession {
-    /// The overlay, built on first use and rebuilt from `ops` when a commit
-    /// landed since its snapshot.
-    fn current_overlay(&mut self) -> Result<&mut Overlay, NookError> {
-        if self
-            .overlay
-            .as_ref()
-            .is_some_and(|o| self.db.overlay_is_current(o))
-        {
-            return self.overlay.as_mut().ok_or_else(missing_overlay);
-        }
-        self.overlay = None;
-        let mut overlay = self.db.begin_overlay()?;
-        overlay.apply(|tx| replay_ops(&self.db, &self.schema, tx, &self.ops))?;
-        Ok(self.overlay.insert(overlay))
-    }
-
-    /// Applies `op` to the transaction and records it. A failing `op`
-    /// leaves the transaction as it was.
-    pub(crate) fn apply(&mut self, op: PendingOp) -> Result<OpOutcome, NookError> {
-        let (db, schema) = (self.db.clone(), self.schema.clone());
-        let outcome = self
-            .current_overlay()?
-            .apply(|tx| apply_op(&db, &schema, tx, &op))?;
-        self.ops.push(op);
-        Ok(outcome)
-    }
-
-    /// Runs the read `f` on `collection` as the transaction sees it.
-    pub(crate) fn read<R>(
-        &mut self,
-        collection: &str,
-        f: impl FnOnce(&Collection<'_>, &WriteTx<'_>) -> Result<R, NookError>,
-    ) -> Result<R, NookError> {
-        let (db, schema) = (self.db.clone(), self.schema.clone());
-        let c = Collection::new(&db, &schema, collection)?;
-        self.current_overlay()?.apply(|tx| f(&c, tx))
-    }
-
-    /// Commits the transaction in one write transaction and ends the
-    /// session. Nothing is written when no operation was applied.
-    fn commit(&mut self) -> Result<(), NookError> {
-        self.ended = true;
-        let ops = std::mem::take(&mut self.ops);
-        let overlay = self.overlay.take();
-        if ops.is_empty() {
-            return Ok(());
-        }
-        let (db, schema) = (&self.db, &self.schema);
-        db.commit_overlay_as(overlay, self.undoable, |tx| {
-            replay_ops(db, schema, tx, &ops).map(|_| ())
-        })
-    }
-}
-
-/// Internal error for an overlay that `current_overlay` just checked.
-fn missing_overlay() -> NookError {
-    NookError::Transaction {
-        msg: "transaction state lost".to_string(),
-    }
-}
+/// One in-flight `db.transaction(cb)`: the core's interactive transaction
+/// over this binding's operations (see [`nookdb_core::session`]).
+pub(crate) type TxSession = nookdb_core::session::TxSession<PendingOp>;
 
 /// One operation of a `db.transaction(cb)`. Each variant carries exactly
 /// the inputs the corresponding `Collection` method needs, as received, so
@@ -734,14 +637,11 @@ impl JsDatabase {
             let id = self.next_tx_id.fetch_add(1, Ordering::SeqCst);
             txs.insert(
                 id,
-                Arc::new(Mutex::new(TxSession {
-                    db: handle.db.clone(),
+                Arc::new(Mutex::new(TxSession::new(
+                    handle.db.clone(),
                     schema,
-                    ops: Vec::new(),
-                    overlay: None,
-                    ended: false,
-                    undoable: undoable.unwrap_or(true),
-                })),
+                    undoable.unwrap_or(true),
+                ))),
             );
             Ok(id)
         })
@@ -1162,20 +1062,13 @@ impl JsDatabase {
         };
         let path = PathBuf::from(src_path);
         let stats = tokio::task::spawn_blocking(move || {
-            let stats = restore_from_path(&db, &path, restore_opts)?;
-            // Restore empties the index table; rebuild the declared
-            // indexes over the restored documents. If a unique index does
-            // not hold over them (possible only with `skipSchemaCheck` or a
-            // backup taken without a schema), this returns the conflict
-            // although the restore itself has committed; every typed open
-            // of the file then fails the same way until the data is fixed.
-            // References are verified again over the restored documents,
-            // with the same caveat.
-            if let Some(schema) = &schema {
-                sync_indexes(&db, schema)?;
-                verify_references(&db, schema)?;
-            }
-            Ok::<_, NookError>(stats)
+            // With a schema, the declared indexes are rebuilt and the
+            // references verified in the restore's own transaction: live
+            // queries never see the restored documents next to an empty
+            // index, and restored data that breaks a unique index or a
+            // reference (possible only with `skipSchemaCheck` or a backup
+            // taken without a schema) is rejected without writing anything.
+            restore_from_path_with_schema(&db, &path, restore_opts, schema.as_deref())
         })
         .await
         .map_err(map_join_error)?
@@ -1579,74 +1472,65 @@ fn unknown_tx_error() -> napi::Error {
     napi::Error::from_reason("[transaction] unknown tx handle (already committed/rolled back?)")
 }
 
-/// Applies `op` to the write transaction `tx` and returns its outcome.
-fn apply_op(
-    db: &CoreDatabase,
-    schema: &SchemaIr,
-    tx: &mut WriteTx<'_>,
-    op: &PendingOp,
-) -> Result<OpOutcome, NookError> {
-    Ok(match op {
-        PendingOp::Insert {
-            collection,
-            doc_json,
-        } => {
-            Collection::new(db, schema, collection)?.insert_in_tx(tx, &parse_doc(doc_json)?)?;
-            OpOutcome::None
-        }
-        PendingOp::InsertMany {
-            collection,
-            docs_json,
-        } => OpOutcome::Count(
-            Collection::new(db, schema, collection)?
-                .insert_many_in_tx(tx, &parse_docs(docs_json)?)?,
-        ),
-        PendingOp::DeleteMany {
-            collection,
-            filter_json,
-        } => {
-            let filter = parse_filter_value(filter_json)?;
-            OpOutcome::Count(Collection::new(db, schema, collection)?.delete_in_tx(tx, &filter)?)
-        }
-        PendingOp::Update {
-            collection,
-            filter_json,
-            ops_json,
-        } => {
-            let filter = parse_filter_value(filter_json)?;
-            let update = parse_ops(ops_json)?;
-            OpOutcome::Count(
-                Collection::new(db, schema, collection)?.update_in_tx(tx, &filter, &update)?,
-            )
-        }
-        PendingOp::Upsert {
-            collection,
-            doc_json,
-        } => OpOutcome::Upsert(
-            Collection::new(db, schema, collection)?.upsert_in_tx(tx, &parse_doc(doc_json)?)?,
-        ),
-        PendingOp::RecordMigration { version } => {
-            Runner::record_in_tx(tx, *version)?;
-            OpOutcome::None
-        }
-        PendingOp::PutAttachment(op) => crate::attachments::apply_put(db, schema, tx, op)?,
-        PendingOp::RemoveAttachment(op) => crate::attachments::apply_remove(db, schema, tx, op)?,
-    })
-}
+impl SessionOp for PendingOp {
+    type Outcome = OpOutcome;
 
-/// Applies `ops`, in order, to the write transaction `tx`. Returns the
-/// outcome of the last op ([`OpOutcome::None`] when there are none).
-fn replay_ops(
-    db: &CoreDatabase,
-    schema: &SchemaIr,
-    tx: &mut WriteTx<'_>,
-    ops: &[PendingOp],
-) -> Result<OpOutcome, NookError> {
-    let mut last = OpOutcome::None;
-    for op in ops {
-        last = apply_op(db, schema, tx, op)?;
+    /// Applies the op to the write transaction `tx` and returns its outcome.
+    fn apply(
+        &self,
+        db: &CoreDatabase,
+        schema: &SchemaIr,
+        tx: &mut WriteTx<'_>,
+    ) -> Result<OpOutcome, NookError> {
+        Ok(match self {
+            Self::Insert {
+                collection,
+                doc_json,
+            } => {
+                Collection::new(db, schema, collection)?.insert_in_tx(tx, &parse_doc(doc_json)?)?;
+                OpOutcome::None
+            }
+            Self::InsertMany {
+                collection,
+                docs_json,
+            } => OpOutcome::Count(
+                Collection::new(db, schema, collection)?
+                    .insert_many_in_tx(tx, &parse_docs(docs_json)?)?,
+            ),
+            Self::DeleteMany {
+                collection,
+                filter_json,
+            } => {
+                let filter = parse_filter_value(filter_json)?;
+                OpOutcome::Count(
+                    Collection::new(db, schema, collection)?.delete_in_tx(tx, &filter)?,
+                )
+            }
+            Self::Update {
+                collection,
+                filter_json,
+                ops_json,
+            } => {
+                let filter = parse_filter_value(filter_json)?;
+                let update = parse_ops(ops_json)?;
+                OpOutcome::Count(
+                    Collection::new(db, schema, collection)?.update_in_tx(tx, &filter, &update)?,
+                )
+            }
+            Self::Upsert {
+                collection,
+                doc_json,
+            } => OpOutcome::Upsert(
+                Collection::new(db, schema, collection)?.upsert_in_tx(tx, &parse_doc(doc_json)?)?,
+            ),
+            Self::RecordMigration { version } => {
+                Runner::record_in_tx(tx, *version)?;
+                OpOutcome::None
+            }
+            Self::PutAttachment(op) => crate::attachments::apply_put(db, schema, tx, op)?,
+            Self::RemoveAttachment(op) => crate::attachments::apply_remove(db, schema, tx, op)?,
+        })
     }
-    Ok(last)
 }
 
 /// Parses a document JSON string; a parse failure is a `[schema]` error.

@@ -50,19 +50,19 @@ describe('filter operators', () => {
     const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ id: 'u1', name: 'Ali', email: 'ali@x.io' });
-      await expect(db.users.find({ name: { $regex: 'a' } })).rejects.toThrow(
+      await expect(db.users.find({ name: { $regex: 'a' } } as never)).rejects.toThrow(
         NookInvalidArgError,
       );
-      await expect(db.users.find({ name: { $regex: 'a' } })).rejects.toThrow(/\$regex/);
-      await expect(db.users.count({ name: { $in: 'Ali' } })).rejects.toThrow(
+      await expect(db.users.find({ name: { $regex: 'a' } } as never)).rejects.toThrow(/\$regex/);
+      await expect(db.users.count({ name: { $in: 'Ali' } } as never)).rejects.toThrow(
         NookInvalidArgError,
       );
-      await expect(db.users.delete({ name: { $like: 'A%' } })).rejects.toThrow(
+      await expect(db.users.delete({ name: { $like: 'A%' } } as never)).rejects.toThrow(
         NookInvalidArgError,
       );
       await expect(
         db.transaction(async (tx) => {
-          await tx.users.find({ name: { $regex: 'a' } });
+          await tx.users.find({ name: { $regex: 'a' } } as never);
         }),
       ).rejects.toThrow(NookInvalidArgError);
       expect(await db.users.count()).toBe(1);
@@ -99,7 +99,7 @@ describe('a failed delete inside a transaction', () => {
     try {
       await db.transaction(async (tx) => {
         await tx.users.insert({ id: 'a', name: 'A', email: 'a@x.io' });
-        await expect(tx.users.delete({ name: { $regex: 'A' } })).rejects.toThrow(
+        await expect(tx.users.delete({ name: { $regex: 'A' } } as never)).rejects.toThrow(
           NookInvalidArgError,
         );
         await tx.users.insert({ id: 'b', name: 'B', email: 'b@x.io' });

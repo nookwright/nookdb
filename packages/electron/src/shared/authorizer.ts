@@ -26,7 +26,10 @@ export interface SenderInfo {
  * arrives as one operation with its `filter` and its `update` operators; an
  * `upsert` carries the whole replacement document in `doc`; an `insertMany`
  * arrives as `{ kind: 'insertMany', docs }` with every document of the
- * batch, and is allowed or refused as a whole.
+ * batch, and is allowed or refused as a whole. The documents of an
+ * `insert`, `insertMany` and `upsert` already carry the generated id and the
+ * schema defaults (filled in the main process): they are exactly the
+ * documents that will be stored.
  * A read with `include` carries `include`: every included relation with the
  * collection its documents are read from (see {@link BridgeOp.include}).
  * A `subscribe` carries `liveKind`: `'list'` for `live()`, `'one'` for

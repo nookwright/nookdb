@@ -363,6 +363,7 @@ const host = await openUtilityHost(join(app.getPath('userData'), 'app.db'), {
 ## Timeouts and closing
 
 - **Every renderer call has a timeout**, 30 seconds by default. A call the host does not answer in time rejects with `NookTimeoutError` (from `@nookdb/electron/renderer`). Change it with `connectNook({ schema, timeoutMs })`; `0` waits forever.
+- **`connectNook` waits 10 seconds for the bridge port.** If none arrives (the preload does not call `exposeNookBridge()`, or the main process never attached the window with `host.attach(win)`), it rejects with a `NookTimeoutError` that says so. Change it with `connectNook({ schema, portTimeoutMs })`; `0` waits forever.
 - **When the host goes away** (`host.close()`, the window is detached, the main process ends the port, or the utility process exits), pending calls reject with `NookClosedError`, live queries call their `onError` with it, and later calls reject with it at once.
 
 ## Attachments

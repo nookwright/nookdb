@@ -11,13 +11,13 @@
 //! operations on the latest committed state. At commit the buffered writes
 //! are written in one write transaction if the overlay is still current,
 //! otherwise the operations are replayed inside it (and the commit fails if
-//! one of them no longer succeeds). The same model as the Node binding.
-
-use std::sync::Arc;
+//! one of them no longer succeeds). The same model, and the same core
+//! implementation ([`nookdb_core::session`]), as the Node binding.
 
 use nookdb_core::collection::{Collection, UpsertOutcome};
 use nookdb_core::schema::ir::SchemaIr;
-use nookdb_core::{Database, NookError, Overlay, Runner, WriteTx};
+use nookdb_core::session::SessionOp;
+use nookdb_core::{Database, NookError, Runner, WriteTx};
 use serde_json::Value;
 
 use crate::wire::{parse_docs, parse_json_doc, parse_json_filter, parse_ops};
@@ -123,85 +123,20 @@ impl OpOutcome {
     }
 }
 
-/// The state of one open transaction.
-pub struct TxSession {
-    db: Arc<Database>,
-    schema: Arc<SchemaIr>,
-    ops: Vec<PendingOp>,
-    overlay: Option<Overlay>,
-    /// Set once committed: an operation that was waiting for the session
-    /// lock then fails instead of running on a finished transaction.
-    pub ended: bool,
-    undoable: bool,
-}
+/// The state of one open transaction: the core's interactive transaction
+/// over this plugin's operations (see [`nookdb_core::session`]).
+pub type TxSession = nookdb_core::session::TxSession<PendingOp>;
 
-impl TxSession {
-    pub const fn new(db: Arc<Database>, schema: Arc<SchemaIr>, undoable: bool) -> Self {
-        Self {
-            db,
-            schema,
-            ops: Vec::new(),
-            overlay: None,
-            ended: false,
-            undoable,
-        }
-    }
+impl SessionOp for PendingOp {
+    type Outcome = OpOutcome;
 
-    fn current_overlay(&mut self) -> Result<&mut Overlay, NookError> {
-        if self
-            .overlay
-            .as_ref()
-            .is_some_and(|o| self.db.overlay_is_current(o))
-        {
-            return self.overlay.as_mut().ok_or_else(missing_overlay);
-        }
-        self.overlay = None;
-        let mut overlay = self.db.begin_overlay()?;
-        overlay.apply(|tx| replay_ops(&self.db, &self.schema, tx, &self.ops))?;
-        Ok(self.overlay.insert(overlay))
-    }
-
-    /// Applies `op` and records it. A failing `op` leaves the transaction
-    /// as it was.
-    pub fn apply(&mut self, op: PendingOp) -> Result<OpOutcome, NookError> {
-        let (db, schema) = (self.db.clone(), self.schema.clone());
-        let outcome = self
-            .current_overlay()?
-            .apply(|tx| apply_op(&db, &schema, tx, &op))?;
-        self.ops.push(op);
-        Ok(outcome)
-    }
-
-    /// Runs the read `f` on `collection` as the transaction sees it.
-    pub fn read<R>(
-        &mut self,
-        collection: &str,
-        f: impl FnOnce(&Collection<'_>, &WriteTx<'_>) -> Result<R, NookError>,
-    ) -> Result<R, NookError> {
-        let (db, schema) = (self.db.clone(), self.schema.clone());
-        let c = Collection::new(&db, &schema, collection)?;
-        self.current_overlay()?.apply(|tx| f(&c, tx))
-    }
-
-    /// Commits in one write transaction and ends the session. Nothing is
-    /// written when no operation was applied.
-    pub fn commit(&mut self) -> Result<(), NookError> {
-        self.ended = true;
-        let ops = std::mem::take(&mut self.ops);
-        let overlay = self.overlay.take();
-        if ops.is_empty() {
-            return Ok(());
-        }
-        let (db, schema) = (&self.db, &self.schema);
-        db.commit_overlay_as(overlay, self.undoable, |tx| {
-            replay_ops(db, schema, tx, &ops).map(|_| ())
-        })
-    }
-}
-
-fn missing_overlay() -> NookError {
-    NookError::Transaction {
-        msg: "transaction state lost".to_string(),
+    fn apply(
+        &self,
+        db: &Database,
+        schema: &SchemaIr,
+        tx: &mut WriteTx<'_>,
+    ) -> Result<OpOutcome, NookError> {
+        apply_op(db, schema, tx, self)
     }
 }
 
@@ -237,17 +172,4 @@ fn apply_op(
             OpOutcome::None
         }
     })
-}
-
-fn replay_ops(
-    db: &Database,
-    schema: &SchemaIr,
-    tx: &mut WriteTx<'_>,
-    ops: &[PendingOp],
-) -> Result<OpOutcome, NookError> {
-    let mut last = OpOutcome::None;
-    for op in ops {
-        last = apply_op(db, schema, tx, op)?;
-    }
-    Ok(last)
 }

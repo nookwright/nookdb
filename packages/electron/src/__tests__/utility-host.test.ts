@@ -148,7 +148,7 @@ class FakeUtility implements UtilityProcessLike {
     queueMicrotask(() => this.#emit('spawn'));
   }
 
-  on(event: string, listener: (arg?: never) => void): this {
+  on(event: string, listener: (arg: never) => void): this {
     (this.#listeners[event] ??= []).push(listener as (arg?: unknown) => void);
     return this;
   }

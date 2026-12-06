@@ -16,6 +16,7 @@ pub mod filter;
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub mod fuzzing;
+pub mod history_json;
 pub mod index;
 pub mod live;
 mod memory;
@@ -26,6 +27,7 @@ pub mod query;
 pub mod relations;
 pub mod schema;
 pub mod search;
+pub mod session;
 pub mod storage;
 pub mod timestamps;
 pub mod undo;
@@ -58,8 +60,8 @@ pub use notify::{ChangeOp, CommitEvent, CommitObserver, DocChange, Notifier, Obs
 pub use live::{EmitSink, LiveEngine, LiveKind, SubId};
 
 pub use backup::{
-    backup_to_path, read_backup, restore_from_path, write_backup, BackupStats, RestoreOptions,
-    RestoreStats,
+    backup_to_path, read_backup, read_backup_with_schema, restore_from_path,
+    restore_from_path_with_schema, write_backup, BackupStats, RestoreOptions, RestoreStats,
 };
 
 /// Change log and undo/redo. See [`changelog`] and [`undo`].

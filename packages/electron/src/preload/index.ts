@@ -48,7 +48,7 @@ export function exposeNookBridge(ipcRenderer?: IpcRendererLike, win: PortWindow 
   const ipc = ipcRenderer ?? ipcFromRequire();
   if (ipc === undefined) {
     throw new Error(
-      "[invalid_arg] exposeNookBridge: ipcRenderer is not available. Call it from an Electron preload as exposeNookBridge(ipcRenderer), with ipcRenderer imported from 'electron'",
+      "[invalid_arg] exposeNookBridge: ipcRenderer is not available. Call it from an Electron preload as exposeNookBridge(ipcRenderer), passing the ipcRenderer of the electron module",
     );
   }
 

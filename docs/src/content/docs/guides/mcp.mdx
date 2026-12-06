@@ -72,7 +72,7 @@ Without a schema the server still works, read-only: `describe_schema` reports fi
 - `update` takes the [update operators](/guides/queries/#update) `$set`, `$unset`, `$inc`, `$push` and `$pull` (a plain object is shorthand for `$set`) and is atomic.
 - `update` and `delete` without a filter, or with an empty one, are refused unless the call also passes `all: true`.
 
-Errors come back to the client as tool errors in the form `[kind] message`, using the same kinds as the [error reference](/reference/errors/), for example `[schema] schema error: field "age" out of range` or `[invalid_arg] unknown collection "user"; collections: notes, users`. The server keeps running after an error.
+Errors come back to the client as tool errors in the form `[kind] message`, using the same kinds as the [error reference](/reference/errors/), for example `[schema] schema error: field "age" out of range: must be at least 0 (got -1)` or `[invalid_arg] unknown collection "user"; collections: notes, users`. The server keeps running after an error.
 
 ## Connect a client
 

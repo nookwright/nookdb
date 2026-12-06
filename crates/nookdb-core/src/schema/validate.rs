@@ -55,6 +55,30 @@ fn check_field(f: &FieldIr, v: &Value) -> Result<(), NookError> {
 /// checked against the item descriptor `f.items`, so item constraints are
 /// independent of the outer field's. `path` is an index-tagged name used in
 /// error messages (e.g. `tags[2]`, `matrix[1][0]`).
+/// `between {min} and {max}`, `at least {min}` or `at most {max}`.
+fn bounds(min: Option<f64>, max: Option<f64>) -> String {
+    match (min, max) {
+        (Some(lo), Some(hi)) => format!("between {lo} and {hi}"),
+        (Some(lo), None) => format!("at least {lo}"),
+        (None, Some(hi)) => format!("at most {hi}"),
+        (None, None) => "in range".to_string(),
+    }
+}
+
+/// `v` as JSON, cut to 80 bytes for an error message.
+fn shown(v: &Value) -> String {
+    let mut out = v.to_string();
+    if out.len() > 80 {
+        let mut cut = 77;
+        while !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.truncate(cut);
+        out.push_str("...");
+    }
+    out
+}
+
 fn check_value(f: &FieldIr, v: &Value, path: &str) -> Result<(), NookError> {
     let bad = |m: String| NookError::Schema { msg: m };
 
@@ -78,7 +102,10 @@ fn check_value(f: &FieldIr, v: &Value, path: &str) -> Result<(), NookError> {
             let len_f64 = f64::from(u32::try_from(char_count).unwrap_or(u32::MAX));
 
             if f.min.is_some_and(|m| len_f64 < m) || f.max.is_some_and(|m| len_f64 > m) {
-                return Err(bad(format!("field {path:?} length out of range")));
+                return Err(bad(format!(
+                    "field {path:?} length out of range: must be {} characters long (got {char_count})",
+                    bounds(f.min, f.max)
+                )));
             }
             if f.email && !s.contains('@') {
                 return Err(bad(format!("field {path:?} must be an email")));
@@ -102,7 +129,10 @@ fn check_value(f: &FieldIr, v: &Value, path: &str) -> Result<(), NookError> {
                 return Err(bad(format!("field {path:?} must be an integer")));
             }
             if f.min.is_some_and(|m| n < m) || f.max.is_some_and(|m| n > m) {
-                return Err(bad(format!("field {path:?} out of range")));
+                return Err(bad(format!(
+                    "field {path:?} out of range: must be {} (got {v})",
+                    bounds(f.min, f.max)
+                )));
             }
         }
         FieldType::Bool => {
@@ -115,7 +145,16 @@ fn check_value(f: &FieldIr, v: &Value, path: &str) -> Result<(), NookError> {
                 .as_str()
                 .ok_or_else(|| bad(format!("field {path:?} must be a string")))?;
             if !f.variants.iter().any(|x| x == s) {
-                return Err(bad(format!("field {path:?} not a valid variant")));
+                let allowed: Vec<String> = f
+                    .variants
+                    .iter()
+                    .map(|x| Value::String(x.clone()).to_string())
+                    .collect();
+                return Err(bad(format!(
+                    "field {path:?} not a valid variant: must be one of {} (got {})",
+                    allowed.join(", "),
+                    shown(v)
+                )));
             }
         }
         FieldType::Date => {

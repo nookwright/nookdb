@@ -48,6 +48,7 @@ use crate::crypto::keyring::HEADER_LEN as KEY_HEADER_LEN;
 use crate::crypto::{EncryptionKey, Keyring};
 use crate::database::Database;
 use crate::error::NookError;
+use crate::schema::ir::SchemaIr;
 
 const MAGIC: &[u8; 8] = b"NOOKBKUP";
 const FORMAT_VER: u16 = 1;
@@ -526,6 +527,36 @@ pub fn read_backup<R: std::io::Read>(
     r: &mut R,
     opts: RestoreOptions,
 ) -> Result<RestoreStats, NookError> {
+    read_backup_with_schema(db, r, opts, None)
+}
+
+/// [`read_backup`] for a database opened with `schema`: the indexes and
+/// full-text indexes `schema` declares are rebuilt, and its references
+/// verified, in the restore's own write transaction.
+///
+/// Live queries therefore never observe the restored documents next to an
+/// empty index (an indexed query would briefly read as empty), and a
+/// restored data set that breaks a unique index or a reference is rejected
+/// as a whole: nothing is written. With `schema` `None` this is
+/// [`read_backup`]; call [`crate::index::sync_indexes`] and
+/// [`crate::relations::verify_references`] after it.
+///
+/// # Errors
+///
+/// Those of [`read_backup`], plus `NookError::Conflict` when a unique index
+/// does not hold over the restored documents and `NookError::Reference`
+/// when a restored document references one that does not exist.
+pub fn read_backup_with_schema<R: std::io::Read>(
+    db: &Database,
+    r: &mut R,
+    opts: RestoreOptions,
+    schema: Option<&SchemaIr>,
+) -> Result<RestoreStats, NookError> {
+    if let Some(schema) = schema {
+        if db.is_encrypted() {
+            crate::crypto::check_schema(schema)?;
+        }
+    }
     let RestoreOptions {
         allow_overwrite,
         skip_schema_check,
@@ -542,7 +573,8 @@ pub fn read_backup<R: std::io::Read>(
         if let (Some(bh), Some(ch)) = (header.schema_hash, current_schema_hash) {
             if bh != ch {
                 return Err(NookError::Schema {
-                    msg: "backup schema hash mismatch".into(),
+                    msg: "backup schema hash mismatch: the backup was made with another schema                           than this database's. Restore it into a database opened with that                           schema, or pass skipSchemaCheck (CLI: --skip-schema-check) to restore                           it anyway"
+                        .into(),
                 });
             }
         }
@@ -573,7 +605,8 @@ pub fn read_backup<R: std::io::Read>(
             tx.clear_entries()?;
         } else if tx.has_any_entry()? {
             return Err(NookError::Conflict {
-                msg: "restore target not empty".into(),
+                msg: "restore target not empty: the database already holds documents. Pass                       allowOverwrite (CLI: --allow-overwrite) to replace them, or restore into                       a new database"
+                    .into(),
             });
         } else {
             // No documents, but the index table may still record indexes
@@ -612,6 +645,10 @@ pub fn read_backup<R: std::io::Read>(
         }
         for c in restored {
             tx.record_reset(c);
+        }
+        if let Some(schema) = schema {
+            crate::index::sync::rebuild(tx, schema)?;
+            crate::relations::verify_in(tx, schema)?;
         }
         Ok(())
     })?;
@@ -758,9 +795,25 @@ pub fn restore_from_path(
     path: &Path,
     opts: RestoreOptions,
 ) -> Result<RestoreStats, NookError> {
+    restore_from_path_with_schema(db, path, opts, None)
+}
+
+/// [`restore_from_path`] with the index rebuild and reference check of
+/// [`read_backup_with_schema`] in the same transaction.
+///
+/// # Errors
+///
+/// Same as [`read_backup_with_schema`], plus filesystem errors for opening
+/// `path`.
+pub fn restore_from_path_with_schema(
+    db: &Database,
+    path: &Path,
+    opts: RestoreOptions,
+    schema: Option<&SchemaIr>,
+) -> Result<RestoreStats, NookError> {
     let file = File::open(path).map_err(NookError::from)?;
     let mut br = BufReader::new(file);
-    read_backup(db, &mut br, opts)
+    read_backup_with_schema(db, &mut br, opts, schema)
 }
 
 #[cfg(test)]

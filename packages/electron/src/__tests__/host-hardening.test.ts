@@ -286,7 +286,8 @@ describe('Host — authorizer arguments', () => {
     await waitForResponse(t, 'd');
 
     expect(ops).toEqual([
-      { collection: 'users', kind: 'insert', doc: { role: 'admin', n: 1 } },
+      // The host fills the generated id (and defaults) before authorizing.
+      { collection: 'users', kind: 'insert', doc: { id: expect.any(String), role: 'admin', n: 1 } },
       { collection: 'users', kind: 'find', filter: { role: 'admin' }, options },
       { collection: 'users', kind: 'findOne', filter: {} },
       { collection: 'users', kind: 'count', filter: {}, options: { limit: 1 } },

@@ -1,6 +1,6 @@
 # @nookdb/cli
 
-The `nookdb` command-line tool for [`nookdb`](https://www.npmjs.com/package/nookdb) database files: backup and restore, migrations, inspect, export and import, an MCP server, and nookdb Studio.
+Command-line tool for [`nookdb`](https://www.npmjs.com/package/nookdb): backup, restore, migrate, inspect, export, import, mcp (serve a database to an MCP client) and studio (browse it in nookdb Studio).
 
 ## Install
 

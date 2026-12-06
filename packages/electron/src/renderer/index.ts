@@ -7,7 +7,7 @@ import {
 } from './proxy.js';
 import { DEFAULT_RPC_TIMEOUT_MS, RpcDispatcher } from '../shared/rpc.js';
 import { mapBridgeError } from '../shared/errors.js';
-import { electronPortTransport } from './port.js';
+import { DEFAULT_PORT_TIMEOUT_MS, electronPortTransport } from './port.js';
 import type { Envelope, Transport } from '../shared/wire.js';
 
 export { NookForbiddenError, NookTimeoutError } from '../shared/errors.js';
@@ -22,7 +22,7 @@ export type {
 } from './proxy.js';
 export type { AttachmentMeta } from 'nookdb/schema';
 export type { RemoteTransaction, RemoteTxCollection, RemoteTxProxy } from './transaction.js';
-export { DEFAULT_RPC_TIMEOUT_MS };
+export { DEFAULT_PORT_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS };
 
 export interface ConnectNookOptions<TSchema extends SchemaShape> {
   schema: TSchema;
@@ -34,6 +34,13 @@ export interface ConnectNookOptions<TSchema extends SchemaShape> {
    * Defaults to 30 000.
    */
   timeoutMs?: number;
+  /**
+   * Milliseconds to wait for the bridge port from the preload (default
+   * transport only) before rejecting with `NookTimeoutError`. A port that
+   * never arrives means the preload does not call `exposeNookBridge()` or
+   * no host attached the window. `0` waits forever. Defaults to 10 000.
+   */
+  portTimeoutMs?: number;
 }
 
 let nextClientId = 1;
@@ -52,8 +59,8 @@ let nextClientId = 1;
  * the transport is touched.
  *
  * Errors: a schema-descriptor mismatch rejects with `NookSchemaError`; a
- * call the host does not answer within `timeoutMs` rejects with
- * `NookTimeoutError`; when the host closes (or the window is detached),
+ * call the host does not answer within `timeoutMs`, or no bridge port
+ * arriving within `portTimeoutMs`, rejects with `NookTimeoutError`; when the host closes (or the window is detached),
  * pending calls reject with `NookClosedError` and open live queries get
  * `onError` with it.
  */
@@ -61,7 +68,9 @@ export async function connectNook<TSchema extends SchemaShape>(
   options: ConnectNookOptions<TSchema>,
 ): Promise<RemoteDatabase<TSchema>> {
   assertRemoteCollectionNamesAllowed(options.schema);
-  const transport = options.transport ?? (await electronPortTransport());
+  const transport =
+    options.transport ??
+    (await electronPortTransport(window, options.portTimeoutMs ?? DEFAULT_PORT_TIMEOUT_MS));
   const dispatcher = new RpcDispatcher(
     transport,
     options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs },

@@ -359,6 +359,27 @@ describe('CLI: import', () => {
       expect(r.code).toBe(0);
       expect((await users()).map((u) => u.email)).toEqual(['user2@example.com', 'user1@example.com']);
     });
+
+    it('a record taking the unique value of a document outside the file is refused', async () => {
+      await withDb(dbPath, async (db) => {
+        await db.users.insert(user(1));
+        await db.users.insert(user(2));
+      });
+      const src = await file('users.json', JSON.stringify([user(1, { email: 'user2@example.com' })]));
+      const r = await cli(importArgs(src, '--mode', 'upsert'));
+      expect(r.code).toBe(1);
+      expect(r.err).toMatch(/record 1/);
+      expect(r.err).toMatch(/email/);
+      expect((await users()).map((u) => u.email)).toEqual(['user1@example.com', 'user2@example.com']);
+    });
+
+    it('two records with the same id are refused, naming the second', async () => {
+      const src = await file('users.json', JSON.stringify([user(1), user(1, { name: 'Again' })]));
+      const r = await cli(importArgs(src, '--mode', 'upsert'));
+      expect(r.code).toBe(1);
+      expect(r.err).toMatch(/record 2/);
+      expect(await users()).toEqual([]);
+    });
   });
 
   describe('--dry-run', () => {

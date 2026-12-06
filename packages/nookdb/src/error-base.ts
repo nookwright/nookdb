@@ -17,7 +17,9 @@ export class NookError extends Error {
     super(message, options);
     // Restore the prototype chain after `super(message)` so `instanceof`
     // works in environments that transpile `class` to ES5 functions
-    // (sub-ES2015 targets). On ES2022 emit this is a no-op but harmless.
+    // (sub-ES2015 targets). `new.target` is the class actually constructed,
+    // so this covers every subclass, including those without a
+    // constructor of their own. On ES2022 emit this is a no-op.
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
@@ -28,7 +30,7 @@ export class NookPlatformError extends NookError {
     message: string,
     public readonly descriptor: PlatformDescriptor,
   ) {
+    // The base constructor restores the prototype (of a subclass too).
     super(message);
-    Object.setPrototypeOf(this, NookPlatformError.prototype);
   }
 }

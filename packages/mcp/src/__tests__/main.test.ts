@@ -72,7 +72,7 @@ describe('runStdioServer', () => {
     };
     const waitFor = async (id: number): Promise<{ result?: unknown }> => {
       for (let tries = 0; tries < 200; tries++) {
-        const hit = lines.map((l) => JSON.parse(l) as { id?: number }).find((m) => m.id === id);
+        const hit = lines.map((l) => JSON.parse(l) as { id?: number; result?: unknown }).find((m) => m.id === id);
         if (hit) return hit;
         await new Promise((r) => setTimeout(r, 10));
       }

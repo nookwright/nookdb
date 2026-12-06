@@ -41,7 +41,7 @@ describe('collection.insertMany', () => {
     expect(ids).toHaveLength(2);
     expect(ids[0]).toBe('a');
     expect(ids[1]).toMatch(/^[0-9a-f-]{36}$/);
-    const b = await db.users.findOne({ id: ids[1] });
+    const b = await db.users.findOne({ id: ids[1]! });
     expect(b).toEqual({ id: ids[1], email: 'b@x.io', role: 'admin' });
     expect((await db.users.findOne({ id: 'a' }))?.role).toBe('user');
     expect(await db.users.count({ role: 'user' })).toBe(1);

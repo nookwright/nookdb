@@ -17,7 +17,8 @@ describe('PermissiveAuthorizer', () => {
     const a = new PermissiveAuthorizer();
     for (const kind of ['insert', 'find', 'findOne', 'count', 'delete', 'subscribe'] as const) {
       const op: BridgeOp = { collection: 'users', kind };
-      expect(await Promise.resolve(a.authorize(fakeSender, op))).toBe(true);
+      const authorizer: Authorizer = a;
+      expect(await Promise.resolve(authorizer.authorize(fakeSender, op))).toBe(true);
     }
   });
 });
@@ -29,7 +30,8 @@ describe('Authorizer interface', () => {
         return false;
       }
     }
-    expect(new Deny().authorize(fakeSender, { collection: 'x', kind: 'find' })).toBe(false);
+    const deny: Authorizer = new Deny();
+    expect(deny.authorize(fakeSender, { collection: 'x', kind: 'find' })).toBe(false);
   });
 
   it('is implementable with an async decision', async () => {

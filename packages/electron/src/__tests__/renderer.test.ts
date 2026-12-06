@@ -94,7 +94,7 @@ describe('renderer insertMany', () => {
       expect(ids[0]).toBe('a');
       expect(ids).toHaveLength(2);
       // The id the main process generated is the stored one.
-      expect((await remote.people.findOne({ uid: ids[1] }))?.name).toBe('Bob');
+      expect((await remote.people.findOne({ uid: ids[1]! }))?.name).toBe('Bob');
       expect(await remote.people.count()).toBe(2);
     });
   });
@@ -337,9 +337,37 @@ describe('connectNook robustness', () => {
 
   it('reports a host error by its explicit kind', async () => {
     await withBridge(peopleSchema, async (remote) => {
-      await expect(remote.people.find({ name: { $regex: 'x' } })).rejects.toBeInstanceOf(
+      await expect(remote.people.find({ name: { $regex: 'x' } } as never)).rejects.toBeInstanceOf(
         NookInvalidArgError,
       );
     });
+  });
+});
+
+describe('connectNook with a schema that differs from the host', () => {
+  it('rejects with a NookSchemaError that says what to fix', async () => {
+    const hostSchema = { people: s.collection({ uid: s.id(), name: s.string() }) };
+    const rendererSchema = {
+      people: s.collection({ uid: s.id(), name: s.string(), team: s.string() }),
+    };
+    const dir = await mkdtemp(join(tmpdir(), 'renderer-mismatch-'));
+    const db = await open(join(dir, 'app.db'), { schema: hostSchema });
+    const host = new Host(db, hostSchema, new PermissiveAuthorizer());
+    const { client, server } = makePortPair();
+    // A real MessagePort delivers the messages posted before a close first.
+    const ordered: ServerTransport = { ...server, close: () => queueMicrotask(() => server.close()) };
+    host.acceptClient(ordered, sender);
+    try {
+      const err = await connectNook({ schema: rendererSchema, transport: client }).catch(
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(NookSchemaError);
+      expect((err as Error).message).toMatch(/descriptor mismatch/);
+      expect((err as Error).message).toMatch(/same schema/);
+    } finally {
+      await host.close();
+      db.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

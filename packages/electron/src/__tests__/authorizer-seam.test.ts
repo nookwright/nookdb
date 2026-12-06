@@ -111,7 +111,8 @@ describe('pluggable authorizer through the public exports', () => {
       expect(captured!.sender.webContentsId).toBe(1);
       expect(captured!.op.collection).toBe('users');
       expect(captured!.op.kind).toBe('insert');
-      expect(captured!.op.doc).toEqual({ role: 'admin' });
+      // The host fills the generated id (and defaults) before authorizing.
+      expect(captured!.op.doc).toEqual({ id: expect.any(String), role: 'admin' });
 
       // Allow path: find on users.
       t.inject({

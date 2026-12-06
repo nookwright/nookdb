@@ -388,7 +388,7 @@ exposeNookBridge(ipcRenderer);
 
 // Renderer
 import { connectNook, NookForbiddenError, NookTimeoutError } from '@nookdb/electron/renderer';
-const db = await connectNook({ schema, timeoutMs? }); // RemoteDatabase<typeof schema>
+const db = await connectNook({ schema, timeoutMs?, portTimeoutMs? }); // RemoteDatabase<typeof schema>
 db.todos.find(filter, options);    // every Collection method except explain*
 await db.transaction(async (tx) => { … }, { undoable? }); // runs on the host, as in main
 await db.notes.putAttachment(id, 'photo', file); // Uint8Array | ArrayBuffer | Blob; also on tx.<collection>

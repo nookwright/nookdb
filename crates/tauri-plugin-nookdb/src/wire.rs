@@ -10,10 +10,9 @@
 
 #![allow(clippy::missing_errors_doc)]
 
-use std::fmt::Write as _;
 use std::time::Duration;
 
-use nookdb_core::{ChangeLogOptions, LogEntry, LogPage, NookError, UndoOptions, UndoOutcome};
+use nookdb_core::{ChangeLogOptions, NookError, UndoOptions, UndoOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -145,76 +144,15 @@ impl From<nookdb_core::UndoState> for UndoStateWire {
     }
 }
 
-fn push_doc(out: &mut String, bytes: Option<&[u8]>) -> Result<(), NookError> {
-    match bytes {
-        None => out.push_str("null"),
-        Some(b) => out.push_str(std::str::from_utf8(b).map_err(|_| NookError::Corruption {
-            msg: "stored document is not UTF-8 JSON".to_string(),
-        })?),
-    }
-    Ok(())
-}
-
-fn push_entry(out: &mut String, e: &LogEntry) -> Result<(), NookError> {
-    let id = if e.id.is_empty() {
-        Value::Null
-    } else {
-        Value::String(String::from_utf8_lossy(&e.id).into_owned())
-    };
-    let _ = write!(
-        out,
-        "{{\"seq\":{},\"tx\":{},\"at\":{},\"collection\":{},\"op\":\"{}\",\"id\":{},\"before\":",
-        e.seq,
-        e.tx,
-        e.at_ms,
-        Value::String(e.collection.clone()),
-        e.op.as_str(),
-        id
-    );
-    push_doc(out, e.before.as_deref())?;
-    out.push_str(",\"after\":");
-    push_doc(out, e.after.as_deref())?;
-    out.push('}');
-    Ok(())
-}
-
-/// A change log page as JSON: `{entries, head, oldest, next}`. Documents are
-/// embedded as their stored JSON text.
-pub fn page_json(page: &LogPage) -> Result<String, NookError> {
-    let mut out = String::from("{\"entries\":[");
-    for (i, e) in page.entries.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        push_entry(&mut out, e)?;
-    }
-    let _ = write!(
-        out,
-        "],\"head\":{},\"oldest\":{},\"next\":{}}}",
-        page.head, page.oldest, page.next
-    );
-    Ok(out)
-}
+/// A change log page as JSON: `{entries, head, oldest, next}` (the shape
+/// the Node binding returns). Documents are embedded as their stored JSON
+/// text.
+pub use nookdb_core::history_json::page_json;
 
 /// An undo / redo outcome with the undo state after it, as JSON.
 #[must_use]
 pub fn outcome_json(o: &UndoOutcome, state: UndoStateWire) -> String {
-    let mut v = match o {
-        UndoOutcome::Applied { collections } => {
-            serde_json::json!({ "status": "applied", "collections": collections })
-        }
-        UndoOutcome::Empty => serde_json::json!({ "status": "empty" }),
-        UndoOutcome::Conflict {
-            collection,
-            id,
-            reason,
-        } => serde_json::json!({
-            "status": "conflict",
-            "collection": collection,
-            "id": id,
-            "reason": reason,
-        }),
-    };
+    let mut v = nookdb_core::history_json::outcome_value(o);
     v["state"] = serde_json::json!({ "canUndo": state.can_undo, "canRedo": state.can_redo });
     v.to_string()
 }

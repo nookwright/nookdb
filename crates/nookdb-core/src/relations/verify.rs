@@ -113,6 +113,16 @@ pub fn verify_references(
     db.write(|tx| apply(tx, schema, &declared))
 }
 
+/// [`verify_references`] inside `tx`: checks and records every reference
+/// `schema` declares that `tx`'s index table has not recorded (a restore
+/// checks the restored documents in its own transaction).
+pub fn verify_in(
+    tx: &mut WriteTx<'_>,
+    schema: &SchemaIr,
+) -> Result<ReferenceCheckReport, NookError> {
+    apply(tx, schema, &declared(schema))
+}
+
 fn apply(
     tx: &mut WriteTx<'_>,
     schema: &SchemaIr,

@@ -1,9 +1,9 @@
 ---
 title: CLI
-description: nookdb command reference — backup, restore, migrate, inspect, export, import, studio, mcp.
+description: nookdb command reference — backup, restore, migrate, inspect, export, import, mcp, studio.
 ---
 
-`@nookdb/cli` ships a small `nookdb` binary for backup, restore, migration ledger management, and database inspection.
+`@nookdb/cli` ships a small `nookdb` binary for `backup`, `restore`, migrations (`migrate`), database inspection (`inspect`), `export` and `import` of collections as JSON, JSON Lines or CSV, `mcp` (serve a database to an MCP client) and `studio` (browse and edit it in nookdb Studio).
 
 ## Install
 
@@ -202,7 +202,7 @@ nookdb import ./app.db users.json --collection users --schema ./schema.mjs --mod
 Options:
 - `--schema <module>` — required. Each record goes through the typed API, so it is checked exactly like an `insert` from your app: required fields, types, `min`/`max`, enum values, unique indexes. Ids and `.default(...)` values are filled in when a record leaves them out. In a collection with [`.timestamps()`](/guides/schema-dsl/#timestamps), a record's `createdAt` and `updatedAt` are kept, and set to the import time when it leaves them out.
 - `--format json|jsonl|csv` — defaults to the file extension (`.json`, `.jsonl` or `.ndjson`, `.csv`).
-- `--mode insert|upsert` — `insert` (the default) rejects a record whose id already exists; `upsert` replaces that document as a whole.
+- `--mode insert|upsert` — `insert` (the default) rejects a record whose id already exists; `upsert` replaces that document as a whole, like `collection.upsert()`: its `createdAt` is kept, and a record equal to the stored document changes nothing. Records of the file may swap unique values between them, except in a collection other collections reference (`s.ref`).
 - `--dry-run` — validate everything, write nothing.
 - `--ignore-unknown` — drop CSV columns and JSON fields the schema does not declare. Without it they are errors.
 - `--no-escape-formulas` — keep the apostrophe that `nookdb export` puts before a CSV string starting with `=`, `+`, `-`, `@`, a tab or a carriage return. By default it is dropped (a string that starts with an apostrophe followed by anything else is always kept as it is).

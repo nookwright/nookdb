@@ -32,8 +32,8 @@ use nookdb_core::relations::verify_references;
 use nookdb_core::schema::ir::{OnDelete, SchemaIr};
 use nookdb_core::search::SearchOptions;
 use nookdb_core::{
-    backup_to_path, restore_from_path, CommitEvent, CommitObserver, Database, NookError,
-    ObserverHandle, RestoreOptions,
+    backup_to_path, restore_from_path_with_schema, CommitEvent, CommitObserver, Database,
+    NookError, ObserverHandle, RestoreOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1275,7 +1275,9 @@ impl Engine {
     pub fn restore(&self, access: &Access, src: &Path, opts: RestoreOpts) -> Result<RestoreStats> {
         let (db, schema) = self.handles()?;
         Self::check_whole_db(access)?;
-        let stats = restore_from_path(
+        // Indexes are rebuilt and references verified in the restore's own
+        // transaction, so live queries never see an empty index.
+        let stats = restore_from_path_with_schema(
             &db,
             src,
             RestoreOptions {
@@ -1286,9 +1288,8 @@ impl Engine {
                 // so an encrypted backup is refused with an encryption error.
                 backup_key: None,
             },
+            Some(&schema),
         )?;
-        sync_indexes(&db, &schema)?;
-        verify_references(&db, &schema)?;
         Ok(RestoreStats {
             entry_count: stats.entry_count,
             bytes_read: stats.bytes_read,

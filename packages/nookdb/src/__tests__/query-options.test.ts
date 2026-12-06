@@ -15,12 +15,11 @@ function stubNative() {
 }
 
 const builder = { $type: {} as { id: string; n: number }, _fields: {} } as never;
-const noTx = ((cb: never) => Promise.resolve(cb)) as never;
 
 describe('query options serialization', () => {
   it('serializes sort object to ordered pairs on the wire', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.find({ n: { $gt: 1 } }, { sort: { n: 'desc' }, limit: 5, offset: 2 });
     expect(native.find).toHaveBeenCalledWith(
       'u',
@@ -31,14 +30,14 @@ describe('query options serialization', () => {
 
   it('omits optionsJson when no options given (backward compat)', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.find({});
     expect(native.find).toHaveBeenCalledWith('u', JSON.stringify({}), undefined);
   });
 
   it('passes options through findOne and count', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.findOne({}, { sort: { n: 'asc' } });
     await c.count({}, { limit: 10 });
     expect(native.findOne).toHaveBeenCalledWith('u', '{}', JSON.stringify({ sort: [['n', 'asc']] }));
@@ -47,21 +46,21 @@ describe('query options serialization', () => {
 
   it('sends limit:0 (meaningful falsy value, not dropped)', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.find({}, { limit: 0 });
     expect(native.find).toHaveBeenCalledWith('u', '{}', JSON.stringify({ limit: 0 }));
   });
 
   it('empty sort object with no other options sends undefined', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.find({}, { sort: {} });
     expect(native.find).toHaveBeenCalledWith('u', '{}', undefined);
   });
 
   it('array sort form preserves priority order verbatim', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.find({}, { sort: [['status', 'asc'], ['updatedAt', 'desc']] });
     expect(native.find).toHaveBeenCalledWith(
       'u',
@@ -72,7 +71,7 @@ describe('query options serialization', () => {
 
   it('array sort form preserves order for integer-like field names', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     // Object form would let JS hoist "2" ahead of "rank"; the array form must not.
     await c.find({}, { sort: [['rank', 'asc'], ['2', 'desc']] });
     expect(native.find).toHaveBeenCalledWith(
@@ -84,7 +83,7 @@ describe('query options serialization', () => {
 
   it('throws on multi-key object sort with an integer-like field name', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await expect(c.find({}, { sort: { rank: 'asc', '2': 'desc' } })).rejects.toThrow(
       /integer-like field names/,
     );
@@ -93,7 +92,7 @@ describe('query options serialization', () => {
 
   it('allows a single integer-like key in object form (order is unambiguous)', async () => {
     const native = stubNative();
-    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder, noTx);
+    const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.find({}, { sort: { '2024': 'asc' } });
     expect(native.find).toHaveBeenCalledWith('u', '{}', JSON.stringify({ sort: [['2024', 'asc']] }));
   });

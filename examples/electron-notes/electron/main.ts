@@ -13,7 +13,7 @@ async function openWindow(host: HostHandle, x: number): Promise<void> {
     x,
     y: 80,
     webPreferences: {
-      preload: join(HERE, 'preload.js'),
+      preload: join(HERE, 'preload.mjs'),
       contextIsolation: true,
       sandbox: false,
     },

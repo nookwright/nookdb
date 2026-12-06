@@ -19,7 +19,7 @@ function fakeLive(initial: number[]): {
         next = undefined;
       };
     },
-    dispose: vi.fn<() => void>(),
+    dispose: vi.fn<[], void>(),
     [Symbol.asyncIterator]() {
       return {
         next: (): Promise<IteratorResult<number[]>> =>
@@ -44,7 +44,7 @@ function fakeLiveWithError(initial: number[]): {
         onErrorCb = undefined;
       };
     },
-    dispose: vi.fn<() => void>(),
+    dispose: vi.fn<[], void>(),
     [Symbol.asyncIterator]() {
       return {
         next: (): Promise<IteratorResult<number[]>> =>
@@ -69,7 +69,7 @@ class Boundary extends Component<{ children: ReactNode }, { caught: boolean }> {
   static getDerivedStateFromError(): { caught: boolean } {
     return { caught: true };
   }
-  componentDidCatch(): void {
+  override componentDidCatch(): void {
     // required for React 18 concurrent mode to commit the fallback
   }
   override render(): ReactNode {
@@ -236,7 +236,7 @@ function lazyLive(): {
         next = undefined;
       };
     },
-    dispose: vi.fn<() => void>(),
+    dispose: vi.fn<[], void>(),
   } as unknown as LiveQuery<number>;
   return { lq, emit: (v) => next?.(v), isSubscribed: () => next !== undefined };
 }

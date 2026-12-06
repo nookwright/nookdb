@@ -123,7 +123,7 @@ async function withBridge(
   }
 }
 
-function bytes(n: number, seed = 0): Uint8Array {
+function bytes(n: number, seed = 0): Uint8Array<ArrayBuffer> {
   const b = new Uint8Array(n);
   for (let i = 0; i < n; i++) b[i] = (i % 251) ^ seed;
   return b;

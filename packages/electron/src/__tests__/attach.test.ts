@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, type Mock } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -80,7 +80,7 @@ function setup() {
   const wc = new FakeWebContents();
   const win: AttachableWindow = { webContents: wc };
   let n = 0;
-  const connections: { port: FakePort; sender: SenderInfo; drop: ReturnType<typeof vi.fn> }[] = [];
+  const connections: { port: FakePort; sender: SenderInfo; drop: Mock<[], void> }[] = [];
   const onDetach = vi.fn();
   const deps = {
     newChannel: () => {

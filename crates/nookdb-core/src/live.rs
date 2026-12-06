@@ -731,6 +731,54 @@ mod tests {
     }
 
     #[test]
+    fn indexed_live_query_never_shows_an_empty_result_after_a_schema_aware_restore() {
+        let (db, ir) = setup();
+        let d = tempfile::tempdir().unwrap();
+        let src = Database::open_in_memory().unwrap();
+        insert(&src, &ir, &serde_json::json!({"id":"r1","role":"admin"}));
+        insert(&src, &ir, &serde_json::json!({"id":"r2","role":"admin"}));
+        let snap = d.path().join("snap.nbkp");
+        crate::backup::backup_to_path(&src, &snap, None).unwrap();
+
+        crate::index::sync_indexes(&db, &ir).unwrap();
+        insert(&db, &ir, &serde_json::json!({"id":"old","role":"admin"}));
+        let engine = LiveEngine::new(db.clone(), ir.clone());
+        let admins = Arc::new(VecSink::default());
+        let (_b, _) = engine.register(
+            "u",
+            serde_json::json!({"role":"admin"}),
+            crate::query::QueryOptions::default(),
+            admins.clone(),
+        );
+
+        // The indexes are rebuilt in the restore's own transaction, so the
+        // first recompute after it already reads the rebuilt index.
+        crate::backup::restore_from_path_with_schema(
+            &db,
+            &snap,
+            crate::backup::RestoreOptions {
+                allow_overwrite: true,
+                ..Default::default()
+            },
+            Some(&ir),
+        )
+        .unwrap();
+
+        let want = Some(vec!["r1".to_string(), "r2".to_string()]);
+        wait_until(|| !admins.0.lock().unwrap().is_empty());
+        let emitted = admins.0.lock().unwrap().clone();
+        let first: serde_json::Value = serde_json::from_str(&emitted[0]).unwrap();
+        let mut ids: Vec<String> = first["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        assert_eq!(Some(ids), want, "first emission after restore: {emitted:?}");
+    }
+
+    #[test]
     fn register_with_options_sorts_and_limits_initial_and_recompute() {
         let (db, ir) = setup();
         for (id, n) in [("a", 3), ("b", 1), ("c", 2)] {

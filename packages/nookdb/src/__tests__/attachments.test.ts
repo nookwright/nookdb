@@ -9,6 +9,7 @@ import {
   backupToPath,
   open,
   restoreFromPath,
+  type AttachmentData,
   type AttachmentField,
   type AttachmentMeta,
   type StoredAttachment,
@@ -144,10 +145,10 @@ describe('putAttachment / getAttachment / removeAttachment', () => {
       expect((await db.notes.getAttachment('n', 'photo'))?.data.length).toBe(0);
 
       const data = bytes(3 * 1000 + 7, 2);
-      const inputs = [
+      const inputs: AttachmentData[] = [
         data,
         new Uint8Array(data),
-        data.buffer.slice(data.byteOffset, data.byteOffset + data.length),
+        data.buffer.slice(data.byteOffset, data.byteOffset + data.length) as ArrayBuffer,
         new Blob([data], { type: 'image/png' }),
         Readable.from([data.subarray(0, 1000), data.subarray(1000)]),
         Readable.toWeb(Readable.from([data])) as ReadableStream<Uint8Array>,

@@ -65,7 +65,7 @@ describe('makeCollection — live()', () => {
     const native = makeNativeStub();
     const builder = makeBuilderStub();
     const c = makeCollection(native as never, 'orders', builder);
-    const lq = c.live({ status: 'open' });
+    const lq = c.live({ status: 'open' } as never);
     // Wait for the async native.live call to be made (constructor fires it)
     await vi.waitFor(() =>
       expect(native.live).toHaveBeenCalledWith(

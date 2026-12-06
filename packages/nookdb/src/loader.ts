@@ -15,13 +15,18 @@ export interface PlatformDescriptor {
   libc: SupportedLibc;
 }
 
+/**
+ * The package holding the prebuilt binary for each target: the per-platform
+ * packages `@nookdb/binding` installs as optional dependencies.
+ */
 const SUPPORTED_TARGETS: Readonly<Record<string, string>> = Object.freeze({
-  'win32:x64:null': '@nookdb/core-win32-x64-msvc',
-  'win32:arm64:null': '@nookdb/core-win32-arm64-msvc',
-  'darwin:x64:null': '@nookdb/core-darwin-x64',
-  'darwin:arm64:null': '@nookdb/core-darwin-arm64',
-  'linux:x64:glibc': '@nookdb/core-linux-x64-gnu',
-  'linux:arm64:glibc': '@nookdb/core-linux-arm64-gnu',
+  'win32:x64:null': '@nookdb/binding-win32-x64-msvc',
+  'win32:arm64:null': '@nookdb/binding-win32-arm64-msvc',
+  'darwin:x64:null': '@nookdb/binding-darwin-x64',
+  'darwin:arm64:null': '@nookdb/binding-darwin-arm64',
+  'linux:x64:glibc': '@nookdb/binding-linux-x64-gnu',
+  'linux:arm64:glibc': '@nookdb/binding-linux-arm64-gnu',
+  'linux:x64:musl': '@nookdb/binding-linux-x64-musl',
 });
 
 /**
@@ -38,7 +43,7 @@ export function resolveBindingPackageName(descriptor: PlatformDescriptor): strin
     throw new NookPlatformError(
       `Nook does not ship a prebuilt binary for platform '${descriptor.platform}-${descriptor.arch}'${
         descriptor.libc ? ` (libc=${descriptor.libc})` : ''
-      }. Supported targets: ${Object.values(SUPPORTED_TARGETS).join(', ')}. To use Nook on this platform, install Rust and run with --build-from-source.`,
+      }. Supported targets: ${Object.values(SUPPORTED_TARGETS).join(', ')}. To use nookdb on this platform, build the binding from a checkout of the repository with Rust installed (\`pnpm build:napi\`).`,
       descriptor,
     );
   }
@@ -71,9 +76,10 @@ let cachedBinding: BindingModule | null = null;
  * Loads the platform-appropriate native binding. The result is cached;
  * subsequent calls return the same instance.
  *
- * If the published per-platform package is not installed (for example
- * in a source checkout), the loader falls back to the in-tree dev build
- * at `@nookdb/binding`.
+ * `@nookdb/binding` (a dependency of this package) picks the per-platform
+ * package for this machine, musl included, or the in-tree build in a source
+ * checkout. The per-platform package is also tried directly, for installs
+ * that hoisted it next to this package.
  */
 export function loadBinding(): BindingModule {
   if (cachedBinding !== null) {
@@ -81,21 +87,22 @@ export function loadBinding(): BindingModule {
   }
 
   const descriptor = detectPlatform();
-  const primaryPackage = resolveBindingPackageName(descriptor);
+  const platformPackage = resolveBindingPackageName(descriptor);
 
   try {
-    cachedBinding = require(primaryPackage) as BindingModule;
+    cachedBinding = require('@nookdb/binding') as BindingModule;
     return cachedBinding;
-  } catch (primaryErr) {
-    // Fallback: in-tree dev binding
+  } catch (bindingErr) {
     try {
-      cachedBinding = require('@nookdb/binding') as BindingModule;
+      cachedBinding = require(platformPackage) as BindingModule;
       return cachedBinding;
-    } catch (fallbackErr) {
+    } catch {
       throw new NookPlatformError(
-        `Failed to load Nook native binding. Tried '${primaryPackage}' and the dev fallback '@nookdb/binding'. Did you run \`pnpm build:napi\`? Original error: ${
-          (primaryErr as Error).message
-        }`,
+        `Failed to load the nookdb native binding for ${descriptor.platform}-${descriptor.arch}: ${
+          (bindingErr as Error).message
+        }\nThe binary ships in '${platformPackage}', an optional dependency of '@nookdb/binding': ` +
+          `reinstall your dependencies without --no-optional / --omit=optional, on the platform ` +
+          `the app runs on. In a source checkout, run \`pnpm build:napi\` first.`,
         descriptor,
       );
     }

@@ -273,9 +273,9 @@ export function assertRemoteCollectionNamesAllowed(schema: SchemaShape): void {
  * is byte-identical to its main-process form.
  *
  * Default-filling (UUID v7 + `.default()`) happens in the main process:
- * the host runs `insert` / `insertMany` / `upsert` through the
- * main-process collection, which fills them before the Rust core
- * validates the document.
+ * the host fills the documents of `insert` / `insertMany` / `upsert`
+ * before its authorizer sees them, so a renderer write stores the same
+ * document as the same write made in the main process.
  */
 export function makeRemoteCollection<TDoc>(
   dispatcher: RpcDispatcher,

@@ -1073,8 +1073,25 @@ impl<'a> Collection<'a> {
         // unique-colliding inserts within ONE `db.write` conflict.
         for idx in &self.ir.indexes {
             if idx.unique && tuple_exists_writing(tx, &self.name, idx, doc)? {
+                let field = idx.display_name();
+                let value = |f: &String| doc.get(f).cloned().unwrap_or(Value::Null);
+                let mut shown = match idx.fields.as_slice() {
+                    [one] => value(one).to_string(),
+                    many => Value::Array(many.iter().map(value).collect()).to_string(),
+                };
+                if shown.len() > 80 {
+                    let mut cut = 77;
+                    while !shown.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    shown.truncate(cut);
+                    shown.push_str("...");
+                }
                 return Err(NookError::Conflict {
-                    msg: format!("{}.{} duplicate", self.name, idx.display_name()),
+                    msg: format!(
+                        "{}.{field} duplicate: another document already has {field} = {shown}",
+                        self.name
+                    ),
                 });
             }
         }

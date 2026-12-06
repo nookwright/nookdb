@@ -23,14 +23,17 @@ export interface ProgramCtx {
 }
 
 /**
- * Builds the root commander Program. Subcommands (backup, restore,
- * migrate, inspect) are registered by their own tasks.
+ * Builds the root commander Program with every subcommand registered:
+ * backup, restore, migrate, inspect, mcp, export, import and studio.
  */
 export function buildProgram(ctx: ProgramCtx): Command {
   const program = new Command();
   program
     .name('nookdb')
-    .description('CLI for nookdb — backup, restore, migrate, inspect.')
+    .description(
+      'CLI for nookdb: backup, restore, migrate, inspect, export, import, mcp (serve to an ' +
+        'MCP client) and studio (browse in nookdb Studio).',
+    )
     .version(pkg.version)
     .option('--debug', 'print stack traces on error', false)
     .showHelpAfterError(false)

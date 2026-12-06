@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.json",
+  "compilerOptions": { "rootDir": ".", "declaration": false, "declarationMap": false },
   "include": ["src/**/*.ts", "vite.config.ts", "vite.preload.config.ts", "vitest.config.ts"],
   "exclude": ["src/ui/**", "src/electron/preload.ts", "dist", "node_modules"]
 }

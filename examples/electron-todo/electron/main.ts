@@ -17,7 +17,7 @@ async function createWindow() {
     width: 720,
     height: 600,
     webPreferences: {
-      preload: join(HERE, 'preload.js'),
+      preload: join(HERE, 'preload.mjs'),
       contextIsolation: true,
       sandbox: false,
     },

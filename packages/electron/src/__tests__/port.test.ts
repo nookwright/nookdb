@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MessageChannel, type MessagePort as NodeMessagePort } from 'node:worker_threads';
-import { electronPortTransport, type PortWindow } from '../renderer/port.js';
+import {
+  DEFAULT_PORT_TIMEOUT_MS,
+  electronPortTransport,
+  type PortWindow,
+} from '../renderer/port.js';
+import { connectNook, NookTimeoutError } from '../renderer/index.js';
+import { s } from 'nookdb/schema';
 import { exposeNookBridge, type IpcRendererLike } from '../preload/index.js';
 import { PORT_MESSAGE, PORT_REQUEST } from '../shared/channel.js';
 import type { Envelope } from '../shared/wire.js';
@@ -119,14 +125,14 @@ describe('electronPortTransport (renderer port pickup)', () => {
 });
 
 class FakeIpc implements IpcRendererLike {
-  #listener: ((event: { ports: readonly unknown[] }) => void) | undefined;
-  on(channel: string, listener: (event: { ports: readonly unknown[] }) => void): this {
+  #listener: ((event: { ports: readonly MessagePort[] }) => void) | undefined;
+  on(channel: string, listener: (event: { ports: readonly MessagePort[] }) => void): this {
     expect(channel).toBe('nook:port');
     this.#listener = listener;
     return this;
   }
   deliver(port: unknown): void {
-    this.#listener?.({ ports: [port] });
+    this.#listener?.({ ports: [port as MessagePort] });
   }
 }
 
@@ -187,5 +193,74 @@ describe('exposeNookBridge (preload)', () => {
     expect(() => exposeNookBridge(undefined, asWindow(new FakeWindow()))).toThrow(
       /exposeNookBridge\(ipcRenderer\)/,
     );
+  });
+
+  it("the preload's error text does not look like an import statement", () => {
+    // Bundlers that inject code after the last `import … from '…'` (the
+    // CommonJS shims of electron-vite) find such text inside a string too,
+    // and break the preload bundle by injecting into the string.
+    let message = '';
+    try {
+      exposeNookBridge(undefined, asWindow(new FakeWindow()));
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).not.toBe('');
+    expect(message).not.toMatch(/import[\s\S]*?from\s*['"]/);
+  });
+});
+
+describe('waiting for the bridge port', () => {
+  it('rejects with an actionable NookTimeoutError when no port arrives', async () => {
+    const win = new FakeWindow();
+    const err: unknown = await electronPortTransport(asWindow(win), 20).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NookTimeoutError);
+    expect((err as Error).message).toMatch(/no bridge port arrived within 20 ms/);
+    expect((err as Error).message).toMatch(/exposeNookBridge\(\)/);
+    expect((err as Error).message).toMatch(/host\.attach\(win\)/);
+    // The listener is removed, so a late port is not picked up by a dead promise.
+    expect(win.listenerCount).toBe(0);
+  });
+
+  it('a port arriving in time clears the timer', async () => {
+    const win = new FakeWindow();
+    const cleared = vi.spyOn(globalThis, 'clearTimeout');
+    const pending = electronPortTransport(asWindow(win), 60_000);
+    const { port1 } = channel();
+    win.dispatch({ data: PORT_MESSAGE, source: win, ports: [port1] });
+    const transport = await pending;
+    expect(cleared).toHaveBeenCalledTimes(1);
+    cleared.mockRestore();
+    transport.close();
+  });
+
+  it('0 waits forever (no timer)', () => {
+    const win = new FakeWindow();
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    void electronPortTransport(asWindow(win), 0);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    expect(win.listenerCount).toBe(1);
+  });
+
+  it('connectNook passes portTimeoutMs to the default transport', async () => {
+    const win = new FakeWindow();
+    const g = globalThis as { window?: unknown };
+    const previous = g.window;
+    g.window = win;
+    try {
+      const err: unknown = await connectNook({
+        schema: { items: s.collection({ id: s.id() }) },
+        portTimeoutMs: 20,
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(NookTimeoutError);
+      expect(win.listenerCount).toBe(0);
+    } finally {
+      g.window = previous;
+    }
+  });
+
+  it('the default port timeout is finite', () => {
+    expect(DEFAULT_PORT_TIMEOUT_MS).toBe(10_000);
   });
 });

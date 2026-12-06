@@ -30,7 +30,7 @@ async function posts<T>(
   const { schema } = (await import(SCHEMA)) as { schema: SchemaShape };
   const db = await open(path, { schema });
   try {
-    return await fn((db as unknown as Record<string, never>)['posts']);
+    return await fn((db as unknown as { posts: Parameters<typeof fn>[0] }).posts);
   } finally {
     db.close();
   }
@@ -77,5 +77,32 @@ describe('CLI: collections with timestamps', () => {
       expect(d['createdAt']).toMatch(ISO);
       expect(d['updatedAt']).toBe(d['createdAt']);
     }
+  });
+
+  it('--mode upsert replaces in place: createdAt kept, unchanged records untouched', async () => {
+    const src = join(dir, 'src.db');
+    const file = join(dir, 'update.json');
+    await writeFile(
+      file,
+      JSON.stringify([
+        { id: 'p1', title: 'Old post, edited' },
+        { id: 'p2', title: 'Newer post' },
+        { id: 'p3', title: 'Brand new' },
+      ]),
+    );
+    const r = await cli([
+      'import', src, file, '--collection', 'posts', '--schema', SCHEMA, '--mode', 'upsert',
+    ]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe('imported 3 documents into posts (1 inserted, 2 replaced)\n');
+    const byId: Record<string, Doc> = Object.fromEntries(
+      (await posts(src, (c) => c.find())).map((d) => [d['id'], d]),
+    );
+    // A replacing upsert keeps the document's createdAt and stamps updatedAt.
+    expect(byId['p1']).toMatchObject({ title: 'Old post, edited', createdAt: DOCS[0]?.createdAt });
+    expect(byId['p1']?.['updatedAt']).not.toBe(DOCS[0]?.updatedAt);
+    // A record equal to the stored document changes nothing, not even updatedAt.
+    expect(byId['p2']).toEqual(DOCS[1]);
+    expect(byId['p3']?.['createdAt']).toMatch(ISO);
   });
 });

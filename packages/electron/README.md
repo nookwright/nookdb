@@ -97,7 +97,7 @@ host.attach(win);
 
 If the utility process exits, renderers see `NookClosedError`; with `restart`, a new process starts and pages reconnect with `connectNook()`. Unpack `.node` files from the asar archive when packaging.
 
-Calls time out after 30 s (`connectNook({ schema, timeoutMs })`) with `NookTimeoutError`; when the host closes, pending calls reject and live queries fail with `NookClosedError`.
+Calls time out after 30 s (`connectNook({ schema, timeoutMs })`) with `NookTimeoutError`, and so does waiting more than 10 s for the bridge port (`portTimeoutMs`; a missing preload or `host.attach(win)`); when the host closes, pending calls reject and live queries fail with `NookClosedError`.
 
 ## Docs
 

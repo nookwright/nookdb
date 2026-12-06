@@ -22,6 +22,8 @@ fn restore_into_non_empty_db_without_allow_overwrite_fails_with_conflict() {
     .unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("restore target not empty"), "got: {msg}");
+    // The message says how to get past it.
+    assert!(msg.contains("allowOverwrite"), "got: {msg}");
 }
 
 #[test]

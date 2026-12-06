@@ -332,6 +332,12 @@ export type {
   UpsertResult,
 } from './collection.js';
 export { idFieldOf, liveOneFilter, serializeUpdate } from './collection.js';
+/**
+ * Fills the generated id and the `.default(...)` values of a document, as
+ * `insert` does. @internal Used by the Electron host so the authorizer sees
+ * the document that is stored.
+ */
+export { applyDefaults } from './schema/defaults.js';
 export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter.js';
 export type {
   AggregatePlan,

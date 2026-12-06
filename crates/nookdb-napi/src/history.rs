@@ -1,15 +1,14 @@
 //! Change log, commit pings and undo/redo on the JS-facing `Database`.
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::Status;
 use napi_derive::napi;
+use nookdb_core::history_json::{outcome_value, page_json};
 use nookdb_core::{
-    ChangeLogOptions, CommitEvent, CommitObserver, LogEntry, LogPage, NookError, UndoOptions,
-    UndoOutcome,
+    ChangeLogOptions, CommitEvent, CommitObserver, NookError, UndoOptions, UndoOutcome,
 };
 use serde_json::Value;
 
@@ -77,76 +76,8 @@ fn parse_undo_options(json: &str) -> Result<UndoOptions, NookError> {
     Ok(UndoOptions { collections, limit })
 }
 
-/// Appends a stored document (JSON text) or `null`.
-fn push_doc(out: &mut String, bytes: Option<&[u8]>) -> Result<(), NookError> {
-    match bytes {
-        None => out.push_str("null"),
-        Some(b) => out.push_str(std::str::from_utf8(b).map_err(|_| NookError::Corruption {
-            msg: "stored document is not UTF-8 JSON".to_string(),
-        })?),
-    }
-    Ok(())
-}
-
-fn push_entry(out: &mut String, e: &LogEntry) -> Result<(), NookError> {
-    let id = if e.id.is_empty() {
-        Value::Null
-    } else {
-        Value::String(String::from_utf8_lossy(&e.id).into_owned())
-    };
-    let _ = write!(
-        out,
-        "{{\"seq\":{},\"tx\":{},\"at\":{},\"collection\":{},\"op\":\"{}\",\"id\":{},\"before\":",
-        e.seq,
-        e.tx,
-        e.at_ms,
-        Value::String(e.collection.clone()),
-        e.op.as_str(),
-        id
-    );
-    push_doc(out, e.before.as_deref())?;
-    out.push_str(",\"after\":");
-    push_doc(out, e.after.as_deref())?;
-    out.push('}');
-    Ok(())
-}
-
-/// The JSON form of a page: `{entries, head, oldest, next}`. Documents are
-/// embedded as their stored JSON text, without being re-encoded.
-fn page_json(page: &LogPage) -> Result<String, NookError> {
-    let mut out = String::from("{\"entries\":[");
-    for (i, e) in page.entries.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        push_entry(&mut out, e)?;
-    }
-    let _ = write!(
-        out,
-        "],\"head\":{},\"oldest\":{},\"next\":{}}}",
-        page.head, page.oldest, page.next
-    );
-    Ok(out)
-}
-
 fn outcome_json(o: &UndoOutcome) -> String {
-    match o {
-        UndoOutcome::Applied { collections } => {
-            serde_json::json!({ "status": "applied", "collections": collections }).to_string()
-        }
-        UndoOutcome::Empty => r#"{"status":"empty"}"#.to_string(),
-        UndoOutcome::Conflict {
-            collection,
-            id,
-            reason,
-        } => serde_json::json!({
-            "status": "conflict",
-            "collection": collection,
-            "id": id,
-            "reason": reason,
-        })
-        .to_string(),
-    }
+    outcome_value(o).to_string()
 }
 
 /// Seqs cross into JS as numbers; refuse a negative cursor.
