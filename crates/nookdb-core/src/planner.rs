@@ -23,13 +23,20 @@
 //! clause is implemented exactly by the scanned key ranges the plan has no
 //! residual filter, and `count` counts index entries without reading
 //! documents.
+//!
+//! On an encrypted database a field stored hashed (see
+//! [`crate::index::engine`]) serves only equality and `$in`: a range,
+//! `$startsWith` or sort on it ends the index's usable prefix, and the rest
+//! of the filter is checked per document.
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use crate::crypto::Keyring;
 use crate::filter::is_operator_object;
 use crate::index::engine::{
-    encode_index_value, escape_into, index_prefix, prefix_successor, TAG_NUMBER, TAG_STRING,
+    encode_index_value, escape_into, index_prefix, is_hashed, prefix_successor, stored_component,
+    TAG_NUMBER, TAG_STRING,
 };
 use crate::query::{QueryOptions, SortDir};
 use crate::schema::ir::{CollectionIr, IndexIr};
@@ -300,6 +307,8 @@ struct IndexPlan<'a> {
     exact_fields: Vec<&'a str>,
     /// Some field used by `ranges` is implemented only approximately.
     inexact: bool,
+    /// `false` when the last field is stored hashed: its order is lost.
+    sortable: bool,
 }
 
 impl IndexPlan<'_> {
@@ -326,16 +335,22 @@ impl IndexPlan<'_> {
     }
 
     /// The byte offset of the sort field's component when this index can
-    /// serve a single-key sort on `field`.
+    /// serve a single-key sort on `field`. Never for a hashed sort field
+    /// (`sortable` is `false`).
     fn sort_offset(&self, field: &str) -> Option<usize> {
         let last = self.index.fields.len() - 1;
-        (self.index.fields[last] == field && self.eq_len >= last)
+        (self.sortable && self.index.fields[last] == field && self.eq_len >= last)
             .then(|| self.offsets.get(last).copied())
             .flatten()
     }
 }
 
-fn plan_index<'a>(collection: &str, index: &'a IndexIr, conj: &Conjunction<'_>) -> IndexPlan<'a> {
+fn plan_index<'a>(
+    collection: &str,
+    index: &'a IndexIr,
+    conj: &Conjunction<'_>,
+    crypto: Option<&Keyring>,
+) -> IndexPlan<'a> {
     let mut prefix = index_prefix(collection, &index.fields);
     let mut plan = IndexPlan {
         index,
@@ -345,14 +360,33 @@ fn plan_index<'a>(collection: &str, index: &'a IndexIr, conj: &Conjunction<'_>) 
         offsets: Vec::new(),
         exact_fields: Vec::new(),
         inexact: false,
+        sortable: !is_hashed(crypto, index, index.fields.len() - 1),
     };
-    for field in &index.fields {
+    for (i, field) in index.fields.iter().enumerate() {
         plan.offsets.push(prefix.len());
         let conds = conj
             .fields
             .get(field.as_str())
             .map_or(&[][..], Vec::as_slice);
-        let fc = constraint_of(conds);
+        let mut fc = constraint_of(conds);
+        if is_hashed(crypto, index, i) {
+            // A keyed hash keeps equality only.
+            fc.constraint = match fc.constraint {
+                Some(Constraint::Eq(e)) => Some(Constraint::Eq(stored_component(
+                    crypto, collection, index, i, e,
+                ))),
+                Some(Constraint::In(encs)) => {
+                    let mut hashed: Vec<Vec<u8>> = encs
+                        .into_iter()
+                        .map(|e| stored_component(crypto, collection, index, i, e))
+                        .collect();
+                    hashed.sort();
+                    hashed.dedup();
+                    Some(Constraint::In(hashed))
+                }
+                Some(Constraint::Range { .. }) | None => None,
+            };
+        }
         let Some(constraint) = fc.constraint else {
             break;
         };
@@ -406,12 +440,14 @@ fn plan_index<'a>(collection: &str, index: &'a IndexIr, conj: &Conjunction<'_>) 
     plan
 }
 
-/// Plans `filter` (already validated) with `opts` against `ir`.
+/// Plans `filter` (already validated) with `opts` against `ir`. `crypto`
+/// is the database's keys (`None` when it is not encrypted).
 pub(crate) fn plan<'a>(
     collection: &str,
     ir: &'a CollectionIr,
     filter: &'a Value,
     opts: &QueryOptions,
+    crypto: Option<&Keyring>,
 ) -> Plan<'a> {
     let mut conj = Conjunction::default();
     if let Some(obj) = filter.as_object() {
@@ -435,7 +471,7 @@ pub(crate) fn plan<'a>(
     let mut plans: Vec<IndexPlan<'a>> = Vec::new();
     for index in &ir.indexes {
         if plans.iter().all(|p| p.index.fields != index.fields) {
-            plans.push(plan_index(collection, index, &conj));
+            plans.push(plan_index(collection, index, &conj, crypto));
         }
     }
 

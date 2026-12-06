@@ -1,6 +1,7 @@
 import { NookInvalidArgError } from 'nookdb';
 import { parseServerArgs, USAGE } from './args.js';
 import { formatError } from './errors.js';
+import { KEY_ENV, loadEncryptionKey, withKeyHint } from './key.js';
 import { loadSchemaModule } from './schema-module.js';
 import { runStdioServer } from './stdio.js';
 
@@ -12,6 +13,7 @@ import { runStdioServer } from './stdio.js';
 export async function main(
   argv: readonly string[],
   stderr: NodeJS.WritableStream = process.stderr,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
   let args;
   try {
@@ -24,21 +26,27 @@ export async function main(
     stderr.write(USAGE);
     return 0;
   }
+  let key: Buffer | undefined;
   try {
     const schema =
       args.schemaModule === undefined ? undefined : await loadSchemaModule(args.schemaModule);
     if (args.write && schema === undefined) {
       throw new NookInvalidArgError('--write needs --schema <module>');
     }
+    key = await loadEncryptionKey(args.keyFile, env);
     await runStdioServer({
       path: args.dbPath,
       write: args.write,
       ...(schema === undefined ? {} : { schema }),
       ...(args.maxResults === undefined ? {} : { maxResults: args.maxResults }),
+      ...(key === undefined ? {} : { encryptionKey: key }),
     });
     return 0;
   } catch (err) {
-    stderr.write(`nookdb-mcp: ${formatError(err)}\n`);
+    const hinted = withKeyHint(err, `Pass --key-file <path> or set ${KEY_ENV}.`);
+    stderr.write(`nookdb-mcp: ${formatError(hinted)}\n`);
     return 1;
+  } finally {
+    key?.fill(0);
   }
 }

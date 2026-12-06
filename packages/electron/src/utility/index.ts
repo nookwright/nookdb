@@ -24,8 +24,8 @@
 import { createRequire } from 'node:module';
 import { isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { NookInvalidArgError, NookStorageError } from 'nookdb';
-import type { ChangeLogOptions, UndoOptions } from 'nookdb';
+import { ENCRYPTION_KEY_BYTES, NookInvalidArgError, NookStorageError } from 'nookdb';
+import type { ChangeLogOptions, EncryptionOptions, UndoOptions } from 'nookdb';
 import type { ElectronMessagePortMain } from '../main/index.js';
 import { serializeError } from '../main/host.js';
 import { attachWindowControl, type AttachableWindow, type AttachedWindow } from '../main/attach.js';
@@ -71,6 +71,16 @@ export interface OpenUtilityHostOptions {
    * declaring more before any content is sent.
    */
   maxAttachmentSize?: number;
+  /**
+   * Encrypts the database at rest, as for `openHost`. The utility process
+   * opens the database, so the key is sent to it once, over its parent
+   * port (never over a renderer port), and it holds the key in memory
+   * while the database is open. The main process keeps its own copy for
+   * the host's lifetime so a restart can reopen the database, and zeroes
+   * it on `close()`. A wrong or missing key makes `openUtilityHost` reject
+   * with `NookEncryptionError`.
+   */
+  encryption?: EncryptionOptions;
   /**
    * Starts a new utility process when it exits unexpectedly. `true` allows
    * {@link DEFAULT_MAX_RESTARTS} restarts; `{ maxRestarts }` sets the number.
@@ -178,6 +188,24 @@ function moduleUrlOf(module: unknown): string {
   return pathToFileURL(module).href;
 }
 
+/**
+ * A copy of the key of `encryption`, checked to be 32 bytes, or
+ * `undefined`. Errors never include the key's bytes.
+ */
+function encryptionCopy(encryption: unknown): { key: Uint8Array } | undefined {
+  if (encryption === undefined) return undefined;
+  const key: unknown =
+    typeof encryption === 'object' && encryption !== null
+      ? (encryption as { key?: unknown }).key
+      : undefined;
+  if (!(key instanceof Uint8Array) || key.byteLength !== ENCRYPTION_KEY_BYTES) {
+    throw new NookInvalidArgError(
+      `openUtilityHost: encryption.key must be a Buffer or Uint8Array of exactly ${String(ENCRYPTION_KEY_BYTES)} bytes`,
+    );
+  }
+  return { key: new Uint8Array(key) };
+}
+
 function maxRestartsOf(restart: OpenUtilityHostOptions['restart']): number {
   if (restart === undefined || restart === false) return 0;
   if (restart === true) return DEFAULT_MAX_RESTARTS;
@@ -244,12 +272,17 @@ export async function createUtilityHost(
   ) {
     throw new NookInvalidArgError('maxAttachmentSize must be a non-negative integer');
   }
+  const encryption = encryptionCopy(options.encryption);
   const mainAuthorizer = options.authorizer;
   const openOptions: UtilityOpenOptions = {
     ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
     ...(options.undo === undefined ? {} : { undo: options.undo }),
     ...(options.transactions === undefined ? {} : { transactions: options.transactions }),
     ...(maxAttachmentSize === undefined ? {} : { maxAttachmentSize }),
+    ...(encryption === undefined ? {} : { encryption }),
+  };
+  const forgetKey = (): void => {
+    encryption?.key.fill(0);
   };
   const init: ToUtility = {
     type: 'nook:init',
@@ -362,6 +395,8 @@ export async function createUtilityHost(
   const die = (): void => {
     dead = true;
     closeQueue();
+    // No process will open the database again.
+    forgetKey();
   };
 
   const onCrash = (code: number): void => {
@@ -430,6 +465,7 @@ export async function createUtilityHost(
     await start();
   } catch (err) {
     child?.kill();
+    forgetKey();
     throw err;
   }
   if (!hasAuthorizer) {
@@ -482,7 +518,7 @@ export async function createUtilityHost(
           }),
         ]);
         clearTimeout(timer);
-      })();
+      })().finally(forgetKey);
       return closing;
     },
   };

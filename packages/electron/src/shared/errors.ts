@@ -3,6 +3,7 @@ import {
   NookClosedError,
   NookConflictError,
   NookCorruptionError,
+  NookEncryptionError,
   NookInvalidArgError,
   NookMigrationError,
   NookReferenceError,
@@ -42,6 +43,7 @@ const KIND_TO_CLASS: Readonly<Record<string, new (message: string) => NookError>
   schema: NookSchemaError,
   migration: NookMigrationError,
   reference: NookReferenceError,
+  encryption: NookEncryptionError,
 });
 
 /**

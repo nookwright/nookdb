@@ -44,6 +44,11 @@ export interface NookMcpServerOptions {
   write?: boolean;
   /** Most documents one `find` call returns, 1 to 10000. Default 100. */
   maxResults?: number;
+  /**
+   * The 32-byte key of an encrypted database. Without it an encrypted file
+   * is refused with `NookEncryptionError`.
+   */
+  encryptionKey?: Uint8Array;
 }
 
 /** A running server: connect `server` to a transport, `close()` when done. */
@@ -295,6 +300,7 @@ function fitResponse(docs: unknown[]): { docs: unknown[]; trimmed: boolean } {
 async function openDatabase(
   path: string,
   schema: SchemaShape | undefined,
+  key: Uint8Array | undefined,
 ): Promise<{ backend: Backend; typedDb?: SchemaDatabase<SchemaShape> }> {
   let info;
   try {
@@ -309,8 +315,9 @@ async function openDatabase(
     throw new NookInvalidArgError(`not a database file: ${path}`);
   }
   try {
-    if (schema === undefined) return { backend: rawBackend(await open(path)) };
-    const typedDb = await open(path, { schema });
+    const encryption = key === undefined ? {} : { encryption: { key } };
+    if (schema === undefined) return { backend: rawBackend(await open(path, encryption)) };
+    const typedDb = await open(path, { schema, ...encryption });
     return { backend: typedBackend(typedDb, schema), typedDb };
   } catch (err) {
     if (isLockedError(err)) {
@@ -374,7 +381,7 @@ export async function createNookMcpServer(options: NookMcpServerOptions): Promis
     );
   }
 
-  const { backend, typedDb } = await openDatabase(options.path, schema);
+  const { backend, typedDb } = await openDatabase(options.path, schema, options.encryptionKey);
 
   const server = new McpServer(
     { name: 'nookdb', version: pkg.version },

@@ -19,6 +19,7 @@ describe('collection names that clash with database members', () => {
         'migrateRun',
         'migrateStatus',
         'restore',
+        'rekey',
         'transaction',
         'changes',
         'changeLog',

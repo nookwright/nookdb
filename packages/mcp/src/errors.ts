@@ -2,6 +2,7 @@ import {
   NookClosedError,
   NookConflictError,
   NookCorruptionError,
+  NookEncryptionError,
   NookError,
   NookInvalidArgError,
   NookMigrationError,
@@ -28,6 +29,7 @@ const KINDS: readonly [new (msg: string) => NookError, string][] = [
   [NookSchemaError, 'schema'],
   [NookMigrationError, 'migration'],
   [NookReferenceError, 'reference'],
+  [NookEncryptionError, 'encryption'],
 ];
 
 /**

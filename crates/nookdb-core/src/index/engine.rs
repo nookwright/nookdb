@@ -33,9 +33,24 @@
 //! The string escape keeps byte order (`"a"` < `"a\0b"` < `"ab"`) and makes
 //! the encoding self-delimiting, so no two values collide and a value that
 //! is a byte prefix of another never matches it.
+//!
+//! # Encrypted databases
+//!
+//! On an encrypted database (see [`crate::crypto`]):
+//!
+//! - a field not marked `.plaintext()` is stored as `0x50` followed by the
+//!   32-byte HMAC-SHA256 of its encoding above (keyed, and bound to the
+//!   collection and field). Equal values still share a component, so
+//!   equality, `$in` and unique checks work; ranges, prefixes and sorts do
+//!   not, and the planner never uses such a component for them;
+//! - `doc_id` in the key is the document's token (as in the document table),
+//!   and the value is the id sealed with AES-256-GCM (bound to the key), so
+//!   index reads still return ids without the file revealing them.
 use redb::TableDefinition;
 use serde_json::{Number, Value};
 
+use crate::crypto::keyring::AAD_INDEX;
+use crate::crypto::Keyring;
 use crate::error::NookError;
 use crate::schema::ir::IndexIr;
 use crate::storage::{ReadTx, WriteTx};
@@ -54,6 +69,11 @@ pub(crate) const TAG_NUMBER: u8 = 0x20;
 pub(crate) const TAG_STRING: u8 = 0x30;
 /// Type tag of an encoded array or object component.
 pub(crate) const TAG_OTHER: u8 = 0x40;
+/// Type tag of a hashed component (encrypted database, field not marked
+/// plaintext): followed by a 32-byte keyed hash.
+pub(crate) const TAG_HASH: u8 = 0x50;
+/// Payload length of a hashed component.
+const HASH_LEN: usize = 32;
 /// Type tag of an encoded null or missing component.
 pub(crate) const TAG_NULL: u8 = 0xF0;
 
@@ -159,7 +179,73 @@ pub(crate) fn component_len(bytes: &[u8]) -> Option<usize> {
             }
         }
         TAG_OTHER | TAG_NULL => Some(1),
+        TAG_HASH => (bytes.len() > HASH_LEN).then_some(HASH_LEN + 1),
         _ => None,
+    }
+}
+
+/// `true` when field `i` of `idx` is stored hashed: the database is
+/// encrypted and the field is not marked plaintext.
+pub(crate) fn is_hashed(crypto: Option<&Keyring>, idx: &IndexIr, i: usize) -> bool {
+    crypto.is_some() && !idx.plaintext.get(i).copied().unwrap_or(false)
+}
+
+/// `true` when some field of `idx` is stored hashed.
+pub(crate) fn has_hashed(crypto: Option<&Keyring>, idx: &IndexIr) -> bool {
+    (0..idx.fields.len()).any(|i| is_hashed(crypto, idx, i))
+}
+
+/// Appends the hashed component standing for the encoded component `enc`
+/// of `field`.
+pub(crate) fn push_hashed(
+    k: &Keyring,
+    collection: &str,
+    field: &str,
+    enc: &[u8],
+    out: &mut Vec<u8>,
+) {
+    out.push(TAG_HASH);
+    out.extend_from_slice(&k.index_hash(collection, field, enc));
+}
+
+/// The component of field `i` of `idx` for the encoded component `enc`:
+/// `enc` itself, or its hashed form.
+pub(crate) fn stored_component(
+    crypto: Option<&Keyring>,
+    collection: &str,
+    idx: &IndexIr,
+    i: usize,
+    enc: Vec<u8>,
+) -> Vec<u8> {
+    match crypto {
+        Some(k) if is_hashed(crypto, idx, i) => {
+            let mut out = Vec::with_capacity(HASH_LEN + 1);
+            push_hashed(k, collection, &idx.fields[i], &enc, &mut out);
+            out
+        }
+        _ => enc,
+    }
+}
+
+/// The bytes a document id occupies at the end of an index key: the id, or
+/// its token on an encrypted database.
+pub(crate) fn id_ref(crypto: Option<&Keyring>, collection: &str, id: &[u8]) -> Vec<u8> {
+    crypto.map_or_else(|| id.to_vec(), |k| k.doc_token(collection, id).to_vec())
+}
+
+/// The document id stored as the value of the index entry `key`.
+///
+/// # Errors
+///
+/// `NookError::Corruption` when a sealed id fails authentication.
+pub(crate) fn open_entry_id(
+    crypto: Option<&Keyring>,
+    key: &[u8],
+    value: Vec<u8>,
+) -> Result<Vec<u8>, NookError> {
+    match crypto {
+        None => Ok(value),
+        Some(k) => k.open_id(AAD_INDEX, key, &value),
     }
 }
 
@@ -192,24 +278,46 @@ pub(crate) fn index_prefix(collection: &str, fields: &[String]) -> Vec<u8> {
     k
 }
 
-/// Appends the encoded components of `doc` for every field of `idx`.
-fn encode_components(idx: &IndexIr, doc: &Value, out: &mut Vec<u8>) {
-    for f in &idx.fields {
-        encode_component(doc.get(f), out);
+/// Appends the stored components of `doc` for every field of `idx`
+/// (hashed where [`is_hashed`]).
+fn encode_components(
+    crypto: Option<&Keyring>,
+    collection: &str,
+    idx: &IndexIr,
+    doc: &Value,
+    out: &mut Vec<u8>,
+) {
+    let mut enc = Vec::new();
+    for (i, f) in idx.fields.iter().enumerate() {
+        match crypto {
+            Some(k) if is_hashed(crypto, idx, i) => {
+                enc.clear();
+                encode_component(doc.get(f), &mut enc);
+                push_hashed(k, collection, f, &enc, out);
+            }
+            _ => encode_component(doc.get(f), out),
+        }
     }
 }
 
-/// The encoded component tuple of `doc` under `idx` (no prefix, no id).
+/// The encoded component tuple of `doc` under `idx` (no prefix, no id), in
+/// the plaintext encoding: used to compare tuples in memory.
 pub(crate) fn encode_tuple(idx: &IndexIr, doc: &Value) -> Vec<u8> {
     let mut out = Vec::new();
-    encode_components(idx, doc, &mut out);
+    encode_components(None, "", idx, doc, &mut out);
     out
 }
 
-fn entry_key(collection: &str, idx: &IndexIr, doc: &Value, doc_id: &[u8]) -> Vec<u8> {
+fn entry_key(
+    crypto: Option<&Keyring>,
+    collection: &str,
+    idx: &IndexIr,
+    doc: &Value,
+    doc_id: &[u8],
+) -> Vec<u8> {
     let mut k = index_prefix(collection, &idx.fields);
-    encode_components(idx, doc, &mut k);
-    k.extend_from_slice(doc_id);
+    encode_components(crypto, collection, idx, doc, &mut k);
+    k.extend_from_slice(&id_ref(crypto, collection, doc_id));
     k
 }
 
@@ -249,7 +357,14 @@ pub fn put_doc_entry(
     doc: &Value,
     doc_id: &[u8],
 ) -> Result<(), NookError> {
-    tx.index_put(&entry_key(collection, idx, doc, doc_id), doc_id)
+    let key = entry_key(tx.crypto(), collection, idx, doc, doc_id);
+    match tx.crypto() {
+        None => tx.index_put(&key, doc_id),
+        Some(k) => {
+            let sealed = k.seal_id(AAD_INDEX, &key, doc_id)?;
+            tx.index_put(&key, &sealed)
+        }
+    }
 }
 
 /// Removes the entry for `doc` (stored under `doc_id`) from `idx`.
@@ -264,7 +379,7 @@ pub fn delete_doc_entry(
     doc: &Value,
     doc_id: &[u8],
 ) -> Result<(), NookError> {
-    tx.index_delete(&entry_key(collection, idx, doc, doc_id))
+    tx.index_delete(&entry_key(tx.crypto(), collection, idx, doc, doc_id))
 }
 
 /// `true` when `idx` already holds an entry with the same component tuple
@@ -280,24 +395,38 @@ pub fn tuple_exists_writing(
     idx: &IndexIr,
     doc: &Value,
 ) -> Result<bool, NookError> {
-    let (lo, hi) = tuple_range(collection, &idx.fields, &encode_tuple(idx, doc));
+    let mut tuple = Vec::new();
+    encode_components(tx.crypto(), collection, idx, doc, &mut tuple);
+    let (lo, hi) = tuple_range(collection, &idx.fields, &tuple);
     Ok(tx.index_range_count(&lo, &hi)? > 0)
 }
 
 /// Returns all doc ids indexed under the single-field index on `field` of
 /// `collection` with a value equal to `value`, in id order.
 ///
+/// On an encrypted database the field is looked up as a hashed component
+/// (a field not marked `.plaintext()`).
+///
 /// # Errors
 ///
-/// Returns `NookError::Storage` on underlying failure.
+/// Returns `NookError::Storage` on underlying failure, or
+/// `NookError::Corruption` when an entry fails authentication.
 pub fn lookup_eq(
     tx: &ReadTx,
     collection: &str,
     field: &str,
     value: &Value,
 ) -> Result<Vec<Vec<u8>>, NookError> {
-    let (lo, hi) = tuple_range(collection, &[field.to_string()], &encode_index_value(value));
-    tx.index_range_values(&lo, &hi)
+    let idx = IndexIr::new(vec![field.to_string()], false);
+    let comp = stored_component(tx.crypto(), collection, &idx, 0, encode_index_value(value));
+    let (lo, hi) = tuple_range(collection, &idx.fields, &comp);
+    let mut ids = tx
+        .index_range_entries(&lo, &hi)?
+        .into_iter()
+        .map(|(k, v)| open_entry_id(tx.crypto(), &k, v))
+        .collect::<Result<Vec<_>, _>>()?;
+    ids.sort();
+    Ok(ids)
 }
 
 #[cfg(test)]
@@ -311,10 +440,7 @@ mod tests {
     }
 
     fn single(field: &str) -> IndexIr {
-        IndexIr {
-            fields: vec![field.to_string()],
-            unique: false,
-        }
+        IndexIr::new(vec![field.to_string()], false)
     }
 
     fn enc(s: &str) -> Vec<u8> {
@@ -490,10 +616,7 @@ mod tests {
     #[test]
     fn unique_tuple_check_sees_the_write_transaction() {
         let db = db();
-        let idx = IndexIr {
-            fields: vec!["a".into(), "b".into()],
-            unique: true,
-        };
+        let idx = IndexIr::new(vec!["a".into(), "b".into()], true);
         db.write(|tx| {
             put_doc_entry(tx, "u", &idx, &json!({"a":1,"b":"x"}), b"1")?;
             assert!(tuple_exists_writing(

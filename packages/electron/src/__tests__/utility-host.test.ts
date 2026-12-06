@@ -6,8 +6,13 @@
  * traffic. The real process boundary is covered by the Playwright tests.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import {
   NookClosedError,
+  NookEncryptionError,
   NookInvalidArgError,
   NookMigrationError,
   NookStorageError,
@@ -405,6 +410,53 @@ describe('openUtilityHost (in-process fakes)', () => {
     expect(h.processes.every((p) => p.dead)).toBe(true);
   });
 
+  it('opens an encrypted database in the utility process with the key sent at start', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'utility-enc-'));
+    try {
+      const path = join(dir, 'app.db');
+      const key = randomBytes(32);
+      const original = Buffer.from(key);
+      const fileSchema = {
+        files: s.collection({ id: s.id(), file: s.attachment().optional() }),
+      };
+      const modules = { [MODULE]: { schema: fileSchema, authorizer: allowCollections(['files']) } };
+      const h = harness(modules);
+      const host = await createUtilityHost(path, { module: MODULE, encryption: { key } }, h.deps);
+      const { port1, port2 } = channel();
+      host.connectPort(port1, sender);
+      const db = await connectNook({ schema: fileSchema, transport: rendererTransport(port2) });
+      await db.files.insert({ id: 'f' });
+      await db.files.putAttachment('f', 'file', Buffer.from('UTILITYSECRETMARKER'));
+      expect((await db.files.getAttachment('f', 'file'))?.data).toEqual(
+        new Uint8Array(Buffer.from('UTILITYSECRETMARKER')),
+      );
+      db.close();
+      const init = h.processes[0]?.fromMain[0] as {
+        options: { encryption?: { key: Uint8Array } };
+      };
+      expect(init.options.encryption?.key).not.toBe(key);
+      await host.close();
+      // The main process's copy is zeroed on close; the caller's key is untouched.
+      expect(init.options.encryption?.key.every((b) => b === 0)).toBe(true);
+      expect(key.equals(original)).toBe(true);
+      expect((await readFile(path)).includes(Buffer.from('UTILITYSECRETMARKER'))).toBe(false);
+
+      // A wrong key, or none, is refused with the typed error.
+      await expect(
+        createUtilityHost(
+          path,
+          { module: MODULE, encryption: { key: randomBytes(32) } },
+          harness(modules).deps,
+        ),
+      ).rejects.toBeInstanceOf(NookEncryptionError);
+      await expect(
+        createUtilityHost(path, { module: MODULE }, harness(modules).deps),
+      ).rejects.toBeInstanceOf(NookEncryptionError);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('checks its options before starting a process', async () => {
     const h = harness({});
     await expect(
@@ -419,6 +471,13 @@ describe('openUtilityHost (in-process fakes)', () => {
     await expect(
       createUtilityHost(':memory:', { module: MODULE, maxAttachmentSize: -1 }, h.deps),
     ).rejects.toBeInstanceOf(NookInvalidArgError);
+    await expect(
+      createUtilityHost(
+        ':memory:',
+        { module: MODULE, encryption: { key: new Uint8Array(31) } },
+        h.deps,
+      ),
+    ).rejects.toThrow(/exactly 32 bytes/);
     expect(h.processes).toHaveLength(0);
   });
 

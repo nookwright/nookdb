@@ -40,6 +40,7 @@ interface RawField {
   variants?: string[];
   items?: RawField;
   searchable?: true;
+  plaintext?: true;
   ref?: RawRef;
   maxSize?: number;
   accept?: string[];
@@ -83,6 +84,7 @@ interface FieldState {
   regex?: string;
   variants?: string[];
   searchable?: true;
+  plaintext?: true;
   defaultVal?: unknown;
   /**
    * Item builder of an `array` field. Kept in the state (not only on the
@@ -156,6 +158,23 @@ class FieldBuilder<TOut, Opt extends boolean = false, Null extends boolean = fal
 
   default(val: unknown): FieldBuilder<TOut, Opt, Null> {
     return new FieldBuilder<TOut, Opt, Null>({ ...this._state, defaultVal: val });
+  }
+
+  /**
+   * On a database opened with `encryption`, keeps this field's index and
+   * full-text search entries unencrypted, so range queries, `$startsWith`,
+   * sorting through an index and full-text search work on it. The document
+   * itself stays encrypted, but the field's indexed values (or words) are
+   * readable in the file. Without it, an indexed field on an encrypted
+   * database is indexed by a keyed hash: equality and `$in` only.
+   *
+   * Has no effect on an unencrypted database, and none on the id field,
+   * whose values are always hidden. Chain it anywhere: it keeps the
+   * builder's type.
+   */
+  plaintext(): this {
+    const copy = Object.create(Object.getPrototypeOf(this) as object) as this;
+    return Object.assign(copy, this, { _state: { ...this._state, plaintext: true } });
   }
 
   /**
@@ -804,6 +823,7 @@ function emitFieldDescriptor(
   if (st.regex !== undefined) raw.regex = st.regex;
   if (st.variants !== undefined && st.variants.length > 0) raw.variants = st.variants;
   if (st.searchable === true) raw.searchable = true;
+  if (st.plaintext === true) raw.plaintext = true;
   if (st.type === 'array' && st.itemBuilder !== undefined) {
     raw.items = emitFieldDescriptor('__item__', st.itemBuilder);
   }

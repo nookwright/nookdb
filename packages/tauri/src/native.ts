@@ -6,7 +6,13 @@
  */
 
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { NookClosedError, NookError, type LiveKind, type UndoState } from 'nookdb/schema';
+import {
+  NookClosedError,
+  NookEncryptionError,
+  NookError,
+  type LiveKind,
+  type UndoState,
+} from 'nookdb/schema';
 import type { NativeSchemaDatabase } from 'nookdb/adapter';
 import { toNookError } from './errors.js';
 
@@ -104,8 +110,7 @@ export function tauriNative(connection: number): TauriNative {
     update: (collection, filterJson, opsJson) =>
       call('update', { collection, filterJson, opsJson }),
     upsert: (collection, docJson) => call('upsert', { collection, docJson }),
-    search: (collection, query, optionsJson) =>
-      call('search', { collection, query, optionsJson }),
+    search: (collection, query, optionsJson) => call('search', { collection, query, optionsJson }),
     explainSearch: (collection, query, optionsJson) =>
       call('explain_search', { collection, query, optionsJson }),
 
@@ -146,6 +151,17 @@ export function tauriNative(connection: number): TauriNative {
     txPutAttachment: rejectAttachments,
     txGetAttachment: rejectAttachments,
     txRemoveAttachment: rejectAttachments,
+
+    // The plugin opens databases unencrypted. As on any unencrypted
+    // database, `rekey(null)` has nothing to do and `rekey(key)` is refused.
+    rekey: (key) =>
+      key === null
+        ? Promise.resolve()
+        : Promise.reject(
+            new NookEncryptionError(
+              'encryption at rest is not supported with @nookdb/tauri yet: the database is not encrypted',
+            ),
+          ),
 
     verifyReferences: () => call('verify_references'),
     backup: (path) => call('backup', { path }),

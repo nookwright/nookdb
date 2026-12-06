@@ -34,6 +34,7 @@ import {
   NookSchemaError,
   NookMigrationError,
   NookReferenceError,
+  NookEncryptionError,        // wrong, missing or unexpected encryption key
   NookPlatformError,
   NookUndoConflictError,      // undo() / redo() refused (extends NookConflictError)
   NookChangeLogTrimmedError,  // db.changes({ since }) resumed past retained entries
@@ -45,6 +46,9 @@ import {
   // Relations
   relationName,               // 'authorId' → 'author', the default relation name of a reference field
   relationsOf,                // collection builder → Map<relation, { field, collection }>
+
+  // Encryption at rest
+  ENCRYPTION_KEY_BYTES,       // 32
 
   // Error mapping (rare — usually used internally)
   mapNativeError,
@@ -66,6 +70,7 @@ import type {
   Migration, MigrationStatus, // open(path, { schema, migrations })
   BackupStats, RestoreOptions, RestoreStats,
   ChangeLogOptions, UndoOptions, // open(path, { schema, changeLog, undo })
+  EncryptionOptions, OpenOptions, // open(path, { schema?, encryption: { key } })
   ChangeEntry, SchemaChange, ChangeOp, ChangeLogPage, ChangeLogReadOptions,
   ChangesOptions, ChangeStream, UndoState, UndoSource, TransactionOptions,
   StandardSchemaV1,           // the Standard Schema interface collections and fields implement
@@ -107,6 +112,15 @@ const scratch = await open(':memory:', { schema });   // in memory, e.g. in test
 
 In Rust, `nookdb_core::Database::open_in_memory()` opens the same kind of database, and `Database::is_in_memory()` tells the two apart.
 
+`options.encryption: { key }` (a 32-byte `Buffer` or `Uint8Array`) encrypts the database at rest with AES-256-GCM, on both overloads and for `':memory:'` too. A new or empty file becomes encrypted; an encrypted file must always be opened with its key. A wrong or missing key, or a key for a file that holds unencrypted data, throws `NookEncryptionError`; a key that is not 32 bytes throws `NookInvalidArgError`. Indexed fields become equality-only unless marked `.plaintext()`. See [Encryption at rest](/guides/encryption/).
+
+```ts
+const db = await open('./app.db', { schema, encryption: { key } });
+const bytes = await open('./raw.db', { encryption: { key } }); // bytes-only handle
+```
+
+In Rust: `Database::open_with_key(path, Some(&EncryptionKey::from_bytes(&key)?))`, `Database::open_in_memory_with_key`, `Database::is_encrypted()` and `Database::rekey(new_key, schema)`.
+
 ## `Database` (bytes-only handle)
 
 Returned by `open(path)` without options. The minimal byte-level API:
@@ -120,6 +134,7 @@ class Database {
   listCollectionNames(): Promise<string[]>;
   backup(destPath: string): Promise<BackupStats>;
   restore(srcPath: string, opts?: RestoreOptions): Promise<RestoreStats>;
+  rekey(key: Uint8Array | null): Promise<void>;            // see the typed handle
   migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }>;
   migrateRun(versions: number[]): Promise<void>;            // record versions without running code
   migrateListApplied(): Promise<number[]>;
@@ -130,7 +145,7 @@ class Database {
 
 ## `SchemaDatabase<TSchema>` (typed handle)
 
-Returned by `open(path, { schema, migrations? })`. Every collection key from `TSchema` becomes a typed `Collection` proxy on the handle, plus the same `backup` / `restore` / `migrate*` / `listCollectionNames` / `close` methods. Here `migrateStatus()` also returns `pending`, and `migrateListPending()` defaults to the versions of the `migrations` passed to `open`.
+Returned by `open(path, { schema, migrations? })`. Every collection key from `TSchema` becomes a typed `Collection` proxy on the handle, plus the same `backup` / `restore` / `rekey` / `migrate*` / `listCollectionNames` / `close` methods. Here `migrateStatus()` also returns `pending`, and `migrateListPending()` defaults to the versions of the `migrations` passed to `open`.
 
 ```ts
 interface Migration<TSchema> {
@@ -149,6 +164,10 @@ db.users.find(/* … */);
 db.backup(/* … */);
 db.close();
 ```
+
+`restore(path, { allowOverwrite?, skipSchemaCheck?, encryptionKey? })`: `encryptionKey` is the 32-byte key of an encrypted backup, needed only when it differs from the database's own key (or the database is not encrypted).
+
+`rekey(key)` re-encrypts an encrypted database under a new 32-byte key, and `rekey(null)` decrypts it in place, attachment content included, in one write transaction that also rebuilds the indexes; open it with the new key afterwards. On an unencrypted database `rekey(key)` throws `NookEncryptionError` (convert with a backup and restore instead). `rekey` is a reserved collection name.
 
 It also has `transaction(cb, options?)`: `cb` receives a `tx` with the same collections, and everything it writes commits together or not at all. See [Queries](/guides/queries/#transactions). `options.undoable: false` keeps the transaction out of the undo history.
 
@@ -344,6 +363,7 @@ const host = await openHost(path, {
   migrations?, changeLog?, undo?,  // as for open()
   transactions?: { timeoutMs?, maxOpen? }, // renderer transactions: 30 000 ms, 16 per window
   maxAttachmentSize?,              // as for open(); larger renderer uploads are refused up front
+  encryption?: { key },            // as for open(); renderers never see the key
 });
 host.attach(win);                  // → detach()
 host.connectPort(port, sender);
@@ -355,6 +375,7 @@ const host = await openUtilityHost(path, {
   module,                          // absolute path or file: URL; exports schema, authorizer?, migrations?
   authorizer?,                     // runs in the main process instead (one round trip per op)
   changeLog?, undo?, transactions?, maxAttachmentSize?,
+  encryption?: { key },            // sent once to the utility process over its parent port
   restart?: boolean | { maxRestarts? }, // true = 3 restarts
 });
 host.attach(win); host.connectPort(port, sender); await host.close();

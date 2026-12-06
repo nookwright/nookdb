@@ -3,10 +3,11 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use redb::Database as RedbDatabase;
 
+use crate::crypto::{EncryptionKey, Keyring};
 use crate::error::NookError;
 use crate::notify::{CommitEvent, CommitObserver, Notifier, ObserverHandle};
 use crate::storage::{Overlay, ReadTx, WriteTx};
@@ -40,6 +41,13 @@ pub struct Database {
     pub(crate) undo: crate::undo::UndoHistory,
     /// Attachment limits and bookkeeping (see [`crate::attachments`]).
     pub(crate) attachments: crate::attachments::Settings,
+    /// The keys of an encrypted database (see [`crate::crypto`]); `None`
+    /// when it is not encrypted. Replaced only by a rekey, while it holds
+    /// the writer slot: a transaction takes its keys right after starting
+    /// (a write transaction after taking the writer slot), under the read
+    /// lock, so it always pairs a snapshot with the keys it was written
+    /// with.
+    crypto: RwLock<Option<Arc<Keyring>>>,
 }
 
 /// What a write transaction is, for the undo stacks.
@@ -84,6 +92,25 @@ impl Database {
     /// be created, or if the database file cannot be opened or is locked by
     /// another process.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, NookError> {
+        Self::open_with_key(path, None)
+    }
+
+    /// Opens the database at `path` like [`Self::open`], encrypted with
+    /// `key` (see [`crate::crypto`]), or unencrypted for `None`.
+    ///
+    /// A new file, or an existing file that holds no data yet, becomes
+    /// encrypted with `key`. The key is checked against an encrypted file
+    /// before any user data is read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`], plus `NookError::Encryption` when the file is
+    /// encrypted and `key` is `None` or wrong, or when `key` is given for an
+    /// unencrypted file that already holds data.
+    pub fn open_with_key(
+        path: impl AsRef<Path>,
+        key: Option<&EncryptionKey>,
+    ) -> Result<Self, NookError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() && !parent.exists() {
@@ -91,7 +118,8 @@ impl Database {
             }
         }
         let inner = RedbDatabase::create(path).map_err(map_redb_db_error)?;
-        let db = Self::with_backend(inner, Backend::File);
+        let crypto = crate::crypto::attach(&inner, key)?;
+        let db = Self::with_backend(inner, Backend::File, crypto);
         db.log.set_dormant(crate::changelog::log_exists(&db.inner)?);
         Ok(db)
     }
@@ -109,13 +137,24 @@ impl Database {
     /// Returns `NookError::Storage` if redb cannot initialise the
     /// in-memory storage (in practice only on allocation failure).
     pub fn open_in_memory() -> Result<Self, NookError> {
+        Self::open_in_memory_with_key(None)
+    }
+
+    /// [`Self::open_in_memory`], encrypted with `key` (`None`: unencrypted).
+    /// Mostly useful in tests of code that runs on encrypted databases.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_in_memory`].
+    pub fn open_in_memory_with_key(key: Option<&EncryptionKey>) -> Result<Self, NookError> {
         let inner = redb::Builder::new()
             .create_with_backend(crate::memory::MemoryBackend::new())
             .map_err(map_redb_db_error)?;
-        Ok(Self::with_backend(inner, Backend::Memory))
+        let crypto = crate::crypto::attach(&inner, key)?;
+        Ok(Self::with_backend(inner, Backend::Memory, crypto))
     }
 
-    fn with_backend(inner: RedbDatabase, backend: Backend) -> Self {
+    fn with_backend(inner: RedbDatabase, backend: Backend, crypto: Option<Arc<Keyring>>) -> Self {
         Self {
             inner,
             backend,
@@ -124,7 +163,37 @@ impl Database {
             log: crate::changelog::LogState::default(),
             undo: crate::undo::UndoHistory::default(),
             attachments: crate::attachments::Settings::default(),
+            crypto: RwLock::new(crypto),
         }
+    }
+
+    /// `true` when the database is encrypted (see [`crate::crypto`]).
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        self.crypto_lock().is_some()
+    }
+
+    pub(crate) fn crypto_lock(&self) -> RwLockReadGuard<'_, Option<Arc<Keyring>>> {
+        self.crypto
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The current keys, or `None` for an unencrypted database.
+    pub(crate) fn keyring(&self) -> Option<Arc<Keyring>> {
+        self.crypto_lock().clone()
+    }
+
+    /// Replaces the keys (a rekey, holding the writer slot).
+    pub(crate) fn crypto_write(&self) -> std::sync::RwLockWriteGuard<'_, Option<Arc<Keyring>>> {
+        self.crypto
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Bumps the commit sequence number (see [`Self::overlay_is_current`]).
+    pub(crate) fn bump_commit_seq(&self) {
+        self.commit_seq.fetch_add(1, Ordering::SeqCst);
     }
 
     /// `true` for a database opened with [`Self::open_in_memory`].
@@ -152,8 +221,14 @@ impl Database {
     where
         F: FnOnce(&ReadTx) -> Result<R, NookError>,
     {
-        let txn = self.inner.begin_read().map_err(map_redb_tx_error)?;
-        let tx = ReadTx::new(&txn)?;
+        let (txn, crypto) = {
+            let crypto = self.crypto_lock();
+            (
+                self.inner.begin_read().map_err(map_redb_tx_error)?,
+                crypto.clone(),
+            )
+        };
+        let tx = ReadTx::new(&txn, crypto)?;
         f(&tx)
     }
 
@@ -206,13 +281,15 @@ impl Database {
         F: for<'tx> FnOnce(&mut WriteTx<'tx>, Option<&crate::undo::Stacks>) -> Result<R, NookError>,
     {
         let txn = self.inner.begin_write().map_err(map_redb_tx_error)?;
+        // Taken after the writer slot: a rekey swaps the keys while holding it.
+        let crypto = self.keyring();
         // Lock order: writer slot, then undo stacks (never the reverse).
         let mut stacks = self.undo.is_enabled().then(|| self.undo.lock());
         // Scope-drop `tx` (whose Tables immutably borrow `&txn`) BEFORE
         // `txn.commit()`/`txn.abort()` consume `txn` by value; `take_touched()`
         // moves the change-set out first so it outlives the drop.
         let (result, touched) = {
-            let mut tx = WriteTx::new(&txn)?;
+            let mut tx = WriteTx::new(&txn, crypto)?;
             let scope = stacks.as_deref().and_then(Option::as_ref);
             let r = f(&mut tx, scope).and_then(|value| {
                 crate::attachments::before_commit(&mut tx, self, scope).map(|()| value)
@@ -284,12 +361,16 @@ impl Database {
         let logging = log.is_some();
         // The writer slot is held, so this snapshot is the state the
         // transaction started from.
-        let snapshot = ReadTx::new(&self.inner.begin_read().map_err(map_redb_tx_error)?)?;
+        let crypto = tx.crypto_arc();
+        let snapshot = ReadTx::new(
+            &self.inner.begin_read().map_err(map_redb_tx_error)?,
+            crypto.clone(),
+        )?;
         let captured = crate::changelog::capture(&snapshot, tx, touched, |c| {
             logging || stacks.is_some_and(|s| s.covers(c))
         })?;
         if let Some(opts) = &log {
-            crate::changelog::append(txn, &captured, opts)?;
+            crate::changelog::append(txn, &captured, opts, crypto.as_deref())?;
         }
         Ok(Some(Tracked {
             reset: !captured.resets.is_empty(),
@@ -315,10 +396,11 @@ impl Database {
         F: for<'tx> FnOnce(&mut WriteTx<'tx>) -> Result<R, NookError>,
     {
         let txn = self.inner.begin_write().map_err(map_redb_tx_error)?;
+        let crypto = self.keyring();
         // `tx` borrows `txn`; drop it before `abort` consumes `txn`. Its
         // change-set is discarded with it.
         let result = {
-            let mut tx = WriteTx::new(&txn)?;
+            let mut tx = WriteTx::new(&txn, crypto)?;
             f(&mut tx)
         };
         if let Err(abort_err) = txn.abort() {
@@ -358,11 +440,12 @@ impl Database {
     pub fn begin_overlay(&self) -> Result<Overlay, NookError> {
         let writer = self.inner.begin_write().map_err(map_redb_tx_error)?;
         let seq = self.commit_seq.load(Ordering::SeqCst);
+        let crypto = self.keyring();
         let snapshot = self
             .inner
             .begin_read()
             .map_err(map_redb_tx_error)
-            .and_then(|txn| ReadTx::new(&txn));
+            .and_then(|txn| ReadTx::new(&txn, crypto));
         writer.abort().map_err(|e| NookError::Transaction {
             msg: format!("rollback failed ({e})"),
         })?;
@@ -456,7 +539,7 @@ pub(crate) fn map_redb_table_error(e: redb::TableError) -> NookError {
     }
 }
 
-fn map_redb_tx_error(e: redb::TransactionError) -> NookError {
+pub(crate) fn map_redb_tx_error(e: redb::TransactionError) -> NookError {
     match e {
         redb::TransactionError::Storage(s) => map_redb_storage_error(s),
         other => NookError::Transaction {
@@ -465,7 +548,7 @@ fn map_redb_tx_error(e: redb::TransactionError) -> NookError {
     }
 }
 
-fn map_redb_commit_error(e: redb::CommitError) -> NookError {
+pub(crate) fn map_redb_commit_error(e: redb::CommitError) -> NookError {
     match e {
         redb::CommitError::Storage(s) => map_redb_storage_error(s),
         other => NookError::Transaction {

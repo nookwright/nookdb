@@ -21,9 +21,20 @@ A database file can be open in one process at a time. If your app has it open, e
 
 Every `<db>` is a database file. The in-memory path `:memory:` is refused with an `[invalid_arg]` error: a command runs in its own process, so it would get a new, empty database that is gone when the command exits.
 
+### Encrypted databases
+
+Every command that opens a database (`backup`, `restore`, `inspect`, `export`, `import`, `migrate status`, `migrate run`, `mcp`) takes `--key-file <path>`, or reads the key from the `NOOKDB_KEY` environment variable when no key file is given. A key file holds the 32 raw bytes, 64 hex characters or the base64 of the 32 bytes; `NOOKDB_KEY` holds hex or base64.
+
+```bash
+nookdb inspect ./app.db --key-file ./db.key
+NOOKDB_KEY="$(cat db.key.hex)" nookdb export ./app.db --collection notes
+```
+
+There is no option that takes the key itself: command lines end up in shell history and are visible to other users in the process list. Without a key, an encrypted file is refused with `[encryption] … Pass --key-file <path> or set NOOKDB_KEY.`; a wrong key with `[encryption] … wrong encryption key`. See [Encryption at rest](/guides/encryption/).
+
 ### `nookdb backup <db> <out>`
 
-Create a portable `.nbkp` snapshot of `<db>` at `<out>`. The write is atomic (writes to `<out>.tmp` then renames).
+Create a portable `.nbkp` snapshot of `<db>` at `<out>`. The write is atomic (writes to `<out>.tmp` then renames). A backup of an encrypted database stays encrypted (`--key-file` opens it).
 
 ```bash
 nookdb backup ./app.db ./snapshots/2026-05-20.nbkp
@@ -42,7 +53,9 @@ nookdb restore ./snapshots/2026-05-20.nbkp ./app.db --allow-overwrite
 Options:
 - `--allow-overwrite` — allow restoring into a non-empty DB (destructive).
 - `--skip-schema-check` — skip the backup↔DB schema_hash validation.
-- `--create` — create `<db>` if it does not exist.
+- `--create` — create `<db>` if it does not exist. With `--key-file` (or `NOOKDB_KEY`) it is created encrypted, which is how to encrypt an existing database: back it up, then restore into a new file with a key.
+- `--key-file <path>` — the key of `<db>`.
+- `--backup-key-file <path>` — the key of an encrypted backup, when it is not `<db>`'s key (or `<db>` is not encrypted, which decrypts the data). Also read from `NOOKDB_BACKUP_KEY`.
 
 ### `nookdb migrate status <db> [--migrations <module>]`
 
@@ -114,6 +127,7 @@ Options:
 - `--schema <module>` — a module exporting `schema` (named or on its default export); enables typed queries, `explain` and exact schema details.
 - `--write` — also expose `insert`, `update` and `delete`. Requires `--schema`.
 - `--max-results <n>` — most documents one `find` call returns (default 100).
+- `--key-file <path>` — the key of an encrypted database (or set `NOOKDB_KEY`).
 
 The command prints nothing on stdout, which carries the protocol, and returns when the client disconnects. MCP clients normally start it themselves, e.g. `"command": "nookdb", "args": ["mcp", "/path/to/app.db"]`.
 
@@ -131,6 +145,7 @@ Options:
 - `--change-log` — open with the change log on; use it when your app records one, so Studio shows the history and its own edits are logged.
 - `--port <n>` — port on 127.0.0.1 (default: a free port).
 - `--no-open` — print the URL without opening a browser.
+- `--key-file <path>` — the key of an [encrypted](/guides/encryption/) database (or set `NOOKDB_KEY`).
 
 The file must not be open in another process, and while Studio runs your app cannot open it either.
 

@@ -22,7 +22,16 @@ redb = "2"
 regex = { version = "1", default-features = false, features = ["std", "perf-dfa", "unicode-perl"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-sha2 = "0.10"                            # schema_hash digest (SHA-256)
+sha2 = "0.10"                            # schema_hash digest (SHA-256); HMAC/HKDF hash for encryption
+# Encryption at rest (see `src/crypto/`). All audited RustCrypto crates:
+# AES-256-GCM for values, HMAC-SHA256 for deterministic tokens, HKDF-SHA256
+# to derive one subkey per purpose, zeroize to wipe key material on drop,
+# and getrandom for nonces and salts straight from the OS CSPRNG.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
+hmac = "0.12"
+hkdf = "0.12"
+zeroize = "1"
+getrandom = "0.2"
 # Full-text search tokenizer: UAX #29 word boundaries, and NFKD to fold accents.
 unicode-segmentation = "1"
 unicode-normalization = "0.1"

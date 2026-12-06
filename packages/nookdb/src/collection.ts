@@ -29,6 +29,7 @@
  * surfaces as the matching typed `NookError` subclass.
  */
 
+import type { NativeRestoreOptions } from './backup.js';
 import {
   mapNativeError,
   NookInvalidArgError,
@@ -328,8 +329,10 @@ export interface NativeSchemaDatabase extends LiveNative, NativeAttachments {
   backup(destPath: string): Promise<{ entryCount: number; bytesWritten: number }>;
   restore(
     srcPath: string,
-    opts?: { allowOverwrite?: boolean; skipSchemaCheck?: boolean },
+    opts?: NativeRestoreOptions,
   ): Promise<{ entryCount: number; bytesRead: number }>;
+  /** Re-encrypts with `key`, or decrypts for `null`. */
+  rekey(key: Buffer | null): Promise<void>;
   migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }>;
   migrateRun(versions: number[]): Promise<void>;
   migrateListApplied(): Promise<number[]>;

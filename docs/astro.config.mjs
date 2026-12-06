@@ -44,6 +44,7 @@ export default defineConfig({
             { label: 'Electron bridge', link: '/guides/electron-bridge/' },
             { label: 'Tauri', link: '/guides/tauri/' },
             { label: 'Backup / restore', link: '/guides/backup-restore/' },
+            { label: 'Encryption at rest', link: '/guides/encryption/' },
             { label: 'Testing your app', link: '/guides/testing/' },
             { label: 'Migrating from sehawq.db v5', link: '/guides/migrating-from-sehawq-v5/' },
           ],

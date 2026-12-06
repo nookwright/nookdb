@@ -1,3 +1,4 @@
+import { keyBuffer } from './encryption.js';
 import { mapNativeError } from './errors.js';
 
 export interface BackupStats {
@@ -22,6 +23,37 @@ export interface RestoreOptions {
    * side has no schema hash, the check is silently skipped.
    */
   skipSchemaCheck?: boolean;
+  /**
+   * The 32-byte key of an encrypted backup. Defaults to the database's own
+   * key, so it is only needed when the backup was made with another key or
+   * is restored into a database that is not encrypted. A wrong or missing
+   * key throws `NookEncryptionError` before anything is written.
+   */
+  encryptionKey?: Uint8Array;
+}
+
+/** The restore options the native binding takes. @internal */
+export interface NativeRestoreOptions {
+  allowOverwrite?: boolean;
+  skipSchemaCheck?: boolean;
+  backupKey?: Buffer;
+}
+
+/**
+ * Converts {@link RestoreOptions} for the native binding, copying the key.
+ * The caller zeroes `key` once the native call settles.
+ *
+ * @internal
+ */
+export function nativeRestoreOptions(opts: RestoreOptions | undefined): {
+  native: NativeRestoreOptions | undefined;
+  key: Buffer | undefined;
+} {
+  if (opts === undefined) return { native: undefined, key: undefined };
+  const { encryptionKey, ...rest } = opts;
+  if (encryptionKey === undefined) return { native: rest, key: undefined };
+  const key = keyBuffer(encryptionKey, 'encryptionKey');
+  return { native: { ...rest, backupKey: key }, key };
 }
 
 /** Minimal shape the freestanding helpers need from a Database-like handle. */

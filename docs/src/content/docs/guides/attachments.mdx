@@ -86,6 +86,7 @@ Deleting a document releases its files in the same transaction, including docume
 - Content is addressed by its SHA-256, so the same file put twice (in one document or many) is stored once.
 - The database counts how many document fields refer to each content and deletes it when the count reaches zero. Copying a document's metadata to another document (with `insert`, `update` or `upsert`) shares the content too.
 - Metadata whose content is not stored cannot be written: such a write fails with `NookInvalidArgError` ("… is not stored"). The only way to add content is `putAttachment`.
+- On an [encrypted](/guides/encryption/) database the content is encrypted too: every chunk is sealed with AES-256-GCM, and content is stored under a keyed hash of its SHA-256 instead of the SHA-256 itself, so the file does not reveal whether it holds a known file. Deduplication still works within the database. The `sha256` in the metadata is the real digest; it lives inside the encrypted document.
 
 ## Size limits
 
@@ -119,7 +120,7 @@ await db.transaction(async (tx) => {
 
 ## Backup, restore and export
 
-- `db.backup()` and `nookdb backup` include the content. See [Backup / restore](/guides/backup-restore/).
+- `db.backup()` and `nookdb backup` include the content. A backup of an encrypted database keeps it encrypted, and a restore re-encrypts it for the target. See [Backup / restore](/guides/backup-restore/).
 - `nookdb export` writes the metadata only, not the content. Importing such metadata works only into a database that already holds the content (one restored from a backup, for example); otherwise the import fails with "… is not stored". Use backup and restore to move files between databases.
 
 ## Electron

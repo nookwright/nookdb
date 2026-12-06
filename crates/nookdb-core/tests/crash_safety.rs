@@ -155,3 +155,101 @@ fn database_survives_three_consecutive_kills() {
         // Database `db` drops here, releasing the lock so the next round can open.
     }
 }
+
+/// Opens the database the rekey worker left behind with whichever test key
+/// it is under, retrying only while the killed process still holds the
+/// file. Exactly one of the two keys must work; the other must be refused
+/// as wrong.
+fn open_rekeyed_after_kill(db_path: &std::path::Path) -> nookdb_core::Database {
+    use nookdb_core::{Database, EncryptionKey, NookErrorKind};
+    use std::time::{Duration, Instant};
+    let keys = [[0x11u8; 32], [0x22u8; 32]].map(|k| EncryptionKey::from_bytes(&k).unwrap());
+    let deadline = Instant::now() + Duration::from_millis(2000);
+    // One open at a time: a second handle on the same file is refused.
+    let try_open = |k: &EncryptionKey| loop {
+        match Database::open_with_key(db_path, Some(k)) {
+            Err(e) if e.kind() == NookErrorKind::Storage => {
+                assert!(
+                    Instant::now() < deadline,
+                    "db did not reopen within deadline after worker kill: {e}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    };
+    let mut opened = None;
+    for (i, k) in keys.iter().enumerate() {
+        match try_open(k) {
+            Ok(db) => {
+                assert!(opened.is_none(), "both keys opened the database");
+                drop(db);
+                opened = Some(i);
+            }
+            Err(e) => assert_eq!(
+                e.kind(),
+                NookErrorKind::Encryption,
+                "post-kill reopen failed with a non-key error: {e}"
+            ),
+        }
+    }
+    let i = opened.expect("neither key opens the database after a killed rekey");
+    try_open(&keys[i]).unwrap()
+}
+
+#[test]
+#[serial]
+fn rekey_survives_kill_9() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("rekey.db");
+    let worker_exe = env!("CARGO_BIN_EXE_crash_worker");
+
+    for round in 0..3 {
+        let mut child = Command::new(worker_exe)
+            .arg(&db_path)
+            .arg("rekey")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn crash_worker");
+        // Long enough for many rekeys (each re-encrypts every document).
+        std::thread::sleep(Duration::from_millis(400));
+        child.kill().expect("kill worker");
+        let _ = child.wait();
+
+        let db = open_rekeyed_after_kill(&db_path);
+        db.read(|tx| {
+            let entries = tx.list_collection("worker")?;
+            assert_eq!(entries.len(), 200, "round {round}: documents lost or added");
+            for (key, value) in entries {
+                let i: u32 = std::str::from_utf8(&key).unwrap().parse().unwrap();
+                assert_eq!(value, format!("value {i}").as_bytes(), "round {round}");
+            }
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("round {round}: read failed: {e}"));
+        // Attachment content moves to the new keys in the same transaction:
+        // every content is readable, and each is stored exactly once.
+        let schema = nookdb_core::schema::ir::SchemaIr::compile(
+            r#"{"files":{"idField":"id","fields":[
+                {"name":"id","type":"id"},
+                {"name":"file","type":"attachment","optional":true}]}}"#,
+        )
+        .unwrap();
+        let files = nookdb_core::collection::Collection::new(&db, &schema, "files").unwrap();
+        for i in 0..3u32 {
+            let (_, data) = files
+                .get_attachment(&format!("f{i}"), "file")
+                .unwrap_or_else(|e| panic!("round {round}: attachment {i}: {e}"))
+                .unwrap_or_else(|| panic!("round {round}: attachment {i} lost"));
+            assert_eq!(
+                data,
+                format!("attachment {i} ").repeat(500).into_bytes(),
+                "round {round}"
+            );
+        }
+        let contents = db.attachment_contents().unwrap();
+        assert_eq!(contents.len(), 3, "round {round}");
+        assert!(contents.iter().all(|c| c.refs == 1), "round {round}");
+    }
+}

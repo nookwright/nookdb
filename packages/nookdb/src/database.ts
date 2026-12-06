@@ -40,7 +40,14 @@ import {
   type SearchHit,
   type SearchOptions,
 } from './search.js';
-import type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
+import {
+  nativeRestoreOptions,
+  type BackupStats,
+  type NativeRestoreOptions,
+  type RestoreOptions,
+  type RestoreStats,
+} from './backup.js';
+import { keyBuffer, withKey } from './encryption.js';
 import {
   defineHistoryMembers,
   HISTORY_MEMBER_NAMES,
@@ -64,14 +71,21 @@ export interface NativeDatabase {
   backup(destPath: string): Promise<{ entryCount: number; bytesWritten: number }>;
   restore(
     srcPath: string,
-    opts?: { allowOverwrite?: boolean; skipSchemaCheck?: boolean },
+    opts?: NativeRestoreOptions,
   ): Promise<{ entryCount: number; bytesRead: number }>;
+  /** Re-encrypts with `key`, or decrypts for `null`. */
+  rekey(key: Buffer | null): Promise<void>;
   migrateStatus(): Promise<{ currentVersion: number; appliedCount: number }>;
   migrateRun(versions: number[]): Promise<void>;
   migrateListApplied(): Promise<number[]>;
   migrateListPending(versions: number[]): Promise<number[]>;
   listCollectionNames(): Promise<string[]>;
   close(): void;
+}
+
+/** The native copy of a `rekey` argument (`undefined` for `null`). */
+function rekeyBuffer(key: Uint8Array | null): Buffer | undefined {
+  return key === null ? undefined : keyBuffer(key, 'key');
 }
 
 /** One `(key, value)` pair returned from `listCollection`. */
@@ -135,8 +149,23 @@ export class Database {
   }
 
   async restore(srcPath: string, opts?: RestoreOptions): Promise<RestoreStats> {
+    const { native, key } = nativeRestoreOptions(opts);
     try {
-      return await this.inner.restore(srcPath, opts);
+      return await withKey(key, () => this.inner.restore(srcPath, native));
+    } catch (err) {
+      throw mapNativeError(err);
+    }
+  }
+
+  /**
+   * Re-encrypts an encrypted database with `key` (32 bytes), or decrypts
+   * it for `null`, in one write transaction. See the schema handle's
+   * `rekey`.
+   */
+  async rekey(key: Uint8Array | null): Promise<void> {
+    const copy = rekeyBuffer(key);
+    try {
+      await withKey(copy, () => this.inner.rekey(copy ?? null));
     } catch (err) {
       throw mapNativeError(err);
     }
@@ -321,6 +350,19 @@ export type SchemaDatabase<TSchema extends SchemaShape> = {
   close(): void;
   backup(destPath: string): Promise<BackupStats>;
   restore(srcPath: string, opts?: RestoreOptions): Promise<RestoreStats>;
+  /**
+   * Changes the encryption key of an encrypted database to `key` (32
+   * bytes), or decrypts it in place for `null`, in one write transaction:
+   * every document and change log entry is re-encrypted and the indexes
+   * are rebuilt. A crash or error leaves the database under the old key.
+   * Reopen with the new key afterwards.
+   *
+   * Throws {@link NookEncryptionError} on a database that is not
+   * encrypted: encrypting in place would leave the old plaintext in the
+   * file's free pages. Back it up and restore the backup into a new
+   * database opened with a key instead.
+   */
+  rekey(key: Uint8Array | null): Promise<void>;
   /** The migration ledger, with the pending versions of the `migrations` passed to `open`. */
   migrateStatus(): Promise<MigrationStatus>;
   /**
@@ -379,6 +421,7 @@ export const RESERVED_COLLECTION_NAMES = [
   'close',
   'backup',
   'restore',
+  'rekey',
   'migrateStatus',
   'migrateRun',
   'migrateListApplied',
@@ -696,8 +739,17 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
       }
     },
     async restore(srcPath: string, opts?: RestoreOptions): Promise<RestoreStats> {
+      const { native: nativeOpts, key } = nativeRestoreOptions(opts);
       try {
-        return await native.restore(srcPath, opts);
+        return await withKey(key, () => native.restore(srcPath, nativeOpts));
+      } catch (err) {
+        throw mapNativeError(err);
+      }
+    },
+    async rekey(key: Uint8Array | null): Promise<void> {
+      const copy = rekeyBuffer(key);
+      try {
+        await withKey(copy, () => native.rekey(copy ?? null));
       } catch (err) {
         throw mapNativeError(err);
       }

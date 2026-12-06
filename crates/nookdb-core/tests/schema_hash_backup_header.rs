@@ -50,6 +50,7 @@ fn backup_header_schema_hash_matches_schema_ir_hash() {
             allow_overwrite: false,
             skip_schema_check: false,
             current_schema_hash: Some(expected),
+            backup_key: None,
         },
     )
     .unwrap();
@@ -69,6 +70,7 @@ fn backup_header_schema_hash_matches_schema_ir_hash() {
             allow_overwrite: false,
             skip_schema_check: false,
             current_schema_hash: Some(tampered),
+            backup_key: None,
         },
     )
     .unwrap_err();

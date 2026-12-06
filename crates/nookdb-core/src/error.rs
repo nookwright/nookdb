@@ -20,6 +20,7 @@ pub enum NookErrorKind {
     Schema,
     Migration,
     Reference,
+    Encryption,
 }
 
 impl NookErrorKind {
@@ -36,6 +37,7 @@ impl NookErrorKind {
             Self::Schema => "schema",
             Self::Migration => "migration",
             Self::Reference => "reference",
+            Self::Encryption => "encryption",
         }
     }
 }
@@ -71,6 +73,13 @@ pub enum NookError {
     /// [`crate::relations`]).
     #[error("reference error: {msg}")]
     Reference { msg: String },
+
+    /// A problem with the database's encryption key: the file is encrypted
+    /// and no key was given, the key is wrong, a key was given for a file
+    /// that is not encrypted, or a backup needs another key (see
+    /// [`crate::crypto`]). The message never contains key material.
+    #[error("encryption error: {msg}")]
+    Encryption { msg: String },
 }
 
 impl NookError {
@@ -87,6 +96,7 @@ impl NookError {
             Self::Schema { .. } => NookErrorKind::Schema,
             Self::Migration { .. } => NookErrorKind::Migration,
             Self::Reference { .. } => NookErrorKind::Reference,
+            Self::Encryption { .. } => NookErrorKind::Encryption,
         }
     }
 
@@ -108,6 +118,7 @@ impl NookError {
             Self::Schema { msg } => Self::Schema { msg: prefix(msg) },
             Self::Migration { msg } => Self::Migration { msg: prefix(msg) },
             Self::Reference { msg } => Self::Reference { msg: prefix(msg) },
+            Self::Encryption { msg } => Self::Encryption { msg: prefix(msg) },
         }
     }
 }
@@ -127,6 +138,7 @@ mod tests {
         assert_eq!(NookErrorKind::Schema.as_str(), "schema");
         assert_eq!(NookErrorKind::Migration.as_str(), "migration");
         assert_eq!(NookErrorKind::Reference.as_str(), "reference");
+        assert_eq!(NookErrorKind::Encryption.as_str(), "encryption");
     }
 
     #[test]

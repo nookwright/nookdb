@@ -38,6 +38,14 @@
 //!
 //! A restore keeps the log (backups never contain it) and appends one
 //! [`LogOp::Reset`] entry per collection it cleared or restored.
+//!
+//! # Encryption
+//!
+//! On an encrypted database (see [`crate::crypto`]) an entry is version
+//! [`SEALED_VERSION`]: its commit time and `tx` stay readable (so retention
+//! can trim by age without the key), everything else (op, collection, id,
+//! before, after) is sealed with AES-256-GCM, bound to the entry's seq so
+//! entries cannot be swapped or reordered.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +54,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use redb::{ReadableTable, Table, TableDefinition};
 
+use crate::crypto::Keyring;
 use crate::database::{map_redb_storage_error, map_redb_table_error, Database};
 use crate::error::NookError;
 use crate::migrate::is_reserved_collection;
@@ -68,6 +77,10 @@ pub const TRIM_SLACK: usize = 64;
 
 /// Version byte of the entry encoding.
 const ENTRY_VERSION: u8 = 1;
+/// Version byte of an entry sealed with the database's key.
+const SEALED_VERSION: u8 = 2;
+/// Length of the readable part of an entry: version, `at_ms`, `tx`.
+const HEADER_LEN: usize = 17;
 
 /// How the change log is kept. All limits are optional; without any, the log
 /// grows without bound.
@@ -260,7 +273,13 @@ fn put_opt(out: &mut Vec<u8>, bytes: Option<&[u8]>) {
 /// Layout: version `u8`, `at_ms` `u64` BE, `tx` `u64` BE, op `u8`, then
 /// length-prefixed (`u32` BE) collection and id, then before and after,
 /// each a presence byte followed by a length-prefixed value.
+///
+/// With `crypto`, the version is [`SEALED_VERSION`] and everything after
+/// `tx` is sealed, with `"seq | version | at_ms | tx"` as associated data.
+#[allow(clippy::too_many_arguments)]
 fn encode_entry(
+    crypto: Option<&Keyring>,
+    seq: u64,
     tx: u64,
     at_ms: u64,
     collection: &str,
@@ -268,22 +287,43 @@ fn encode_entry(
     id: &[u8],
     before: Option<&[u8]>,
     after: Option<&[u8]>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, NookError> {
     let len = 32
         + collection.len()
         + id.len()
         + before.map_or(0, <[u8]>::len)
         + after.map_or(0, <[u8]>::len);
-    let mut out = Vec::with_capacity(len);
-    out.push(ENTRY_VERSION);
+    let mut body = Vec::with_capacity(len);
+    body.push(op.tag());
+    put_bytes(&mut body, collection.as_bytes());
+    put_bytes(&mut body, id);
+    put_opt(&mut body, before);
+    put_opt(&mut body, after);
+    let mut out = Vec::with_capacity(HEADER_LEN + len);
+    out.push(if crypto.is_some() {
+        SEALED_VERSION
+    } else {
+        ENTRY_VERSION
+    });
     out.extend_from_slice(&at_ms.to_be_bytes());
     out.extend_from_slice(&tx.to_be_bytes());
-    out.push(op.tag());
-    put_bytes(&mut out, collection.as_bytes());
-    put_bytes(&mut out, id);
-    put_opt(&mut out, before);
-    put_opt(&mut out, after);
-    out
+    match crypto {
+        None => out.extend_from_slice(&body),
+        Some(k) => {
+            let sealed = k.seal_log(&entry_aad(seq, &out), &body);
+            zeroize::Zeroize::zeroize(&mut body);
+            out.extend_from_slice(&sealed?);
+        }
+    }
+    Ok(out)
+}
+
+/// Associated data of a sealed entry: its seq and readable header.
+fn entry_aad(seq: u64, header: &[u8]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(8 + header.len());
+    aad.extend_from_slice(&seq.to_be_bytes());
+    aad.extend_from_slice(header);
+    aad
 }
 
 /// A cursor over encoded entry bytes.
@@ -324,13 +364,26 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn decode_entry(seq: u64, bytes: &[u8]) -> Result<LogEntry, NookError> {
+fn decode_entry(crypto: Option<&Keyring>, seq: u64, bytes: &[u8]) -> Result<LogEntry, NookError> {
     let mut r = Reader(bytes);
-    if r.u8()? != ENTRY_VERSION {
-        return Err(corrupt("unknown entry version"));
-    }
+    let version = r.u8()?;
     let at_ms = r.u64()?;
     let tx = r.u64()?;
+    let opened;
+    match version {
+        ENTRY_VERSION => {}
+        SEALED_VERSION => {
+            let Some(k) = crypto else {
+                return Err(NookError::Encryption {
+                    msg: "change log entry is encrypted, but the database was opened without a key"
+                        .to_string(),
+                });
+            };
+            opened = k.open_log(&entry_aad(seq, &bytes[..HEADER_LEN]), r.0)?;
+            r = Reader(&opened);
+        }
+        _ => return Err(corrupt("unknown entry version")),
+    }
     let op = LogOp::from_tag(r.u8()?)?;
     let collection = std::str::from_utf8(r.bytes()?)
         .map_err(|_| corrupt("collection name is not UTF-8"))?
@@ -419,6 +472,7 @@ pub(crate) fn append(
     txn: &redb::WriteTransaction,
     captured: &Captured,
     opts: &ChangeLogOptions,
+    crypto: Option<&Keyring>,
 ) -> Result<(), NookError> {
     if captured.diffs.is_empty() && captured.resets.is_empty() {
         return Ok(());
@@ -429,13 +483,15 @@ pub(crate) fn append(
     let tx = seq;
     let at = millis(&opts.clock);
     for c in &captured.resets {
-        let bytes = encode_entry(tx, at, c, LogOp::Reset, &[], None, None);
+        let bytes = encode_entry(crypto, seq, tx, at, c, LogOp::Reset, &[], None, None)?;
         log.insert(seq, bytes.as_slice())
             .map_err(map_redb_storage_error)?;
         seq += 1;
     }
     for d in &captured.diffs {
         let bytes = encode_entry(
+            crypto,
+            seq,
             tx,
             at,
             &d.collection,
@@ -443,7 +499,7 @@ pub(crate) fn append(
             &d.id,
             d.before.as_deref(),
             d.after.as_deref(),
-        );
+        )?;
         log.insert(seq, bytes.as_slice())
             .map_err(map_redb_storage_error)?;
         seq += 1;
@@ -484,6 +540,40 @@ fn trim(
         }
         log.remove(first).map_err(map_redb_storage_error)?;
         removed += 1;
+    }
+    Ok(())
+}
+
+/// Re-encodes every retained entry inside `txn`: opened with `old`,
+/// written with `new` (`None`: unencrypted). Used by a rekey.
+pub(crate) fn reencode(
+    txn: &redb::WriteTransaction,
+    old: Option<&Keyring>,
+    new: Option<&Keyring>,
+) -> Result<(), NookError> {
+    let mut log = match txn.open_table(LOG) {
+        Ok(t) => t,
+        Err(e) => return Err(map_redb_table_error(e)),
+    };
+    let mut rows = Vec::new();
+    for row in log.iter().map_err(map_redb_storage_error)? {
+        let (k, v) = row.map_err(map_redb_storage_error)?;
+        rows.push((k.value(), decode_entry(old, k.value(), v.value())?));
+    }
+    for (seq, e) in rows {
+        let bytes = encode_entry(
+            new,
+            seq,
+            e.tx,
+            e.at_ms,
+            &e.collection,
+            e.op,
+            &e.id,
+            e.before.as_deref(),
+            e.after.as_deref(),
+        )?;
+        log.insert(seq, bytes.as_slice())
+            .map_err(map_redb_storage_error)?;
     }
     Ok(())
 }
@@ -568,10 +658,14 @@ impl Database {
         limit: usize,
         collections: Option<&[String]>,
     ) -> Result<LogPage, NookError> {
-        let txn = self
-            .inner
-            .begin_read()
-            .map_err(|e| NookError::Transaction { msg: e.to_string() })?;
+        let (txn, crypto) = {
+            let crypto = self.crypto_lock();
+            let txn = self
+                .inner
+                .begin_read()
+                .map_err(|e| NookError::Transaction { msg: e.to_string() })?;
+            (txn, crypto.clone())
+        };
         let head = match txn.open_table(LOG_META) {
             Ok(meta) => meta
                 .get(NEXT_SEQ)
@@ -606,7 +700,7 @@ impl Database {
                 .map_err(map_redb_storage_error)?
             {
                 let (k, v) = row.map_err(map_redb_storage_error)?;
-                let entry = decode_entry(k.value(), v.value())?;
+                let entry = decode_entry(crypto.as_deref(), k.value(), v.value())?;
                 if wanted
                     .as_ref()
                     .map_or(true, |w| w.contains(entry.collection.as_str()))

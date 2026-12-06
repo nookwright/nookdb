@@ -43,6 +43,15 @@ export class NookReferenceError extends NookError {
   override readonly name = 'NookReferenceError';
 }
 
+/**
+ * An encryption key problem: a wrong key for an encrypted database or
+ * backup, a missing key, a key given for a database that is not encrypted,
+ * or a refused conversion. The message never contains key material.
+ */
+export class NookEncryptionError extends NookError {
+  override readonly name = 'NookEncryptionError';
+}
+
 const PREFIX_RE = /^\[([a-z_]+)\] (.*)$/s;
 
 /** The `document {index}: ` marker the core puts on a failed batch insert. */
@@ -98,6 +107,7 @@ const KIND_TO_CLASS: Readonly<Record<string, new (msg: string) => NookError>> = 
   schema: NookSchemaError,
   migration: NookMigrationError,
   reference: NookReferenceError,
+  encryption: NookEncryptionError,
 });
 
 /**

@@ -21,7 +21,7 @@ const EXIT_USAGE = 2;
 export async function run(argv: string[], ctx?: RunContext): Promise<number> {
   const stdout = ctx?.stdout ?? process.stdout;
   const stderr = ctx?.stderr ?? process.stderr;
-  const program = buildProgram({ stdout, stderr });
+  const program = buildProgram({ stdout, stderr, env: ctx?.env ?? process.env });
   program.configureOutput({
     writeOut: (str) => stdout.write(str),
     writeErr: (str) => stderr.write(str),

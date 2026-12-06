@@ -125,6 +125,7 @@ export {
   NookSchemaError,
   NookMigrationError,
   NookReferenceError,
+  NookEncryptionError,
   NookPlatformError,
   mapNativeError,
   withDocumentIndex,

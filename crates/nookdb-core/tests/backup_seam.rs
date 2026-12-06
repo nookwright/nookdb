@@ -39,6 +39,7 @@ fn seam_backup_mutate_restore_round_trips() {
             allow_overwrite: true,
             skip_schema_check: false,
             current_schema_hash: None,
+            backup_key: None,
         },
     )
     .unwrap();

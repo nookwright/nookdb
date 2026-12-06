@@ -18,4 +18,7 @@ pub struct JsRestoreStats {
 pub struct JsRestoreOptions {
     pub allow_overwrite: Option<bool>,
     pub skip_schema_check: Option<bool>,
+    /// The 32-byte key of an encrypted backup, when it differs from the
+    /// database's own key (or the database is not encrypted).
+    pub backup_key: Option<napi::bindgen_prelude::Buffer>,
 }

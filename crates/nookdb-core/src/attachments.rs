@@ -14,6 +14,19 @@
 //! | `c` sha256 index(u32 BE)  | one chunk of the content                    |
 //! | `o` sha256                | orphan marker: session, generation          |
 //!
+//! # Encrypted databases
+//!
+//! On an encrypted database (see [`crate::crypto`]) nothing in this table
+//! names the content in clear: the SHA-256 in each key is replaced by the
+//! content's storage id, a keyed hash of the digest
+//! ([`crate::crypto::Keyring::attachment_id`]), so a known file cannot be
+//! looked up by hashing it. Chunks are sealed with AES-256-GCM, bound to
+//! the storage id and their index; records are sealed with the real digest
+//! inside, bound to the storage id. Orphan markers hold no content
+//! information. Equal content still gets the same storage id, so it is
+//! stored once. The digest itself is only kept inside encrypted values:
+//! the document's metadata and the record.
+//!
 //! # Reference counts
 //!
 //! `refs` counts the (document, field) pairs whose metadata names the
@@ -50,6 +63,7 @@ use redb::TableDefinition;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::crypto::Keyring;
 use crate::database::Database;
 use crate::error::NookError;
 use crate::schema::ir::{CollectionIr, FieldIr, FieldType};
@@ -78,6 +92,8 @@ const RECORD: u8 = b'r';
 const CHUNK: u8 = b'c';
 const ORPHAN: u8 = b'o';
 const RECORD_VERSION: u8 = 1;
+/// Length of an encoded [`Record`].
+const RECORD_LEN: usize = 21;
 
 /// A SHA-256 digest.
 pub type Digest32 = [u8; 32];
@@ -378,7 +394,13 @@ impl Database {
         let digest = parse_hex(sha256).ok_or_else(|| NookError::InvalidArg {
             msg: format!("{sha256:?} is not a SHA-256 digest (64 lower-case hex characters)"),
         })?;
-        self.read(|tx| tx.attach_get(&chunk_key(&digest, index)))
+        self.read(|tx| {
+            let crypto = tx.crypto();
+            let sid = storage_id(crypto, &digest);
+            tx.attach_get(&chunk_key(&sid, index))?
+                .map(|v| decode_chunk(crypto, &sid, index, &v))
+                .transpose()
+        })
     }
 }
 
@@ -406,18 +428,22 @@ impl Database {
     /// Storage or corruption errors.
     pub fn attachment_contents(&self) -> Result<Vec<StoredContent>, NookError> {
         self.read(|tx| {
-            tx.attach_range(&[RECORD], &[RECORD + 1])?
+            let mut out = tx
+                .attach_range(&[RECORD], &[RECORD + 1])?
                 .into_iter()
                 .map(|(k, v)| {
-                    let rec = Record::decode(&v)?;
+                    let (rec, d) = decode_record(tx.crypto(), &id_of_key(&k)?, &v)?;
                     Ok(StoredContent {
-                        sha256: to_hex(k.get(1..).unwrap_or_default()),
+                        sha256: to_hex(&d),
                         size: rec.size,
                         refs: rec.refs,
                         chunks: rec.chunks(),
                     })
                 })
-                .collect()
+                .collect::<Result<Vec<_>, NookError>>()?;
+            // Storage ids are keyed hashes on an encrypted database.
+            out.sort_by(|a, b| a.sha256.cmp(&b.sha256));
+            Ok(out)
         })
     }
 }
@@ -439,6 +465,104 @@ fn chunk_key(d: &Digest32, index: u32) -> [u8; 37] {
     k
 }
 
+/// The id content `d` is stored under: its SHA-256 on an unencrypted
+/// database, a keyed hash of it on an encrypted one (see the
+/// [module docs](self#encrypted-databases)).
+fn storage_id(crypto: Option<&Keyring>, d: &Digest32) -> Digest32 {
+    crypto.map_or(*d, |k| k.attachment_id(d))
+}
+
+/// The storage id in a `r` / `o` key (`tag | id`).
+fn id_of_key(k: &[u8]) -> Result<Digest32, NookError> {
+    k.get(1..)
+        .and_then(|b| Digest32::try_from(b).ok())
+        .ok_or_else(|| NookError::Corruption {
+            msg: "malformed attachment key".to_string(),
+        })
+}
+
+/// The stored value of record `rec` of content `d` stored under `sid`:
+/// the plain record, or on an encrypted database the record and `d`
+/// sealed together.
+fn encode_record(
+    crypto: Option<&Keyring>,
+    sid: &Digest32,
+    d: &Digest32,
+    rec: Record,
+) -> Result<Vec<u8>, NookError> {
+    let Some(k) = crypto else {
+        return Ok(rec.encode().to_vec());
+    };
+    let mut pt = Vec::with_capacity(RECORD_LEN + 32);
+    pt.extend_from_slice(&rec.encode());
+    pt.extend_from_slice(d);
+    k.seal_attachment_record(sid, &pt)
+}
+
+/// Reads the record stored under `sid`: the record and the SHA-256 of the
+/// content.
+///
+/// # Errors
+///
+/// `NookError::Corruption` when the value is malformed or fails
+/// authentication.
+fn decode_record(
+    crypto: Option<&Keyring>,
+    sid: &Digest32,
+    bytes: &[u8],
+) -> Result<(Record, Digest32), NookError> {
+    let Some(k) = crypto else {
+        return Ok((Record::decode(bytes)?, *sid));
+    };
+    let pt = k.open_attachment_record(sid, bytes)?;
+    let corrupt = || NookError::Corruption {
+        msg: "malformed attachment record".to_string(),
+    };
+    if pt.len() != RECORD_LEN + 32 {
+        return Err(corrupt());
+    }
+    let rec = Record::decode(&pt[..RECORD_LEN])?;
+    let d = Digest32::try_from(&pt[RECORD_LEN..]).map_err(|_| corrupt())?;
+    if k.attachment_id(&d) != *sid {
+        return Err(corrupt());
+    }
+    Ok((rec, d))
+}
+
+/// The stored value of chunk `index` of the content stored under `sid`.
+fn encode_chunk(
+    crypto: Option<&Keyring>,
+    sid: &Digest32,
+    index: u32,
+    chunk: &[u8],
+) -> Result<Vec<u8>, NookError> {
+    crypto.map_or_else(|| Ok(chunk.to_vec()), |k| k.seal_chunk(sid, index, chunk))
+}
+
+/// Opens chunk `index` of the content stored under `sid`.
+///
+/// # Errors
+///
+/// `NookError::Corruption` when the chunk fails authentication.
+fn decode_chunk(
+    crypto: Option<&Keyring>,
+    sid: &Digest32,
+    index: u32,
+    stored: &[u8],
+) -> Result<Vec<u8>, NookError> {
+    crypto.map_or_else(
+        || Ok(stored.to_vec()),
+        |k| k.open_chunk(sid, index, stored).map(|v| v.to_vec()),
+    )
+}
+
+/// The chunk index in a chunk key (`c | id | index`).
+fn index_of_chunk_key(k: &[u8]) -> Option<u32> {
+    k.get(33..37)
+        .and_then(|b| <[u8; 4]>::try_from(b).ok())
+        .map(u32::from_be_bytes)
+}
+
 /// One stored content's bookkeeping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Record {
@@ -448,8 +572,8 @@ pub(crate) struct Record {
 }
 
 impl Record {
-    fn encode(self) -> [u8; 21] {
-        let mut out = [0u8; 21];
+    fn encode(self) -> [u8; RECORD_LEN] {
+        let mut out = [0u8; RECORD_LEN];
         out[0] = RECORD_VERSION;
         out[1..9].copy_from_slice(&self.refs.to_be_bytes());
         out[9..17].copy_from_slice(&self.size.to_be_bytes());
@@ -461,7 +585,7 @@ impl Record {
         let corrupt = || NookError::Corruption {
             msg: "malformed attachment record".to_string(),
         };
-        if bytes.len() != 21 || bytes[0] != RECORD_VERSION {
+        if bytes.len() != RECORD_LEN || bytes[0] != RECORD_VERSION {
             return Err(corrupt());
         }
         let u64_at = |at: usize| {
@@ -491,6 +615,8 @@ impl Record {
 pub(crate) trait AttachSource {
     fn attach_value(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError>;
     fn attach_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError>;
+    /// The database's keys, or `None` for an unencrypted database.
+    fn attach_crypto(&self) -> Option<&Keyring>;
 }
 
 impl AttachSource for ReadTx {
@@ -499,6 +625,9 @@ impl AttachSource for ReadTx {
     }
     fn attach_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
         self.attach_range(lo, hi)
+    }
+    fn attach_crypto(&self) -> Option<&Keyring> {
+        self.crypto()
     }
 }
 
@@ -509,6 +638,19 @@ impl AttachSource for WriteTx<'_> {
     fn attach_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
         self.attach_range(lo, hi)
     }
+    fn attach_crypto(&self) -> Option<&Keyring> {
+        self.crypto()
+    }
+}
+
+/// The record stored under `sid` and the SHA-256 of its content, or `None`.
+fn record_at<S: AttachSource + ?Sized>(
+    src: &S,
+    sid: &Digest32,
+) -> Result<Option<(Record, Digest32)>, NookError> {
+    src.attach_value(&key33(RECORD, sid))?
+        .map(|b| decode_record(src.attach_crypto(), sid, &b))
+        .transpose()
 }
 
 /// The record of the content `d`, or `None` when it is not stored.
@@ -516,9 +658,8 @@ pub(crate) fn record<S: AttachSource + ?Sized>(
     src: &S,
     d: &Digest32,
 ) -> Result<Option<Record>, NookError> {
-    src.attach_value(&key33(RECORD, d))?
-        .map(|b| Record::decode(&b))
-        .transpose()
+    let sid = storage_id(src.attach_crypto(), d);
+    Ok(record_at(src, &sid)?.map(|(rec, _)| rec))
 }
 
 /// The whole content `d`, or `None` when it is not stored.
@@ -531,15 +672,26 @@ pub(crate) fn read_content<S: AttachSource + ?Sized>(
     src: &S,
     d: &Digest32,
 ) -> Result<Option<Vec<u8>>, NookError> {
-    let Some(rec) = record(src, d)? else {
+    let crypto = src.attach_crypto();
+    let sid = storage_id(crypto, d);
+    let Some((rec, _)) = record_at(src, &sid)? else {
         return Ok(None);
     };
     let size = usize::try_from(rec.size).map_err(|_| NookError::Corruption {
         msg: "attachment larger than memory".to_string(),
     })?;
     let mut out = Vec::with_capacity(size);
-    for (_, chunk) in src.attach_entries(&chunk_key(d, 0), &chunk_upper(d))? {
-        out.extend_from_slice(&chunk);
+    for (i, (k, chunk)) in src
+        .attach_entries(&chunk_key(&sid, 0), &chunk_upper(&sid))?
+        .into_iter()
+        .enumerate()
+    {
+        let index = index_of_chunk_key(&k)
+            .filter(|&n| usize::try_from(n).is_ok_and(|n| n == i))
+            .ok_or_else(|| NookError::Corruption {
+                msg: format!("attachment {} is missing a chunk", to_hex(d)),
+            })?;
+        out.extend_from_slice(&decode_chunk(crypto, &sid, index, &chunk)?);
     }
     if out.len() != size {
         return Err(NookError::Corruption {
@@ -582,7 +734,10 @@ pub(crate) fn store_content(
     mark: Mark,
 ) -> Result<Digest32, NookError> {
     let d = sha256(data);
-    if record(tx, &d)?.is_some() {
+    let crypto = tx.crypto_arc();
+    let crypto = crypto.as_deref();
+    let sid = storage_id(crypto, &d);
+    if record_at(tx, &sid)?.is_some() {
         return Ok(d);
     }
     let chunk_size = chunk_size.max(1);
@@ -590,15 +745,18 @@ pub(crate) fn store_content(
         let index = u32::try_from(i).map_err(|_| NookError::InvalidArg {
             msg: "attachment has too many chunks".to_string(),
         })?;
-        tx.attach_put(&chunk_key(&d, index), chunk)?;
+        tx.attach_put(
+            &chunk_key(&sid, index),
+            &encode_chunk(crypto, &sid, index, chunk)?,
+        )?;
     }
     let rec = Record {
         refs: 0,
         size: u64::try_from(data.len()).unwrap_or(u64::MAX),
         chunk_size: u32::try_from(chunk_size).unwrap_or(u32::MAX),
     };
-    tx.attach_put(&key33(RECORD, &d), &rec.encode())?;
-    tx.attach_put(&key33(ORPHAN, &d), &mark.encode())?;
+    tx.attach_put(&key33(RECORD, &sid), &encode_record(crypto, &sid, &d, rec)?)?;
+    tx.attach_put(&key33(ORPHAN, &sid), &mark.encode())?;
     Ok(d)
 }
 
@@ -636,10 +794,13 @@ pub(crate) fn acquire_doc(
     ir: &CollectionIr,
     doc: &Value,
 ) -> Result<(), NookError> {
+    let crypto = tx.crypto_arc();
+    let crypto = crypto.as_deref();
     for (field, meta) in metas(ir, doc) {
         let meta = meta?;
         let d = meta.digest()?;
-        let Some(mut rec) = record(tx, &d)? else {
+        let sid = storage_id(crypto, &d);
+        let Some((mut rec, _)) = record_at(tx, &sid)? else {
             return Err(NookError::InvalidArg {
                 msg: format!(
                     "field {field:?} names attachment content {} that is not stored; use putAttachment to store a file",
@@ -656,10 +817,10 @@ pub(crate) fn acquire_doc(
             });
         }
         if rec.refs == 0 {
-            tx.attach_delete(&key33(ORPHAN, &d))?;
+            tx.attach_delete(&key33(ORPHAN, &sid))?;
         }
         rec.refs = rec.refs.saturating_add(1);
-        tx.attach_put(&key33(RECORD, &d), &rec.encode())?;
+        tx.attach_put(&key33(RECORD, &sid), &encode_record(crypto, &sid, &d, rec)?)?;
     }
     Ok(())
 }
@@ -676,10 +837,13 @@ pub(crate) fn release_doc(
     doc: &Value,
     mark: Mark,
 ) -> Result<(), NookError> {
+    let crypto = tx.crypto_arc();
+    let crypto = crypto.as_deref();
     for (field, meta) in metas(ir, doc) {
         let meta = meta?;
         let d = meta.digest()?;
-        let Some(mut rec) = record(tx, &d)? else {
+        let sid = storage_id(crypto, &d);
+        let Some((mut rec, _)) = record_at(tx, &sid)? else {
             return Err(NookError::Corruption {
                 msg: format!(
                     "field {field:?} names attachment content {} that is not stored",
@@ -688,21 +852,22 @@ pub(crate) fn release_doc(
             });
         };
         rec.refs = rec.refs.saturating_sub(1);
-        tx.attach_put(&key33(RECORD, &d), &rec.encode())?;
+        tx.attach_put(&key33(RECORD, &sid), &encode_record(crypto, &sid, &d, rec)?)?;
         if rec.refs == 0 {
-            tx.attach_put(&key33(ORPHAN, &d), &mark.encode())?;
+            tx.attach_put(&key33(ORPHAN, &sid), &mark.encode())?;
         }
     }
     Ok(())
 }
 
-/// Deletes the content `d`: its chunks, record and orphan marker.
-fn delete_content(tx: &mut WriteTx<'_>, d: &Digest32) -> Result<(), NookError> {
-    for (k, _) in tx.attach_range(&chunk_key(d, 0), &chunk_upper(d))? {
+/// Deletes the content stored under `sid`: its chunks, record and orphan
+/// marker.
+fn delete_content(tx: &mut WriteTx<'_>, sid: &Digest32) -> Result<(), NookError> {
+    for (k, _) in tx.attach_range(&chunk_key(sid, 0), &chunk_upper(sid))? {
         tx.attach_delete(&k)?;
     }
-    tx.attach_delete(&key33(RECORD, d))?;
-    tx.attach_delete(&key33(ORPHAN, d))
+    tx.attach_delete(&key33(RECORD, sid))?;
+    tx.attach_delete(&key33(ORPHAN, sid))
 }
 
 /// Sweeps orphaned content just before a commit (see the
@@ -719,29 +884,154 @@ pub(crate) fn before_commit(
     }
     let now = db.attachment_mark();
     for (k, v) in orphans {
-        let Some(d) = k.get(1..).and_then(|b| Digest32::try_from(b).ok()) else {
+        let Ok(sid) = id_of_key(&k) else {
             continue;
         };
-        if record(tx, &d)?.is_some_and(|r| r.refs > 0) {
+        let rec = record_at(tx, &sid)?;
+        if rec.is_some_and(|(r, _)| r.refs > 0) {
             // Re-acquired since; the marker is stale.
             tx.attach_delete(&k)?;
             continue;
         }
-        if let Some(stacks) = stacks {
+        if let (Some(stacks), Some((_, d))) = (stacks, rec) {
             let mark = Mark::decode(&v);
             let this_commit = mark.session == now.session && mark.generation >= now.generation;
+            // Undo images are document JSON, which names content by its
+            // real digest (the record holds it, also when the key is a
+            // keyed storage id).
             if this_commit || stacks.mentions(to_hex(&d).as_bytes()) {
                 continue;
             }
         }
-        delete_content(tx, &d)?;
+        delete_content(tx, &sid)?;
     }
     Ok(())
 }
 
-/// Every attachment-table row, for a backup.
+/// Every attachment-table row as stored (encrypted on an encrypted
+/// database), for a backup.
 pub(crate) fn all_rows(tx: &ReadTx) -> Result<Vec<Entry>, NookError> {
     tx.attach_all()
+}
+
+fn corrupt_section(msg: &str) -> NookError {
+    NookError::Corruption {
+        msg: format!("backup attachment section: {msg}"),
+    }
+}
+
+/// Writes the attachment rows of a backup into `tx`.
+///
+/// When neither the backup nor the target is encrypted the rows are copied
+/// as they are. Otherwise every content is read with the backup's keys
+/// (`source`, `None` for an unencrypted backup), checked against its
+/// digest, and stored again under the target's storage ids and keys.
+///
+/// # Errors
+///
+/// `NookError::Corruption` when a row is malformed, fails authentication,
+/// or a content is incomplete or does not match its digest; storage errors.
+pub(crate) fn restore_rows(
+    tx: &mut WriteTx<'_>,
+    rows: Vec<Entry>,
+    source: Option<&Keyring>,
+) -> Result<(), NookError> {
+    let target = tx.crypto_arc();
+    let target = target.as_deref();
+    if source.is_none() && target.is_none() {
+        for (k, v) in &rows {
+            tx.attach_put(k, v)?;
+        }
+        return Ok(());
+    }
+    let mut chunks_total = 0usize;
+    for (k, _) in &rows {
+        match k.first() {
+            Some(&CHUNK) => chunks_total += 1,
+            Some(&RECORD | &ORPHAN) => {}
+            _ => return Err(corrupt_section("unknown row")),
+        }
+    }
+    let rows: std::collections::BTreeMap<Vec<u8>, Vec<u8>> = rows.into_iter().collect();
+    let mut chunks_used = 0usize;
+    for (k, v) in rows.range(vec![RECORD]..vec![RECORD + 1]) {
+        let sid = id_of_key(k)?;
+        let (rec, d) = decode_record(source, &sid, v)?;
+        let new_sid = storage_id(target, &d);
+        let mut hasher = Sha256::new();
+        let mut size = 0u64;
+        for index in 0..rec.chunks() {
+            let stored = rows
+                .get(chunk_key(&sid, index).as_slice())
+                .ok_or_else(|| corrupt_section("a chunk is missing"))?;
+            let chunk = decode_chunk(source, &sid, index, stored)?;
+            hasher.update(&chunk);
+            size += u64::try_from(chunk.len()).unwrap_or(u64::MAX);
+            tx.attach_put(
+                &chunk_key(&new_sid, index),
+                &encode_chunk(target, &new_sid, index, &chunk)?,
+            )?;
+            chunks_used += 1;
+        }
+        if size != rec.size || Digest32::from(hasher.finalize()) != d {
+            return Err(corrupt_section("a content does not match its digest"));
+        }
+        tx.attach_put(
+            &key33(RECORD, &new_sid),
+            &encode_record(target, &new_sid, &d, rec)?,
+        )?;
+        if let Some(mark) = rows.get(key33(ORPHAN, &sid).as_slice()) {
+            tx.attach_put(&key33(ORPHAN, &new_sid), mark)?;
+        }
+    }
+    if chunks_used != chunks_total {
+        return Err(corrupt_section("a chunk belongs to no content"));
+    }
+    Ok(())
+}
+
+/// Moves every stored content from the keys `old` to the keys `new`
+/// (`None`: unencrypted) inside `tx`, one chunk at a time: re-encrypts (or
+/// decrypts) chunks and records and re-keys their storage ids. Used by a
+/// rekey, in its single write transaction.
+///
+/// # Errors
+///
+/// `NookError::Corruption` when a stored value fails authentication or a
+/// chunk is missing; storage errors.
+pub(crate) fn rekey_rows(
+    tx: &mut WriteTx<'_>,
+    old: Option<&Keyring>,
+    new: Option<&Keyring>,
+) -> Result<(), NookError> {
+    for (k, v) in tx.attach_range(&[RECORD], &[RECORD + 1])? {
+        let sid = id_of_key(&k)?;
+        let (rec, d) = decode_record(old, &sid, &v)?;
+        let new_sid = storage_id(new, &d);
+        for index in 0..rec.chunks() {
+            let key = chunk_key(&sid, index);
+            let stored = tx.attach_get(&key)?.ok_or_else(|| NookError::Corruption {
+                msg: format!("attachment {} is missing a chunk", to_hex(&d)),
+            })?;
+            let chunk = zeroize::Zeroizing::new(decode_chunk(old, &sid, index, &stored)?);
+            tx.attach_delete(&key)?;
+            tx.attach_put(
+                &chunk_key(&new_sid, index),
+                &encode_chunk(new, &new_sid, index, &chunk)?,
+            )?;
+        }
+        let mark = tx.attach_get(&key33(ORPHAN, &sid))?;
+        tx.attach_delete(&key33(RECORD, &sid))?;
+        tx.attach_delete(&key33(ORPHAN, &sid))?;
+        tx.attach_put(
+            &key33(RECORD, &new_sid),
+            &encode_record(new, &new_sid, &d, rec)?,
+        )?;
+        if let Some(mark) = mark {
+            tx.attach_put(&key33(ORPHAN, &new_sid), &mark)?;
+        }
+    }
+    Ok(())
 }
 
 /// Checks a value read from a document as attachment metadata.

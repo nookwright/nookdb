@@ -1198,6 +1198,9 @@ impl Engine {
                 allow_overwrite: opts.allow_overwrite,
                 skip_schema_check: opts.skip_schema_check,
                 current_schema_hash: Some(schema.schema_hash()),
+                // Encryption at rest is not supported by this plugin yet,
+                // so an encrypted backup is refused with an encryption error.
+                backup_key: None,
             },
         )?;
         sync_indexes(&db, &schema)?;

@@ -3,6 +3,7 @@ import { rename, rm, stat } from 'node:fs/promises';
 import { once } from 'node:events';
 import { Option, type Command } from 'commander';
 import { formatCsvRow } from '../csv.js';
+import { addKeyOption, databaseKey, usingKey } from '../keys.js';
 import { printJson, printLine } from '../render.js';
 import {
   FORMATS,
@@ -19,6 +20,7 @@ import { isRecord, loadSchemaModule } from '../user-module.js';
 export interface ExportCmdCtx {
   stdout: NodeJS.WritableStream;
   stderr: NodeJS.WritableStream;
+  env?: NodeJS.ProcessEnv;
 }
 
 interface ExportOpts {
@@ -28,6 +30,7 @@ interface ExportOpts {
   schema?: string;
   filter?: string;
   json?: boolean;
+  keyFile?: string;
 }
 
 type Doc = Record<string, unknown>;
@@ -54,11 +57,12 @@ function parseFilter(raw: string): Doc {
 async function readWithSchema(
   db: string,
   opts: ExportOpts & { schema: string },
+  key: Buffer | undefined,
 ): Promise<{ docs: Doc[]; info: CollectionInfo }> {
   const schema = await loadSchemaModule(opts.schema);
   const info = collectionInfo(schema, opts.collection, opts.schema);
   const filter = opts.filter === undefined ? {} : parseFilter(opts.filter);
-  const handle = await openWithSchema(db, schema);
+  const handle = await openWithSchema(db, schema, key);
   try {
     const coll = (handle as unknown as Record<string, QueryableCollection>)[opts.collection];
     if (coll === undefined) {
@@ -81,8 +85,8 @@ async function readWithSchema(
 }
 
 /** Reads the stored documents of a collection without a schema. */
-async function readRaw(db: string, collection: string): Promise<Doc[]> {
-  const handle = await openRaw(db);
+async function readRaw(db: string, collection: string, key: Buffer | undefined): Promise<Doc[]> {
+  const handle = await openRaw(db, key);
   try {
     const names = await handle.listCollectionNames();
     if (!names.includes(collection)) {
@@ -201,7 +205,7 @@ async function writeDocs(
 
 export function registerExportCommand(program: Command, ctx: ExportCmdCtx): void {
   const out = { stdout: ctx.stdout, stderr: ctx.stderr };
-  program
+  const cmd = program
     .command('export <db>')
     .description('Write the documents of a collection as JSON, JSON Lines or CSV')
     .requiredOption('--collection <name>', 'collection to export')
@@ -219,45 +223,46 @@ export function registerExportCommand(program: Command, ctx: ExportCmdCtx): void
       'after',
       '\nAttachment fields are exported as their metadata ({ id, name, mime, size, sha256 }),\n' +
         'not their content. Use `nookdb backup` / `nookdb restore` to move files.',
-    )
-    .action(async (db: string, opts: ExportOpts) => {
-      if (opts.filter !== undefined && opts.schema === undefined) {
-        throw new Error('[invalid_arg] --filter needs --schema <module>');
-      }
-      try {
-        await stat(db);
-      } catch {
-        throw new Error(`[invalid_arg] database not found: ${db}`);
-      }
-      const format =
-        opts.format ?? (opts.out === undefined ? undefined : formatFromPath(opts.out)) ?? 'json';
+    );
+  addKeyOption(cmd).action(async (db: string, opts: ExportOpts) => {
+    if (opts.filter !== undefined && opts.schema === undefined) {
+      throw new Error('[invalid_arg] --filter needs --schema <module>');
+    }
+    try {
+      await stat(db);
+    } catch {
+      throw new Error(`[invalid_arg] database not found: ${db}`);
+    }
+    const format =
+      opts.format ?? (opts.out === undefined ? undefined : formatFromPath(opts.out)) ?? 'json';
 
-      const { docs, info } =
-        opts.schema === undefined
-          ? { docs: await readRaw(db, opts.collection), info: undefined }
-          : await readWithSchema(db, { ...opts, schema: opts.schema });
+    const { docs, info } = await usingKey(await databaseKey(opts.keyFile, ctx.env), async (key) =>
+      opts.schema === undefined
+        ? { docs: await readRaw(db, opts.collection, key), info: undefined }
+        : await readWithSchema(db, { ...opts, schema: opts.schema }, key),
+    );
 
-      const sink = opts.out === undefined ? stdoutSink(ctx.stdout) : fileSink(opts.out);
-      try {
-        await writeDocs(sink, format, docs, info);
-        await sink.finish();
-      } catch (err) {
-        await sink.abort();
-        throw err;
-      }
+    const sink = opts.out === undefined ? stdoutSink(ctx.stdout) : fileSink(opts.out);
+    try {
+      await writeDocs(sink, format, docs, info);
+      await sink.finish();
+    } catch (err) {
+      await sink.abort();
+      throw err;
+    }
 
-      if (opts.out !== undefined) {
-        if (opts.json === true) {
-          printJson(out, {
-            collection: opts.collection,
-            format,
-            out: opts.out,
-            exported: docs.length,
-          });
-        } else {
-          const word = docs.length === 1 ? 'document' : 'documents';
-          printLine(out, `exported ${docs.length} ${word} from ${opts.collection} to ${opts.out}`);
-        }
+    if (opts.out !== undefined) {
+      if (opts.json === true) {
+        printJson(out, {
+          collection: opts.collection,
+          format,
+          out: opts.out,
+          exported: docs.length,
+        });
+      } else {
+        const word = docs.length === 1 ? 'document' : 'documents';
+        printLine(out, `exported ${docs.length} ${word} from ${opts.collection} to ${opts.out}`);
       }
-    });
+    }
+  });
 }

@@ -17,7 +17,7 @@ use nookdb_core::relations::verify_references;
 use nookdb_core::schema::ir::SchemaIr;
 use nookdb_core::search::SearchOptions;
 use nookdb_core::{
-    backup_to_path, restore_from_path, Database as CoreDatabase, NookError, Overlay,
+    backup_to_path, restore_from_path, Database as CoreDatabase, EncryptionKey, NookError, Overlay,
     RestoreOptions, WriteTx,
 };
 
@@ -38,13 +38,21 @@ static LIVE_ID: AtomicU64 = AtomicU64::new(0);
 const MEMORY_PATH: &str = ":memory:";
 
 /// Opens the core database `path` names: [`MEMORY_PATH`] for an in-memory
-/// database, a file path otherwise.
-fn open_core(path: &str) -> Result<CoreDatabase, NookError> {
+/// database, a file path otherwise; encrypted with `key` when given.
+fn open_core(path: &str, key: Option<&EncryptionKey>) -> Result<CoreDatabase, NookError> {
     if path == MEMORY_PATH {
-        CoreDatabase::open_in_memory()
+        CoreDatabase::open_in_memory_with_key(key)
     } else {
-        CoreDatabase::open(path)
+        CoreDatabase::open_with_key(path, key)
     }
+}
+
+/// Copies a key passed from JS into zeroize-on-drop storage. The key
+/// bytes never appear in an error message.
+fn encryption_key(key: Option<&Buffer>) -> napi::Result<Option<EncryptionKey>> {
+    key.map(|b| EncryptionKey::from_bytes(b))
+        .transpose()
+        .map_err(map_nook_error)
 }
 
 /// Mints the next opaque live-subscription id.
@@ -306,10 +314,13 @@ pub struct LiveRegistration {
 #[napi]
 impl JsDatabase {
     /// Opens the database at `path`, creating it if necessary. `":memory:"`
-    /// opens a new in-memory database instead.
+    /// opens a new in-memory database instead. `key`, 32 bytes, opens (or
+    /// creates) an encrypted database; `[encryption]` for a wrong, missing
+    /// or unexpected key.
     #[napi(factory)]
-    pub async fn open(path: String) -> napi::Result<Self> {
-        let db = tokio::task::spawn_blocking(move || open_core(&path))
+    pub async fn open(path: String, key: Option<Buffer>) -> napi::Result<Self> {
+        let key = encryption_key(key.as_ref())?;
+        let db = tokio::task::spawn_blocking(move || open_core(&path, key.as_ref()))
             .await
             .map_err(map_join_error)?
             .map_err(map_nook_error)?;
@@ -341,18 +352,23 @@ impl JsDatabase {
     /// `options_json`, when given, is `{"changeLog": {"maxEntries"?: n,
     /// "maxAge"?: ms} | null}`: the change log is enabled before anything
     /// else is written, so migrations run afterwards are logged.
+    ///
+    /// `key`, 32 bytes, opens (or creates) an encrypted database, like
+    /// `open`.
     #[napi(factory)]
     pub async fn open_with_schema(
         path: String,
         schema_descriptor: String,
         options_json: Option<String>,
+        key: Option<Buffer>,
     ) -> napi::Result<Self> {
         let change_log =
             crate::history::parse_open_options(options_json.as_deref()).map_err(map_nook_error)?;
         let max_attachment_size = crate::attachments::parse_open_options(options_json.as_deref())
             .map_err(map_nook_error)?;
+        let key = encryption_key(key.as_ref())?;
         let (db, schema) = tokio::task::spawn_blocking(move || {
-            let db = open_core(&path)?;
+            let db = open_core(&path, key.as_ref())?;
             if let Some(bytes) = max_attachment_size {
                 db.set_max_attachment_size(bytes);
             }
@@ -1136,11 +1152,13 @@ impl JsDatabase {
         let opts = opts.unwrap_or(JsRestoreOptions {
             allow_overwrite: None,
             skip_schema_check: None,
+            backup_key: None,
         });
         let restore_opts = RestoreOptions {
             allow_overwrite: opts.allow_overwrite.unwrap_or(false),
             skip_schema_check: opts.skip_schema_check.unwrap_or(false),
             current_schema_hash,
+            backup_key: encryption_key(opts.backup_key.as_ref())?,
         };
         let path = PathBuf::from(src_path);
         let stats = tokio::task::spawn_blocking(move || {
@@ -1166,6 +1184,29 @@ impl JsDatabase {
             entry_count: i64::try_from(stats.entry_count).unwrap_or(i64::MAX),
             bytes_read: i64::try_from(stats.bytes_read).unwrap_or(i64::MAX),
         })
+    }
+
+    /// Re-encrypts the database with `key` (32 bytes), or decrypts it for
+    /// `null`, in one write transaction. Indexes are rebuilt in the same
+    /// transaction when the database was opened with a schema.
+    ///
+    /// Fails with `[encryption]` when the database is not encrypted and a
+    /// key is given (encrypt by restoring a backup into a new database
+    /// opened with the key instead).
+    #[napi]
+    pub async fn rekey(&self, key: Option<Buffer>) -> napi::Result<()> {
+        let (db, schema) = self.get_db_and_optional_schema()?;
+        let key = encryption_key(key.as_ref())?;
+        tokio::task::spawn_blocking(move || db.rekey(key.as_ref(), schema.as_deref()))
+            .await
+            .map_err(map_join_error)?
+            .map_err(map_nook_error)
+    }
+
+    /// `true` when the database is encrypted at rest.
+    #[napi(js_name = "isEncrypted")]
+    pub fn is_encrypted(&self) -> napi::Result<bool> {
+        Ok(self.get_db()?.is_encrypted())
     }
 
     /// Verifies the references the schema declares against the stored

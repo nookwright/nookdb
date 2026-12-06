@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
+use std::sync::Arc;
 
 use redb::{ReadableTable, Table, TableDefinition};
 
@@ -9,6 +10,7 @@ use crate::codec::{
     collection_of_composite, collection_prefix_lower, collection_prefix_upper, encode_key,
     strip_collection_prefix,
 };
+use crate::crypto::Keyring;
 use crate::database::{map_redb_storage_error, map_redb_table_error};
 use crate::error::NookError;
 use crate::notify::{ChangeOp, DocChange};
@@ -19,6 +21,90 @@ pub(crate) const ENTRIES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("
 
 /// One (key, value) pair from a `list_collection` scan. Both byte vectors.
 pub type Entry = (Vec<u8>, Vec<u8>);
+
+/// The stored key of document `key` of `collection`: `{collection}\0{key}`
+/// on an unencrypted database, `{collection}\0{token}` on an encrypted one
+/// (see [`crate::crypto`]).
+fn stored_key(
+    crypto: Option<&Keyring>,
+    collection: &str,
+    key: &[u8],
+) -> Result<Vec<u8>, NookError> {
+    crypto.map_or_else(
+        || encode_key(collection, key),
+        |k| encode_key(collection, &k.doc_token(collection, key)),
+    )
+}
+
+/// The stored value of document `key` of `collection` (sealed with its id
+/// on an encrypted database).
+fn stored_value(
+    crypto: Option<&Keyring>,
+    composite: &[u8],
+    key: &[u8],
+    value: &[u8],
+) -> Result<Vec<u8>, NookError> {
+    crypto.map_or_else(|| Ok(value.to_vec()), |k| k.seal_doc(composite, key, value))
+}
+
+/// Opens a stored value read under `composite` for the document `key`.
+/// On an encrypted database the value must authenticate for exactly this
+/// stored key and carry this id.
+fn open_value(
+    crypto: Option<&Keyring>,
+    composite: &[u8],
+    key: &[u8],
+    stored: Vec<u8>,
+) -> Result<Vec<u8>, NookError> {
+    let Some(k) = crypto else {
+        return Ok(stored);
+    };
+    let (id, value) = k.open_doc(composite, &stored)?;
+    if id != key {
+        return Err(NookError::Corruption {
+            msg:
+                "a stored document failed authentication: the database file was modified or damaged"
+                    .to_string(),
+        });
+    }
+    Ok(value)
+}
+
+/// Turns the raw `(stored key, stored value)` pairs of one collection into
+/// `(id, value)` pairs in id order.
+fn open_collection(
+    crypto: Option<&Keyring>,
+    collection: &str,
+    raw: Vec<Entry>,
+) -> Result<Vec<Entry>, NookError> {
+    let missing_prefix = || NookError::Corruption {
+        msg: format!("composite key missing expected prefix for collection {collection:?}"),
+    };
+    match crypto {
+        None => raw
+            .into_iter()
+            .map(|(composite, v)| {
+                let user_key = strip_collection_prefix(&composite, collection)
+                    .ok_or_else(missing_prefix)?
+                    .to_vec();
+                Ok((user_key, v))
+            })
+            .collect(),
+        Some(k) => {
+            let mut out = raw
+                .into_iter()
+                .map(|(composite, v)| {
+                    strip_collection_prefix(&composite, collection).ok_or_else(missing_prefix)?;
+                    k.open_doc(&composite, &v)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            // Stored keys are tokens; return documents in id order, as an
+            // unencrypted database does.
+            out.sort_by(|a, b| a.0.cmp(&b.0));
+            Ok(out)
+        }
+    }
+}
 
 /// Handle exposed to read transaction callbacks. MVCC snapshot.
 ///
@@ -38,10 +124,15 @@ pub struct ReadTx {
     /// `None` when the attachment table has never been written to. Same
     /// snapshot and ownership as `index_table`.
     attach_table: Option<redb::ReadOnlyTable<&'static [u8], &'static [u8]>>,
+    /// The database's keys; `None` for an unencrypted database.
+    crypto: Option<Arc<Keyring>>,
 }
 
 impl ReadTx {
-    pub(crate) fn new(txn: &redb::ReadTransaction) -> Result<Self, NookError> {
+    pub(crate) fn new(
+        txn: &redb::ReadTransaction,
+        crypto: Option<Arc<Keyring>>,
+    ) -> Result<Self, NookError> {
         let table = match txn.open_table(ENTRIES) {
             Ok(table) => Some(table),
             Err(redb::TableError::TableDoesNotExist(_)) => None,
@@ -67,7 +158,13 @@ impl ReadTx {
             index_table,
             search_table,
             attach_table,
+            crypto,
         })
+    }
+
+    /// The database's keys, or `None` for an unencrypted database.
+    pub(crate) fn crypto(&self) -> Option<&Keyring> {
+        self.crypto.as_deref()
     }
 
     /// Returns the value stored under `(collection, key)`, or `None`.
@@ -83,11 +180,13 @@ impl ReadTx {
             encode_key(collection, key)?;
             return Ok(None);
         };
-        let composite = encode_key(collection, key)?;
+        let composite = stored_key(self.crypto(), collection, key)?;
         let guard = table
             .get(composite.as_slice())
             .map_err(map_redb_storage_error)?;
-        Ok(guard.map(|v| v.value().to_vec()))
+        guard
+            .map(|v| open_value(self.crypto(), &composite, key, v.value().to_vec()))
+            .transpose()
     }
 
     /// Returns all `(key, value)` pairs in the named collection,
@@ -109,20 +208,7 @@ impl ReadTx {
         let iter = table
             .range::<&[u8]>(lower.as_slice()..upper.as_slice())
             .map_err(map_redb_storage_error)?;
-        let mut out = Vec::new();
-        for entry in iter {
-            let (k, v) = entry.map_err(map_redb_storage_error)?;
-            let composite: &[u8] = k.value();
-            let user_key = strip_collection_prefix(composite, collection)
-                .ok_or_else(|| NookError::Corruption {
-                    msg: format!(
-                        "composite key missing expected prefix for collection {collection:?}"
-                    ),
-                })?
-                .to_vec();
-            out.push((user_key, v.value().to_vec()));
-        }
-        Ok(out)
+        open_collection(self.crypto(), collection, collect_entries(iter)?)
     }
 
     /// Returns every `(composite_key, value)` pair across the entire
@@ -511,10 +597,12 @@ impl Overlay {
     ) -> Result<R, NookError> {
         self.data.undo.clear();
         let mark = self.touched.len();
+        let crypto = self.data.base.crypto.clone();
         let mut tx = WriteTx {
             store: Store::Overlay(&mut self.data),
             touched: std::mem::take(&mut self.touched),
             rewrote: false,
+            crypto,
         };
         let result = f(&mut tx);
         let mut touched = tx.take_touched();
@@ -566,6 +654,9 @@ pub struct WriteTx<'tx> {
     /// Set once documents were written or removed wholesale, bypassing the
     /// per-document change records (a restore).
     rewrote: bool,
+    /// The keys documents are read and written with; `None` for an
+    /// unencrypted database.
+    crypto: Option<Arc<Keyring>>,
 }
 
 /// The error for an operation a buffered transaction cannot perform.
@@ -576,7 +667,10 @@ fn not_in_overlay(what: &str) -> NookError {
 }
 
 impl<'tx> WriteTx<'tx> {
-    pub(crate) fn new(txn: &'tx redb::WriteTransaction) -> Result<Self, NookError> {
+    pub(crate) fn new(
+        txn: &'tx redb::WriteTransaction,
+        crypto: Option<Arc<Keyring>>,
+    ) -> Result<Self, NookError> {
         let table = txn.open_table(ENTRIES).map_err(map_redb_table_error)?;
         let index_table = txn
             .open_table(crate::index::engine::INDEX_ENTRIES)
@@ -596,7 +690,58 @@ impl<'tx> WriteTx<'tx> {
             },
             touched: Vec::new(),
             rewrote: false,
+            crypto,
         })
+    }
+
+    /// The keys documents are read and written with, or `None` for an
+    /// unencrypted database.
+    pub(crate) fn crypto(&self) -> Option<&Keyring> {
+        self.crypto.as_deref()
+    }
+
+    /// A shared handle on the keys (see [`Self::crypto`]).
+    pub(crate) fn crypto_arc(&self) -> Option<Arc<Keyring>> {
+        self.crypto.clone()
+    }
+
+    /// Switches the keys later reads and writes use. Only a rekey does
+    /// this, after reading every document with the old keys.
+    pub(crate) fn set_crypto(&mut self, crypto: Option<Arc<Keyring>>) {
+        self.crypto = crypto;
+    }
+
+    /// Every raw `(stored key, stored value)` pair of the document table.
+    ///
+    /// # Errors
+    ///
+    /// Storage errors, or `NookError::Transaction` inside a buffered
+    /// transaction.
+    pub(crate) fn entries_raw(&self) -> Result<Vec<Entry>, NookError> {
+        let Store::Redb { table, .. } = &self.store else {
+            return Err(not_in_overlay("reading every document"));
+        };
+        let mut out = Vec::new();
+        for r in table.iter().map_err(map_redb_storage_error)? {
+            let (k, v) = r.map_err(map_redb_storage_error)?;
+            out.push((k.value().to_vec(), v.value().to_vec()));
+        }
+        Ok(out)
+    }
+
+    /// Stores document `key` of `collection` like [`Self::put`], but as part
+    /// of a wholesale rewrite (restore, rekey): no change record is kept,
+    /// the caller records a reset instead.
+    pub(crate) fn put_rewritten(
+        &mut self,
+        collection: &str,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<(), NookError> {
+        self.rewrote = true;
+        let composite = stored_key(self.crypto(), collection, key)?;
+        let stored = stored_value(self.crypto(), &composite, key, value)?;
+        self.raw_insert(TableSel::Entries, &composite, &stored)
     }
 
     /// The redb table behind `sel`.
@@ -816,8 +961,9 @@ impl<'tx> WriteTx<'tx> {
     /// Returns `NookError::InvalidArg` if `collection` is empty or contains
     /// a null byte. Returns `NookError::Storage` on underlying storage failure.
     pub fn put(&mut self, collection: &str, key: &[u8], value: &[u8]) -> Result<(), NookError> {
-        let composite = encode_key(collection, key)?;
-        self.raw_insert(TableSel::Entries, &composite, value)?;
+        let composite = stored_key(self.crypto(), collection, key)?;
+        let stored = stored_value(self.crypto(), &composite, key, value)?;
+        self.raw_insert(TableSel::Entries, &composite, &stored)?;
         self.touched.push(DocChange {
             collection: collection.to_string(),
             op: ChangeOp::Insert,
@@ -835,8 +981,10 @@ impl<'tx> WriteTx<'tx> {
     /// a null byte. Returns `NookError::Storage` or `NookError::Corruption`
     /// on underlying storage failure.
     pub fn get(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
-        let composite = encode_key(collection, key)?;
-        self.raw_get(TableSel::Entries, &composite)
+        let composite = stored_key(self.crypto(), collection, key)?;
+        self.raw_get(TableSel::Entries, &composite)?
+            .map(|v| open_value(self.crypto(), &composite, key, v))
+            .transpose()
     }
 
     /// Removes `(collection, key)`. Returns `true` if the key was
@@ -847,7 +995,7 @@ impl<'tx> WriteTx<'tx> {
     /// Returns `NookError::InvalidArg` if `collection` is empty or contains
     /// a null byte. Returns `NookError::Storage` on underlying storage failure.
     pub fn delete(&mut self, collection: &str, key: &[u8]) -> Result<bool, NookError> {
-        let composite = encode_key(collection, key)?;
+        let composite = stored_key(self.crypto(), collection, key)?;
         let existed = self.raw_remove(TableSel::Entries, &composite)?;
         if existed {
             self.touched.push(DocChange {
@@ -931,6 +1079,18 @@ impl<'tx> WriteTx<'tx> {
     /// Returns `NookError::Storage` on underlying storage failure, or
     /// `NookError::Transaction` inside a buffered transaction.
     pub(crate) fn clear_entries(&mut self) -> Result<(), NookError> {
+        self.clear_documents()?;
+        self.clear_attachment_table()
+    }
+
+    /// [`Self::clear_entries`] without the attachment table: removes every
+    /// document and every index and search row. A rekey uses it and moves
+    /// the attachment content to the new keys itself.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::clear_entries`].
+    pub(crate) fn clear_documents(&mut self) -> Result<(), NookError> {
         let Store::Redb { table, .. } = &mut self.store else {
             return Err(not_in_overlay("clearing the database"));
         };
@@ -950,8 +1110,7 @@ impl<'tx> WriteTx<'tx> {
             self.record_reset(c);
         }
         self.clear_index_table()?;
-        self.clear_search_table()?;
-        self.clear_attachment_table()
+        self.clear_search_table()
     }
 
     /// Removes every row from the attachment table: content, reference
@@ -1086,19 +1245,8 @@ impl<'tx> WriteTx<'tx> {
     pub fn list_collection(&self, collection: &str) -> Result<Vec<Entry>, NookError> {
         let lower = collection_prefix_lower(collection)?;
         let upper = collection_prefix_upper(collection)?;
-        self.raw_range(TableSel::Entries, &lower, &upper)?
-            .into_iter()
-            .map(|(composite, v)| {
-                let user_key = strip_collection_prefix(&composite, collection)
-                    .ok_or_else(|| NookError::Corruption {
-                        msg: format!(
-                            "composite key missing expected prefix for collection {collection:?}"
-                        ),
-                    })?
-                    .to_vec();
-                Ok((user_key, v))
-            })
-            .collect()
+        let raw = self.raw_range(TableSel::Entries, &lower, &upper)?;
+        open_collection(self.crypto(), collection, raw)
     }
 
     /// Same semantics as `ReadTx::count_collection`, but counts the

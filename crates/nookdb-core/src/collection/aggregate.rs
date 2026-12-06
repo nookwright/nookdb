@@ -34,11 +34,12 @@ use serde::Deserialize;
 use serde_json::{Map, Number, Value};
 
 use super::{Collection, DocSource};
+use crate::crypto::Keyring;
 use crate::error::NookError;
 use crate::filter::{compare_same_type, matches, validate_filter};
 use crate::index::engine::{
-    component_len, encode_component, index_prefix, prefix_successor, TAG_BOOL, TAG_NULL,
-    TAG_NUMBER, TAG_STRING,
+    component_len, encode_component, has_hashed, index_prefix, prefix_successor, TAG_BOOL,
+    TAG_NULL, TAG_NUMBER, TAG_STRING,
 };
 use crate::planner::{self, Access, PlanKind};
 use crate::query::{QueryOptions, SortDir};
@@ -792,12 +793,18 @@ fn rows_json(rows: &[Value]) -> Result<String, NookError> {
 
 /// The index (if any) that holds every one of `cols`, preferring one whose
 /// leading fields are the group fields, then the one with fewest fields.
+///
+/// An index with a hashed field (encrypted database) never covers: its
+/// values cannot be read back from the keys.
 fn covering_index<'i>(
     ir: &'i CollectionIr,
     cols: &[&str],
     group: &[String],
+    crypto: Option<&Keyring>,
 ) -> Option<&'i IndexIr> {
-    let covers = |i: &&IndexIr| cols.iter().all(|c| i.fields.iter().any(|f| f == c));
+    let covers = |i: &&IndexIr| {
+        !has_hashed(crypto, i) && cols.iter().all(|c| i.fields.iter().any(|f| f == c))
+    };
     let leads = |i: &IndexIr| i.fields.len() >= group.len() && i.fields[..group.len()] == *group;
     ir.indexes
         .iter()
@@ -817,20 +824,22 @@ impl Collection<'_> {
         spec: &AggregateSpec,
         cols: &[&str],
         plan: &planner::Plan<'_>,
+        crypto: Option<&Keyring>,
     ) -> Option<Walk> {
-        let covers = |i: &IndexIr| cols.iter().all(|c| i.fields.iter().any(|f| f == c));
+        let covers = |i: &IndexIr| {
+            !has_hashed(crypto, i) && cols.iter().all(|c| i.fields.iter().any(|f| f == c))
+        };
         match &plan.access {
             _ if cols.is_empty() => None,
             Access::Index {
                 index: i, ranges, ..
             } if !plan.residual && covers(i) => Some((i.fields.clone(), ranges.clone(), plan.kind)),
-            Access::Scan if !plan.residual => {
-                covering_index(self.ir, cols, &spec.group_by).map(|i| {
+            Access::Scan if !plan.residual => covering_index(self.ir, cols, &spec.group_by, crypto)
+                .map(|i| {
                     let lo = index_prefix(&self.name, &i.fields);
                     let hi = prefix_successor(&lo).unwrap_or_default();
                     (i.fields.clone(), vec![(lo, hi)], PlanKind::Ordered)
-                })
-            }
+                }),
             Access::Id(_) => None,
             _ => {
                 // Plan again with only the covering indexes: a range over
@@ -846,6 +855,7 @@ impl Collection<'_> {
                     &narrowed,
                     &spec.filter,
                     &QueryOptions::default(),
+                    crypto,
                 );
                 match &p.access {
                     Access::Index {
@@ -981,7 +991,13 @@ impl Collection<'_> {
         spec: &AggregateSpec,
     ) -> Result<(Vec<Value>, AggregateExplain), NookError> {
         spec.validate(self.ir)?;
-        let plan = planner::plan(&self.name, self.ir, &spec.filter, &QueryOptions::default());
+        let plan = planner::plan(
+            &self.name,
+            self.ir,
+            &spec.filter,
+            &QueryOptions::default(),
+            src.crypto(),
+        );
         let mut folder = Folder::new(spec);
         let mut index: Option<Vec<String>> = plan.index().map(|i| i.fields.clone());
         let mut kind = plan.kind;
@@ -1003,7 +1019,7 @@ impl Collection<'_> {
             }
             index_only = !matches!(plan.access, Access::Id(_));
             examined = if index_only { n } else { usize::from(n > 0) };
-        } else if let Some(walk) = self.index_walk(spec, &folder.cols, &plan) {
+        } else if let Some(walk) = self.index_walk(spec, &folder.cols, &plan, src.crypto()) {
             examined = self.fold_index(src, &mut folder, &walk)?;
             index_only = true;
             kind = walk.2;

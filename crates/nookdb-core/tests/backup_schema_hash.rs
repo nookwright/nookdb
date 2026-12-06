@@ -17,6 +17,7 @@ fn restore_fails_when_backup_and_current_schema_hashes_differ() {
             allow_overwrite: false,
             skip_schema_check: false,
             current_schema_hash: Some([0xBB; 32]),
+            backup_key: None,
         },
     )
     .unwrap_err();
@@ -41,6 +42,7 @@ fn restore_succeeds_when_skip_schema_check_is_true() {
             allow_overwrite: false,
             skip_schema_check: true,
             current_schema_hash: Some([0xBB; 32]),
+            backup_key: None,
         },
     )
     .unwrap();
@@ -62,6 +64,7 @@ fn restore_succeeds_when_either_side_has_no_schema_hash() {
             allow_overwrite: false,
             skip_schema_check: false,
             current_schema_hash: Some([0xCC; 32]),
+            backup_key: None,
         },
     )
     .unwrap();

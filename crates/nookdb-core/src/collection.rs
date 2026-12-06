@@ -4,11 +4,12 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 use crate::codec::doc::{encode_document, IdentityCodec, ValueCodec};
+use crate::crypto::Keyring;
 use crate::database::Database;
 use crate::error::NookError;
 use crate::filter::{matches, validate_filter};
 use crate::index::engine::{
-    component_len, delete_doc_entry, put_doc_entry, tuple_exists_writing, TAG_NULL,
+    component_len, delete_doc_entry, open_entry_id, put_doc_entry, tuple_exists_writing, TAG_NULL,
 };
 use crate::planner::{self, Access, PlanKind};
 use crate::query::{QueryOptions, SortDir};
@@ -30,7 +31,13 @@ pub use search::SearchResult;
 /// The storage view a query reads from: a committed snapshot
 /// ([`ReadTx`]) or the uncommitted state of a write transaction
 /// ([`WriteTx`]). Lets one candidate-selection path serve both.
+///
+/// Index values and entries come back with document ids, opened from their
+/// sealed form on an encrypted database.
 trait DocSource {
+    /// The keys the source reads with (`None`: unencrypted database). Plans
+    /// are made with these, so they match the snapshot.
+    fn crypto(&self) -> Option<&Keyring>;
     fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError>;
     fn list_docs(&self, collection: &str) -> Result<Vec<Entry>, NookError>;
     fn index_values(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Vec<u8>>, NookError>;
@@ -39,7 +46,27 @@ trait DocSource {
     fn count_docs(&self, collection: &str) -> Result<usize, NookError>;
 }
 
+/// Opens the ids stored as the values of index `entries`.
+fn open_index_entries(
+    crypto: Option<&Keyring>,
+    entries: Vec<Entry>,
+) -> Result<Vec<Entry>, NookError> {
+    if crypto.is_none() {
+        return Ok(entries);
+    }
+    entries
+        .into_iter()
+        .map(|(k, v)| {
+            let id = open_entry_id(crypto, &k, v)?;
+            Ok((k, id))
+        })
+        .collect()
+}
+
 impl DocSource for ReadTx {
+    fn crypto(&self) -> Option<&Keyring> {
+        Self::crypto(self)
+    }
     fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         self.get(collection, key)
     }
@@ -50,10 +77,17 @@ impl DocSource for ReadTx {
         if lo >= hi {
             return Ok(Vec::new());
         }
-        self.index_range_values(lo, hi)
+        if Self::crypto(self).is_none() {
+            return self.index_range_values(lo, hi);
+        }
+        Ok(self
+            .index_entries(lo, hi)?
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect())
     }
     fn index_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
-        self.index_range_entries(lo, hi)
+        open_index_entries(Self::crypto(self), self.index_range_entries(lo, hi)?)
     }
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
         self.index_range_count(lo, hi)
@@ -64,6 +98,9 @@ impl DocSource for ReadTx {
 }
 
 impl DocSource for WriteTx<'_> {
+    fn crypto(&self) -> Option<&Keyring> {
+        Self::crypto(self)
+    }
     fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         self.get(collection, key)
     }
@@ -74,10 +111,17 @@ impl DocSource for WriteTx<'_> {
         if lo >= hi {
             return Ok(Vec::new());
         }
-        self.index_range_values(lo, hi)
+        if Self::crypto(self).is_none() {
+            return self.index_range_values(lo, hi);
+        }
+        Ok(self
+            .index_entries(lo, hi)?
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect())
     }
     fn index_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
-        self.index_range_entries(lo, hi)
+        open_index_entries(Self::crypto(self), self.index_range_entries(lo, hi)?)
     }
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
         self.index_range_count(lo, hi)
@@ -280,12 +324,19 @@ impl<'a> Collection<'a> {
                 .transpose()
                 .map(|d| d.into_iter().collect()),
             Access::Index { ranges, .. } => {
-                let mut out = Vec::new();
+                let mut ids = Vec::new();
                 for (lo, hi) in ranges {
-                    for id in src.index_values(lo, hi)? {
-                        if let Some(bytes) = src.get_doc(&self.name, &id)? {
-                            out.push(self.stored_json(&bytes)?);
-                        }
+                    ids.extend(src.index_values(lo, hi)?);
+                }
+                if src.crypto().is_some() {
+                    // Entries end with id tokens, not ids: return id order,
+                    // like a scan, instead of an order that depends on the key.
+                    ids.sort();
+                }
+                let mut out = Vec::new();
+                for id in ids {
+                    if let Some(bytes) = src.get_doc(&self.name, &id)? {
+                        out.push(self.stored_json(&bytes)?);
                     }
                 }
                 Ok(out)
@@ -312,7 +363,10 @@ impl<'a> Collection<'a> {
         for (lo, hi) in ranges {
             entries.extend(src.index_entries(lo, hi)?);
         }
-        if dir == SortDir::Asc {
+        // On an encrypted database entries with equal values are ordered by
+        // token, not id: group them and order each group by id below.
+        let encrypted = src.crypto().is_some();
+        if dir == SortDir::Asc && !encrypted {
             return Ok(entries.into_iter().map(|(_, id)| id).collect());
         }
         let corrupt = || NookError::Corruption {
@@ -326,6 +380,14 @@ impl<'a> Collection<'a> {
             match groups.last_mut() {
                 Some((c, ids)) if c.as_slice() == comp => ids.push(id),
                 _ => groups.push((comp.to_vec(), vec![id])),
+            }
+        }
+        if encrypted {
+            for (_, ids) in &mut groups {
+                ids.sort();
+            }
+            if dir == SortDir::Asc {
+                return Ok(groups.into_iter().flat_map(|(_, ids)| ids).collect());
             }
         }
         let (nulls, values): (Vec<_>, Vec<_>) = groups
@@ -354,7 +416,7 @@ impl<'a> Collection<'a> {
         validate_filter(filter)?;
         let field_ty = |f: &str| self.ir.field(f).map(|fi| &fi.ty);
         opts.validate_sort_fields(field_ty)?;
-        let plan = planner::plan(&self.name, self.ir, filter, opts);
+        let plan = planner::plan(&self.name, self.ir, filter, opts, src.crypto());
         let mut examined = 0;
         let docs = match &plan.access {
             Access::Index {
@@ -507,7 +569,13 @@ impl<'a> Collection<'a> {
     ) -> Result<usize, NookError> {
         validate_filter(filter)?;
         opts.validate_sort_fields(|f| self.ir.field(f).map(|fi| &fi.ty))?;
-        let plan = planner::plan(&self.name, self.ir, filter, &QueryOptions::default());
+        let plan = planner::plan(
+            &self.name,
+            self.ir,
+            filter,
+            &QueryOptions::default(),
+            src.crypto(),
+        );
         let total = if plan.residual {
             let mut n = 0;
             for json in self.candidates(src, &plan.access)? {

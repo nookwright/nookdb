@@ -10,6 +10,7 @@ import {
   type SchemaShape,
 } from 'nookdb';
 import { CsvSyntaxError, parseCsv } from '../csv.js';
+import { addKeyOption, databaseKey, usingKey } from '../keys.js';
 import { printJson, printLine } from '../render.js';
 import {
   FORMATS,
@@ -26,6 +27,7 @@ import { isRecord, loadSchemaModule } from '../user-module.js';
 export interface ImportCmdCtx {
   stdout: NodeJS.WritableStream;
   stderr: NodeJS.WritableStream;
+  env?: NodeJS.ProcessEnv;
 }
 
 type Mode = 'insert' | 'upsert';
@@ -38,6 +40,7 @@ interface ImportOpts {
   dryRun: boolean;
   ignoreUnknown: boolean;
   json: boolean;
+  keyFile?: string;
 }
 
 type Doc = Record<string, unknown>;
@@ -446,7 +449,7 @@ function plural(n: number): string {
 
 export function registerImportCommand(program: Command, ctx: ImportCmdCtx): void {
   const out = { stdout: ctx.stdout, stderr: ctx.stderr };
-  program
+  const cmd = program
     .command('import <db> <file>')
     .description('Validate and write documents from a JSON, JSON Lines or CSV file, all or nothing')
     .requiredOption('--collection <name>', 'collection to import into')
@@ -466,78 +469,78 @@ export function registerImportCommand(program: Command, ctx: ImportCmdCtx): void
     )
     .option('--dry-run', 'validate every record without writing anything', false)
     .option('--ignore-unknown', 'drop columns and fields that the schema does not declare', false)
-    .option('--json', 'print the summary (or the errors) as JSON', false)
-    .action(async (db: string, file: string, opts: ImportOpts) => {
-      const format = opts.format ?? formatFromPath(file);
-      if (format === undefined) {
-        throw new Error(
-          `[invalid_arg] cannot tell the format of ${file} from its extension; pass --format json|jsonl|csv`,
-        );
-      }
-      const schema = await loadSchemaModule(opts.schema);
-      const info = collectionInfo(schema, opts.collection, opts.schema);
-
-      const parsed = await readInput(file, format, info, opts);
-      const dups = checkDuplicates(parsed.records, info);
-      const records = dups.records;
-      const clientErrors = [...parsed.errors, ...dups.errors].sort(
-        (a, b) => (a.record ?? 0) - (b.record ?? 0),
+    .option('--json', 'print the summary (or the errors) as JSON', false);
+  addKeyOption(cmd).action(async (db: string, file: string, opts: ImportOpts) => {
+    const format = opts.format ?? formatFromPath(file);
+    if (format === undefined) {
+      throw new Error(
+        `[invalid_arg] cannot tell the format of ${file} from its extension; pass --format json|jsonl|csv`,
       );
-      const total = records.length + clientErrors.length;
-      const base = { collection: info.name, format, mode: opts.mode, dryRun: opts.dryRun };
+    }
+    const schema = await loadSchemaModule(opts.schema);
+    const info = collectionInfo(schema, opts.collection, opts.schema);
 
-      const handle = await openWithSchema(db, schema);
-      let errors: RecordError[] = [];
-      let truncated = false;
-      let result: { inserted: number; replaced: number } | undefined;
-      try {
-        const importer = new Importer(handle, info, opts.mode, schema);
-        if (clientErrors.length >= MAX_ERRORS) {
-          errors = clientErrors.slice(0, MAX_ERRORS);
-          truncated = clientErrors.length > MAX_ERRORS || records.length > 0;
-        } else if (clientErrors.length > 0 || opts.dryRun) {
-          const found = await importer.diagnose(records, MAX_ERRORS - clientErrors.length);
-          errors = [...clientErrors, ...found.errors].sort(
-            (a, b) => (a.record ?? 0) - (b.record ?? 0),
-          );
-          truncated = found.stopped;
-        } else {
-          try {
-            result = await importer.write(records);
-          } catch (err) {
-            if (!isRecordFailure(err)) throw err;
-            const found = await importer.diagnose(records, MAX_ERRORS, err);
-            errors = found.errors;
-            truncated = found.stopped;
-          }
-        }
-      } finally {
-        handle.close();
-      }
+    const parsed = await readInput(file, format, info, opts);
+    const dups = checkDuplicates(parsed.records, info);
+    const records = dups.records;
+    const clientErrors = [...parsed.errors, ...dups.errors].sort(
+      (a, b) => (a.record ?? 0) - (b.record ?? 0),
+    );
+    const total = records.length + clientErrors.length;
+    const base = { collection: info.name, format, mode: opts.mode, dryRun: opts.dryRun };
 
-      if (errors.length > 0) {
-        if (opts.json) printJson(out, { ...base, imported: 0, errors, truncated });
-        const lines = errors.map((e) => `  ${describe(e)}`);
-        if (truncated) lines.push(`  stopped after ${errors.length} errors; there may be more`);
-        const count = truncated ? `${errors.length}+` : String(errors.length);
-        throw new Error(
-          `import into ${info.name} failed with ${count} error${errors.length === 1 && !truncated ? '' : 's'}; nothing was written\n${lines.join('\n')}`,
+    const handle = await usingKey(await databaseKey(opts.keyFile, ctx.env), (key) =>
+      openWithSchema(db, schema, key),
+    );
+    let errors: RecordError[] = [];
+    let truncated = false;
+    let result: { inserted: number; replaced: number } | undefined;
+    try {
+      const importer = new Importer(handle, info, opts.mode, schema);
+      if (clientErrors.length >= MAX_ERRORS) {
+        errors = clientErrors.slice(0, MAX_ERRORS);
+        truncated = clientErrors.length > MAX_ERRORS || records.length > 0;
+      } else if (clientErrors.length > 0 || opts.dryRun) {
+        const found = await importer.diagnose(records, MAX_ERRORS - clientErrors.length);
+        errors = [...clientErrors, ...found.errors].sort(
+          (a, b) => (a.record ?? 0) - (b.record ?? 0),
         );
-      }
-
-      if (opts.dryRun) {
-        if (opts.json) printJson(out, { ...base, imported: 0, validated: total });
-        else
-          printLine(out, `validated ${plural(total)} for ${info.name} (dry run, nothing written)`);
-        return;
-      }
-      const { inserted, replaced } = result ?? { inserted: 0, replaced: 0 };
-      if (opts.json) {
-        printJson(out, { ...base, imported: inserted + replaced, inserted, replaced });
+        truncated = found.stopped;
       } else {
-        const detail =
-          opts.mode === 'upsert' ? ` (${inserted} inserted, ${replaced} replaced)` : '';
-        printLine(out, `imported ${plural(inserted + replaced)} into ${info.name}${detail}`);
+        try {
+          result = await importer.write(records);
+        } catch (err) {
+          if (!isRecordFailure(err)) throw err;
+          const found = await importer.diagnose(records, MAX_ERRORS, err);
+          errors = found.errors;
+          truncated = found.stopped;
+        }
       }
-    });
+    } finally {
+      handle.close();
+    }
+
+    if (errors.length > 0) {
+      if (opts.json) printJson(out, { ...base, imported: 0, errors, truncated });
+      const lines = errors.map((e) => `  ${describe(e)}`);
+      if (truncated) lines.push(`  stopped after ${errors.length} errors; there may be more`);
+      const count = truncated ? `${errors.length}+` : String(errors.length);
+      throw new Error(
+        `import into ${info.name} failed with ${count} error${errors.length === 1 && !truncated ? '' : 's'}; nothing was written\n${lines.join('\n')}`,
+      );
+    }
+
+    if (opts.dryRun) {
+      if (opts.json) printJson(out, { ...base, imported: 0, validated: total });
+      else printLine(out, `validated ${plural(total)} for ${info.name} (dry run, nothing written)`);
+      return;
+    }
+    const { inserted, replaced } = result ?? { inserted: 0, replaced: 0 };
+    if (opts.json) {
+      printJson(out, { ...base, imported: inserted + replaced, inserted, replaced });
+    } else {
+      const detail = opts.mode === 'upsert' ? ` (${inserted} inserted, ${replaced} replaced)` : '';
+      printLine(out, `imported ${plural(inserted + replaced)} into ${info.name}${detail}`);
+    }
+  });
 }

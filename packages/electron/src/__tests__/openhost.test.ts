@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { s, toDescriptor } from 'nookdb';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { NookEncryptionError, s, toDescriptor } from 'nookdb';
 import {
   allowCollections,
   openHost,
@@ -142,6 +144,92 @@ describe('openHost migrations', () => {
       ok: true,
       value: [{ id: 't1', title: 'from a migration' }],
     });
+  });
+});
+
+describe('openHost encryption', () => {
+  it('opens an encrypted database, keeps it encrypted, and refuses a wrong key', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'openhost-enc-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'app.db');
+    const key = randomBytes(32);
+    const host = await openHost(path, {
+      schema,
+      authorizer: new PermissiveAuthorizer(),
+      encryption: { key },
+    });
+    const port = new FakePort();
+    host.connectPort(port, sender);
+    port.send({ type: 'hello', clientId: 'c1', descriptor });
+    await eventually(() => expect(port.posted.some((e) => e.type === 'hello-ack')).toBe(true));
+    port.send({
+      type: 'query',
+      id: 'i',
+      collection: 'secrets',
+      op: 'insert',
+      argsJson: '{"id":"s1","value":"RENDERERSECRETMARKER"}',
+    });
+    await eventually(() => expect(port.responseFor('i')).toMatchObject({ ok: true }));
+    port.send({ type: 'query', id: 'f', collection: 'secrets', op: 'find', argsJson: '{}' });
+    await eventually(() => expect(port.responseFor('f')).toBeDefined());
+    expect(port.responseFor('f')).toMatchObject({
+      ok: true,
+      value: [{ id: 's1', value: 'RENDERERSECRETMARKER' }],
+    });
+    await host.close();
+    expect((await readFile(path)).includes(Buffer.from('RENDERERSECRETMARKER'))).toBe(false);
+
+    await expect(
+      openHost(path, {
+        schema,
+        authorizer: new PermissiveAuthorizer(),
+        encryption: { key: randomBytes(32) },
+      }),
+    ).rejects.toBeInstanceOf(NookEncryptionError);
+    await expect(
+      openHost(path, { schema, authorizer: new PermissiveAuthorizer() }),
+    ).rejects.toBeInstanceOf(NookEncryptionError);
+  });
+  it('takes encryption together with transactions and maxAttachmentSize, and keeps the dev-tool record', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'openhost-enc-files-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, 'files.db');
+    const fileSchema = {
+      files: s.collection({ id: s.id(), file: s.attachment().optional() }),
+    };
+    const host = await openHost(path, {
+      schema: fileSchema,
+      authorizer: new PermissiveAuthorizer(),
+      encryption: { key: randomBytes(32) },
+      transactions: { timeoutMs: 5_000, maxOpen: 2 },
+      maxAttachmentSize: 64,
+      changeLog: true,
+    });
+    const internals = (host as unknown as Record<symbol, unknown>)[
+      Symbol.for('nookdb.host.internals')
+    ] as {
+      db: {
+        files: {
+          insert(doc: object): Promise<unknown>;
+          putAttachment(id: string, field: string, data: Uint8Array, o?: object): Promise<unknown>;
+        };
+      };
+      schema: unknown;
+      changeLog: boolean;
+    };
+    expect(internals.schema).toBe(fileSchema);
+    expect(internals.changeLog).toBe(true);
+    await internals.db.files.insert({ id: 'f' });
+    await internals.db.files.putAttachment('f', 'file', Buffer.from('ATTACHMENTSECRETMARKER'), {
+      name: 'ATTACHMENTNAMEMARKER.txt',
+    });
+    await expect(internals.db.files.putAttachment('f', 'file', new Uint8Array(65))).rejects.toThrow(
+      /too large/,
+    );
+    await host.close();
+    const bytes = await readFile(path);
+    expect(bytes.includes(Buffer.from('ATTACHMENTSECRETMARKER'))).toBe(false);
+    expect(bytes.includes(Buffer.from('ATTACHMENTNAMEMARKER'))).toBe(false);
   });
 });
 

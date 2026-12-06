@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use super::query::{Clause, Query, Slot};
 use super::{
-    base, decode_positions, prefix_range, read_doc_len, read_stats, split_posting, term_range,
+    base, decode_positions, prefix_range, read_doc, read_stats, split_posting, term_range,
     SearchSource, TAG_POSTING,
 };
 use crate::error::NookError;
@@ -415,8 +415,12 @@ pub(crate) fn rank<S: SearchSource + ?Sized>(
         .iter()
         .map(|f| read_stats(src, collection, f))
         .collect::<Result<Vec<_>, _>>()?;
-    for id in candidates {
+    // Candidates are keyed by the bytes postings end with: the id, or the
+    // token on an encrypted database. The document length record gives the
+    // id back.
+    for doc_ref in candidates {
         let mut score = 0.0;
+        let mut doc_id: Option<Vec<u8>> = None;
         for (fi, field) in fields.iter().enumerate() {
             let st = stats[fi];
             let mut dl = None;
@@ -424,12 +428,16 @@ pub(crate) fn rank<S: SearchSource + ?Sized>(
                 if clause.negated {
                     continue;
                 }
-                let Some(&tf) = per_field[fi].get(&id) else {
+                let Some(&tf) = per_field[fi].get(&doc_ref) else {
                     continue;
                 };
-                let dl = match dl {
-                    Some(dl) => dl,
-                    None => *dl.insert(read_doc_len(src, collection, field, &id)?.unwrap_or(0)),
+                let dl = if let Some(dl) = dl {
+                    dl
+                } else {
+                    let (len, id) = read_doc(src, collection, field, &doc_ref)?
+                        .unwrap_or_else(|| (0, doc_ref.clone()));
+                    doc_id.get_or_insert(id);
+                    *dl.insert(len)
                 };
                 #[allow(clippy::cast_precision_loss)]
                 let avgdl = if st.docs == 0 || st.total_len == 0 {
@@ -440,6 +448,7 @@ pub(crate) fn rank<S: SearchSource + ?Sized>(
                 score += bm25(tf, per_field[fi].len(), st.docs, dl, avgdl);
             }
         }
+        let id = doc_id.unwrap_or(doc_ref);
         ranked.push(RankedDoc { id, score });
     }
     ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));

@@ -12,6 +12,10 @@ Options:
                        enables typed queries, explain and schema details
   --write              also expose insert, update and delete (needs --schema)
   --max-results <n>    most documents one find call returns (default 100)
+  --key-file <path>    file holding the key of an encrypted database (32 raw
+                       bytes, 64 hex characters or base64); or set NOOKDB_KEY.
+                       Keys are never taken as an argument value: those end
+                       up in shell history and the process list
   -h, --help           show this help
 `;
 
@@ -24,6 +28,7 @@ export type ServerArgs =
       schemaModule?: string;
       write: boolean;
       maxResults?: number;
+      keyFile?: string;
     };
 
 /**
@@ -60,6 +65,7 @@ export function parseServerArgs(argv: readonly string[]): ServerArgs {
         schema: { type: 'string' },
         write: { type: 'boolean', default: false },
         'max-results': { type: 'string' },
+        'key-file': { type: 'string' },
         help: { type: 'boolean', short: 'h', default: false },
       },
     });
@@ -86,6 +92,7 @@ export function parseServerArgs(argv: readonly string[]): ServerArgs {
   }
   const out: ServerArgs = { kind: 'run', dbPath, write: values.write === true };
   if (values.schema !== undefined) out.schemaModule = values.schema;
+  if (values['key-file'] !== undefined) out.keyFile = values['key-file'];
   const maxRaw = values['max-results'];
   if (maxRaw !== undefined) {
     out.maxResults = parsePositiveInt(maxRaw, '--max-results', MAX_RESULTS_LIMIT);

@@ -79,6 +79,13 @@ pub struct FieldIr {
     /// MIME patterns (`image/png`, `image/*`) an `Attachment` field accepts;
     /// empty accepts any type.
     pub accept: Vec<String>,
+    /// `true` when the field is marked `.plaintext()`: on an encrypted
+    /// database (see [`crate::crypto`]) its value may be stored unencrypted
+    /// in index and search tables, so range / prefix / sorted index reads
+    /// and full-text search work on it. The document itself stays
+    /// encrypted. No effect on an unencrypted database, and not part of
+    /// the schema hash (it changes no document).
+    pub plaintext: bool,
 }
 
 /// What happens to the documents that reference a document when that
@@ -185,9 +192,24 @@ pub struct IndexIr {
     pub fields: Vec<String>,
     /// Whether the index enforces uniqueness.
     pub unique: bool,
+    /// Per field (same order as `fields`): marked `.plaintext()`. On an
+    /// encrypted database the other fields are stored hashed (see
+    /// [`crate::index::engine`]). Missing entries count as `false`.
+    pub plaintext: Vec<bool>,
 }
 
 impl IndexIr {
+    /// An index over `fields` with no field marked plaintext.
+    #[must_use]
+    pub fn new(fields: Vec<String>, unique: bool) -> Self {
+        let plaintext = vec![false; fields.len()];
+        Self {
+            fields,
+            unique,
+            plaintext,
+        }
+    }
+
     /// Human-readable name: the field for a single-field index, the fields
     /// in brackets for a composite one (`[a, b]`).
     #[must_use]
@@ -313,6 +335,8 @@ struct RawField {
     max_size: Option<u64>,
     #[serde(default)]
     accept: Vec<String>,
+    #[serde(default)]
+    plaintext: bool,
 }
 
 /// `{ "collection": name, "onDelete"?: "restrict" | "cascade" | "setNull", "as"?: relation }`.
@@ -694,6 +718,7 @@ impl SchemaIr {
             reference,
             max_size: f.max_size,
             accept: f.accept.clone(),
+            plaintext: f.plaintext,
         })
     }
 
@@ -823,9 +848,14 @@ impl SchemaIr {
                 }
                 Self::check_indexable(cname, name, fields)?;
             }
+            let plaintext = names
+                .iter()
+                .map(|n| fields.iter().any(|f| &f.name == n && f.plaintext))
+                .collect();
             indexes.push(IndexIr {
                 fields: names,
                 unique: idx.unique,
+                plaintext,
             });
         }
         Ok(indexes)

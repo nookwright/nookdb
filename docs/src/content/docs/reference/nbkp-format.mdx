@@ -3,7 +3,7 @@ title: '.nbkp format'
 description: Wire layout of the portable backup file (format versions 1 and 2).
 ---
 
-`.nbkp` is the portable backup format produced by `db.backup(...)` (and `nookdb backup`). The spec below is **frozen for format versions 1 and 2**. Version 2 adds an attachment section and is written only for databases that hold [attachments](/guides/attachments/); everything else is still written as version 1. Restore reads both and refuses unknown versions.
+`.nbkp` is the portable backup format produced by `db.backup(...)` (and `nookdb backup`). The spec below is **frozen for format versions 1 and 2**. Version 2 adds a flags byte that names two optional parts: the key header of an [encrypted](/guides/encryption/) database, and an [attachment](/guides/attachments/) section. A database that is unencrypted and holds no attachment is still written as version 1, so those backups stay readable by older releases. Restore reads both versions and refuses unknown ones.
 
 ## File layout
 
@@ -11,13 +11,18 @@ description: Wire layout of the portable backup file (format versions 1 and 2).
 ┌────────────────────────────────────────────────────────────┐
 │ HEADER                                                     │
 │   magic[8]         "NOOKBKUP" (ASCII)                      │
-│   format_ver       u16   = 1, or 2 with attachments        │
+│   format_ver       u16   = 1 or 2                          │
 │   created_ms       u64   wallclock ms at backup time       │
 │   schema_present   u8    0 = absent, 1 = present           │
 │   schema_hash[32]  SHA-256 of canonical schema descriptor  │
 │                          (zero-filled when schema_present=0)│
 │   redb_marker      u32   informational (e.g. 0x02000000)   │
 │   entry_count_hint u64   informational; 0 = unknown        │
+│ (format_ver 2 only)                                        │
+│   flags            u8    bit 0 = ENCRYPTED                 │
+│                          bit 1 = ATTACHMENTS               │
+│ (flag ENCRYPTED only)                                      │
+│   key_header[65]   version u8 = 1 ‖ salt[32] ‖ check[32]   │
 ├────────────────────────────────────────────────────────────┤
 │ ENTRIES (repeated)                                         │
 │   key_len          u32   (must be > 0 for entries)         │
@@ -28,13 +33,13 @@ description: Wire layout of the portable backup file (format versions 1 and 2).
 │ SENTINEL                                                   │
 │   key_len = 0      u32                                     │
 ├────────────────────────────────────────────────────────────┤
-│ ATTACHMENTS (format_ver 2 only, repeated)                  │
+│ ATTACHMENTS (flag ATTACHMENTS only, repeated)              │
 │   key_len          u32   (must be > 0)                     │
 │   key              bytes (attachment table key)            │
 │   value_len        u32                                     │
 │   value            bytes                                   │
 ├────────────────────────────────────────────────────────────┤
-│ SENTINEL (format_ver 2 only)                               │
+│ SENTINEL (flag ATTACHMENTS only)                           │
 │   key_len = 0      u32                                     │
 ├────────────────────────────────────────────────────────────┤
 │ FOOTER                                                     │
@@ -42,13 +47,26 @@ description: Wire layout of the portable backup file (format versions 1 and 2).
 └────────────────────────────────────────────────────────────┘
 ```
 
-All multi-byte integers are big-endian.
+All multi-byte integers are big-endian. The version 1 header is 63 bytes, so in a version 2 file the flags byte is at offset 63 and the key header, when present, at offsets 64 to 128.
+
+| Source database         | format_ver | flags  | key header | attachment section |
+| ----------------------- | ---------- | ------ | ---------- | ------------------ |
+| unencrypted             | 1          | (none) | no         | no                 |
+| unencrypted + files     | 2          | `0x02` | no         | yes                |
+| encrypted               | 2          | `0x01` | yes        | no                 |
+| encrypted + files       | 2          | `0x03` | yes        | yes                |
 
 ## Field notes
 
 - **magic** — Eight ASCII bytes `NOOKBKUP`. Restore aborts with `NookCorruptionError` if the magic does not match.
-- **format_ver** — `1`, or `2` when the backup has an attachment section. Other versions are reserved; an unknown version triggers `NookCorruptionError: unsupported backup format version N`.
-- **attachment section** — The rows of the database's attachment table, in key order, with the same framing as entries: content chunks (`'c'`, the 32-byte SHA-256, a 4-byte big-endian chunk index), content records (`'r'` + SHA-256: record version, reference count, size, chunk size) and markers for content no document refers to (`'o'` + SHA-256). Restore copies them as they are.
+- **format_ver** — `1` or `2`. Any other version triggers `NookCorruptionError: unsupported backup format version N`.
+- **flags** (format 2) — Bit 0 (`0x01`, ENCRYPTED): the backup was made from an encrypted database and the key header follows. Bit 1 (`0x02`, ATTACHMENTS): an attachment section follows the entries. A version 2 file sets at least one of them; a zero byte or any other bit triggers `NookCorruptionError: invalid backup flags`.
+- **key_header** (flag ENCRYPTED) — The source database's per-file salt and key check value (an HMAC-SHA256 under a subkey derived from the key and the salt). Neither reveals the key. Restore derives the backup's subkeys from the given key (or the target database's key) and this salt, and refuses a key that does not match the check value with `NookEncryptionError`, before reading any entry.
+- **Entries of an encrypted backup** are the encrypted database's stored records, copied as they are: the key is `{collection}\0{token}` (a 32-byte HMAC-SHA256 of the id) and the value is `0x01 ‖ nonce[12] ‖ AES-256-GCM ciphertext and tag` of `u32 id length ‖ id ‖ document JSON`, with the stored key as associated data.
+- **attachment section** (flag ATTACHMENTS) — The rows of the database's attachment table, in key order, with the same framing as entries. Each content is stored under a 32-byte content id: its SHA-256 on an unencrypted database, or, on an encrypted one, an HMAC-SHA256 of the SHA-256 under a subkey of the database key (so the file does not reveal which content it holds). The rows are:
+  - `'c'` ‖ content id ‖ chunk index (u32) — one chunk of the content, 1 MiB at most. Encrypted: `0x01 ‖ nonce[12] ‖ AES-256-GCM ciphertext and tag` of the chunk, with the content id and the chunk index as associated data.
+  - `'r'` ‖ content id — the content record: record version (u8 = 1), reference count (u64), size (u64), chunk size (u32). Encrypted: that record followed by the content's SHA-256, sealed the same way with the content id as associated data.
+  - `'o'` ‖ content id — present for content no document refers to any more: session (u64) and commit generation (u64). Never encrypted; it says nothing about the content.
 - **schema_hash** — When the source DB was opened with a schema, this is the SHA-256 digest of that schema (32 raw bytes). Restore validates this against the open DB's schema unless `skipSchemaCheck: true` is passed. A hash mismatch triggers `NookSchemaError`.
 - **redb_marker** — Informational only. The `.nbkp` format is independent of the redb on-disk layout; restore writes through the public storage API.
 - **entry_count_hint** — Informational. Restore enumerates until the sentinel; the hint is for progress reporting and does NOT affect correctness.
@@ -58,7 +76,9 @@ All multi-byte integers are big-endian.
 
 - Default: target DB must be empty. Non-empty DB without `allowOverwrite: true` triggers `NookConflictError`.
 - With `allowOverwrite: true`: existing entries are cleared in the same write transaction that loads the backup. All-or-nothing.
-- The attachment table is replaced too: a version 1 backup leaves it empty, a version 2 backup fills it from its attachment section.
+- The attachment table is replaced too: a backup without an attachment section leaves it empty, one with a section fills it.
+- An encrypted backup needs its key: `backupKey`, or the target database's own key when it is the same one. A missing or wrong key fails with `NookEncryptionError` before anything is written.
+- When neither the backup nor the target is encrypted, entries and attachment rows are copied as they are. Otherwise every entry is decrypted with the backup's key (if it is encrypted) and stored with the target's keys (or in clear, for an unencrypted target), and every attachment content is read chunk by chunk, checked against its SHA-256, and stored under the target's content ids and keys. The result never depends on the source file's salt. Attachment content that fails authentication, is incomplete, or does not match its digest fails the restore with `NookCorruptionError`, and nothing is written.
 - Secondary indexes are NOT in the backup. A restore through a database opened with a schema rebuilds every declared index from the restored documents before it returns.
 
 ## Practical usage

@@ -9,6 +9,7 @@ pub mod backup;
 pub mod changelog;
 pub(crate) mod codec;
 pub mod collection;
+pub mod crypto;
 pub mod database;
 pub mod error;
 pub mod filter;
@@ -30,6 +31,7 @@ pub mod timestamps;
 pub mod undo;
 pub mod update;
 
+pub use crypto::EncryptionKey;
 pub use database::Database;
 pub use error::{NookError, NookErrorKind};
 pub use storage::{Entry, Overlay, ReadTx, WriteTx};

@@ -12,16 +12,18 @@ import {
   type SchemaShape,
 } from './database.js';
 import { type NativeSchemaDatabase } from './collection.js';
+import { encryptionKeyBuffer, withKey, type EncryptionOptions } from './encryption.js';
 import { mapNativeError, NookInvalidArgError } from './errors.js';
 import { toDescriptor } from './schema/s.js';
 
 interface BindingModule {
   Database: {
-    open(path: string): Promise<NativeDatabase>;
+    open(path: string, key?: Buffer): Promise<NativeDatabase>;
     openWithSchema(
       path: string,
       schemaDescriptor: string,
-      optionsJson?: string,
+      optionsJson?: string | null,
+      key?: Buffer,
     ): Promise<NativeSchemaDatabase>;
   };
 }
@@ -71,6 +73,23 @@ export interface OpenSchemaOptions<TSchema extends SchemaShape> {
    * A larger put fails with `NookInvalidArgError`.
    */
   maxAttachmentSize?: number;
+  /**
+   * Encrypts the database at rest with a 32-byte key (AES-256-GCM). A new
+   * file, or an existing one that holds no data yet, becomes encrypted; an
+   * encrypted file must always be opened with its key. A wrong or missing
+   * key throws {@link NookEncryptionError}, and so does a key given for a
+   * database that already holds unencrypted data (convert it with a backup
+   * and restore). See the "Encryption at rest" guide for what is and is
+   * not protected.
+   */
+  encryption?: EncryptionOptions;
+}
+
+/** Options of the bytes-only `open` overload. */
+export interface OpenOptions {
+  /** Encryption at rest, as for the schema overload. */
+  encryption?: EncryptionOptions;
+  schema?: never;
 }
 
 /** Change log retention, for `open(path, { changeLog })`. */
@@ -153,7 +172,7 @@ function undoJson(
  * **Bytes-only overload.** Returns the unstable bytes-level
  * {@link Database}.
  */
-export async function open(path: string): Promise<Database>;
+export async function open(path: string, options?: OpenOptions): Promise<Database>;
 /**
  * Opens (or creates) a Nook database at `path`, bound to `options.schema`.
  * `':memory:'` opens a new in-memory database instead of a file (ideal for
@@ -180,17 +199,29 @@ export async function open<TSchema extends SchemaShape>(
 ): Promise<SchemaDatabase<TSchema>>;
 export async function open<TSchema extends SchemaShape>(
   path: string,
-  options?: OpenSchemaOptions<TSchema>,
+  options?: OpenSchemaOptions<TSchema> | OpenOptions,
 ): Promise<Database | SchemaDatabase<TSchema>> {
-  if (options === undefined) {
+  if (options?.schema === undefined) {
+    const key = encryptionKeyBuffer(options?.encryption);
     try {
-      const native = await getBinding().Database.open(path);
+      const native = await withKey(key, () =>
+        key === undefined
+          ? getBinding().Database.open(path)
+          : getBinding().Database.open(path, key),
+      );
       return new Database(native);
     } catch (err) {
       throw mapNativeError(err);
     }
   }
 
+  return openWithSchema(path, options as OpenSchemaOptions<TSchema>);
+}
+
+async function openWithSchema<TSchema extends SchemaShape>(
+  path: string,
+  options: OpenSchemaOptions<TSchema>,
+): Promise<SchemaDatabase<TSchema>> {
   // Before the native open, so a rejected schema or migration list leaves
   // no file or lock behind.
   assertCollectionNamesAllowed(options.schema, RESERVED_COLLECTION_NAMES);
@@ -198,14 +229,18 @@ export async function open<TSchema extends SchemaShape>(
   validateMigrations(migrations);
   const openJson = openOptionsJson(options);
   const enableUndo = undoJson(options.undo, options.schema);
+  const key = encryptionKeyBuffer(options.encryption);
 
   let native: NativeSchemaDatabase;
   try {
     const descriptor = toDescriptor(options.schema as never);
-    native =
-      openJson === undefined
-        ? await getBinding().Database.openWithSchema(path, descriptor)
-        : await getBinding().Database.openWithSchema(path, descriptor, openJson);
+    native = await withKey(key, () => {
+      const binding = getBinding().Database;
+      if (key !== undefined) return binding.openWithSchema(path, descriptor, openJson ?? null, key);
+      return openJson === undefined
+        ? binding.openWithSchema(path, descriptor)
+        : binding.openWithSchema(path, descriptor, openJson);
+    });
   } catch (err) {
     throw mapNativeError(err);
   }
@@ -256,6 +291,8 @@ export type {
   TxProxy,
 } from './database.js';
 export type { BackupStats, RestoreOptions, RestoreStats } from './backup.js';
+export { ENCRYPTION_KEY_BYTES } from './encryption.js';
+export type { EncryptionOptions } from './encryption.js';
 export {
   HISTORY_MEMBER_NAMES,
   makeHistoryMembers,
@@ -357,6 +394,7 @@ export {
   NookSchemaError,
   NookMigrationError,
   NookReferenceError,
+  NookEncryptionError,
   NookPlatformError,
   mapNativeError,
 } from './errors.js';

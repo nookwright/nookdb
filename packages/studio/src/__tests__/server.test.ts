@@ -4,7 +4,8 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { open } from 'nookdb';
+import { randomBytes } from 'node:crypto';
+import { NookEncryptionError, open, s } from 'nookdb';
 import { startStudioServer, type StudioServer } from '../server/server.js';
 import { schema, user } from './fixtures/schema.js';
 
@@ -278,6 +279,23 @@ describe('Studio server', () => {
     } finally {
       db.close();
     }
+  });
+
+  it('opens an encrypted file with its key and refuses it without', async () => {
+    const notes = { notes: s.collection({ id: s.id(), text: s.string() }) };
+    const path = join(dir, 'enc.db');
+    const key = randomBytes(32);
+    const db = await open(path, { schema: notes, encryption: { key } });
+    await db.notes.insert({ id: 'n1', text: 'hello' });
+    db.close();
+    await expect(startStudioServer({ path, schema: notes, uiDir })).rejects.toBeInstanceOf(
+      NookEncryptionError,
+    );
+    const server = await startStudioServer({ path, schema: notes, uiDir, encryption: { key } });
+    servers.push(server);
+    const res = await api(server, 'counts');
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body).value).toMatchObject({ notes: 1 });
   });
 
   it('releases the file on close', async () => {

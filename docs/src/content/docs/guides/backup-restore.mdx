@@ -3,7 +3,7 @@ title: Backup / restore
 description: Programmatic API, .nbkp format, atomic write, orchestrator pattern.
 ---
 
-nookdb ships first-class backup and restore. The format is a portable `.nbkp` v1 binary that does NOT depend on the underlying redb file format — backups remain restorable across nookdb upgrades.
+nookdb ships first-class backup and restore. The format is a portable `.nbkp` binary that does NOT depend on the underlying redb file format — backups remain restorable across nookdb upgrades.
 
 ## Method form
 
@@ -67,10 +67,31 @@ A backup holds the documents, not the [full-text search](/guides/full-text-searc
 
 ## Attachments
 
-A backup holds the content of every [attachment](/guides/attachments/), and `restore` brings it back with the documents. A database that holds attachments is written in `.nbkp` format version 2 (version 1 plus an attachment section); one without attachments is still written as version 1, which older releases can read. Restore reads both versions, so backups made before attachments existed restore unchanged.
+A backup holds the content of every [attachment](/guides/attachments/), and `restore` brings it back with the documents. Restore reads every format version, so backups made before attachments existed restore unchanged.
 
 `nookdb export` is different: it writes attachment metadata only. Use backup and restore to move files.
 
+## Encrypted databases
+
+A backup of an [encrypted](/guides/encryption/) database stays encrypted: entries and attachment content are copied as stored, and the backup records the database's salt and key check. Restoring re-encrypts everything for the target, attachment content included. Pass `encryptionKey` when the backup's key is not the target's own key, or the target is not encrypted:
+
+```ts
+await db.restore('./snap.nbkp', { encryptionKey: oldKey });
+```
+
+A missing or wrong key throws `NookEncryptionError` before anything is written. Restoring an unencrypted backup into a database opened with a key encrypts it, attachments included, which is how to convert an existing database.
+
+## Format versions
+
+| Database                          | Written as                                    |
+| --------------------------------- | --------------------------------------------- |
+| unencrypted, no attachments       | version 1 (readable by every release)         |
+| unencrypted, with attachments     | version 2, attachment section                 |
+| encrypted, no attachments         | version 2, key header                         |
+| encrypted, with attachments       | version 2, key header and attachment section  |
+
+Version 2 is version 1 plus a flags byte naming the optional parts, so one reader handles every combination. Restore reads both versions into any database, encrypted or not.
+
 ## File format
 
-The `.nbkp` format is documented in the [reference](/reference/nbkp-format/) — header, length-prefixed entries, sentinel, CRC32 footer. Inspectable by any reader that follows the spec.
+The `.nbkp` format is documented in the [reference](/reference/nbkp-format/) — header and flags, length-prefixed entries, the optional attachment section, sentinels, CRC32 footer. Inspectable by any reader that follows the spec.

@@ -297,7 +297,7 @@ const host = await openUtilityHost(join(app.getPath('userData'), 'app.db'), {
 host.attach(win);
 ```
 
-The module exports `schema` (required), and optionally `authorizer` and `migrations`, as named exports or on its default export. The other options (`changeLog`, `undo`, `transactions`, `maxAttachmentSize`) are plain data and are passed to `openUtilityHost`. It resolves once the database is open, and rejects with the error the utility process hit, such as `NookMigrationError`. The handle has `attach(win)`, `connectPort(port, sender)` and `close()`, as with `openHost`, plus `pid` and `onExit(listener)`. The main process only hands each window's port over once; after that the renderer talks to the utility process directly. Preload and renderer code do not change.
+The module exports `schema` (required), and optionally `authorizer` and `migrations`, as named exports or on its default export. The other options (`changeLog`, `undo`, `transactions`, `maxAttachmentSize`, `encryption`) are plain data and are passed to `openUtilityHost`. It resolves once the database is open, and rejects with the error the utility process hit, such as `NookMigrationError`. The handle has `attach(win)`, `connectPort(port, sender)` and `close()`, as with `openHost`, plus `pid` and `onExit(listener)`. The main process only hands each window's port over once; after that the renderer talks to the utility process directly. Preload and renderer code do not change.
 
 ### The authorizer
 
@@ -328,6 +328,22 @@ Without `restart`, the host stays down: windows that connect get a port that clo
 - **Build the host module as its own entry** (for example a second `input` in electron-vite's main build). It runs in another process, so it cannot be inlined into `main.js`.
 - **Keep `nookdb` and `@nookdb/electron` out of the bundle**, as for `openHost`: the utility process loads `@nookdb/electron/utility`'s process script and nookdb's native binding from `node_modules`.
 - **Unpack the native binding from the asar archive.** A `.node` file cannot be loaded from inside `app.asar`. electron-builder unpacks native modules on its own; otherwise add `asarUnpack: ['**/*.node']` (electron-builder) or `unpack: '**/*.node'` (Electron Forge's asar option). The binding lives in the per-platform package (`@nookdb/core-win32-x64-msvc` and so on), which nookdb resolves the same way in the utility process as in the main process.
+
+## Encrypted database
+
+`openHost(path, { schema, authorizer, encryption: { key } })` opens an [encrypted](/guides/encryption/) database. The key stays in the main process; renderers work exactly as with an unencrypted file and never see it. Keep the key in the OS keychain with `safeStorage`: the [Encryption at rest](/guides/encryption/#keeping-the-key-electron-safestorage) guide has a complete example.
+
+Options combine freely: `openHost(path, { schema, authorizer, encryption, transactions, maxAttachmentSize })` encrypts the database, attachment content included, and applies the transaction and upload limits as usual.
+
+With `openUtilityHost`, the utility process opens the database, so it needs the key: pass the same `encryption: { key }` option. The main process sends the key once, over the utility process's own parent port, never over a renderer port. The utility process zeroes the copy it received once the database is open; from then on the key lives in that process's memory (inside the native binding), as it lives in the main process with `openHost`. The main process keeps one copy for the host's lifetime, so a restart (`restart: true`) can open the database again, and zeroes it when the host is closed or can no longer restart. A wrong or missing key makes `openUtilityHost` reject with `NookEncryptionError`.
+
+```ts
+const host = await openUtilityHost(join(app.getPath('userData'), 'app.db'), {
+  module: join(here, 'db-host.js'),
+  encryption: { key }, // e.g. unsealed with safeStorage, as above
+  restart: true,
+});
+```
 
 ## In-memory host
 

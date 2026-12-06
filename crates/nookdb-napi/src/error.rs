@@ -45,4 +45,13 @@ mod tests {
         assert!(napi_err.reason.contains("bad name"));
         assert!(napi_err.reason.starts_with("[invalid_arg]"));
     }
+
+    #[test]
+    fn map_encryption_kind() {
+        let err = NookError::Encryption {
+            msg: "wrong encryption key".into(),
+        };
+        let napi_err = map_nook_error(err);
+        assert!(napi_err.reason.starts_with("[encryption] "));
+    }
 }

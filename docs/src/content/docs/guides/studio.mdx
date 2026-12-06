@@ -40,6 +40,7 @@ Your browser opens on that URL. Stop Studio with Ctrl+C; the file is closed and 
 | `--change-log`      | Open with the change log on. Use it when your app opens the database with `changeLog: true`: Studio then shows the recorded history, and its own edits are recorded too.                                |
 | `--port <n>`        | Port on 127.0.0.1. Default: a free port chosen by the system.                                                                                                                                           |
 | `--no-open`         | Print the URL without opening a browser.                                                                                                                                                                |
+| `--key-file <path>` | The key of an [encrypted](/guides/encryption/) database: 32 raw bytes, 64 hex characters or base64. `NOOKDB_KEY` works too. Without it an encrypted file is refused with an error saying how to pass one.  |
 
 A nookdb file can be open in one process at a time. If your app has it open, Studio stops with an "in use" error: quit the app, or use the attached mode below.
 

@@ -8,9 +8,11 @@ import {
   open,
   NookStorageError,
   type Database,
+  type Migration,
   type SchemaDatabase,
   type SchemaShape,
 } from 'nookdb';
+import { encryptionOption, keyError } from './keys.js';
 
 export const FORMATS = ['json', 'jsonl', 'csv'] as const;
 export type DataFormat = (typeof FORMATS)[number];
@@ -203,23 +205,35 @@ function lockError(path: string, err: unknown): unknown {
   return err;
 }
 
-/** `open(path)` (bytes-level) with a clear error for a locked file. */
-export async function openRaw(path: string): Promise<Database> {
+/**
+ * `open(path)` (bytes-level), with `key` for an encrypted database, and
+ * clear errors for a locked file or a missing or wrong key.
+ */
+export async function openRaw(path: string, key?: Buffer): Promise<Database> {
   try {
-    return await open(path);
+    return await open(path, encryptionOption(key));
   } catch (err) {
-    throw lockError(path, err);
+    throw keyError(lockError(path, err));
   }
 }
 
-/** `open(path, { schema })` with a clear error for a locked file. */
+/**
+ * `open(path, { schema, migrations })`, with `key` for an encrypted
+ * database, and clear errors for a locked file or a missing or wrong key.
+ */
 export async function openWithSchema(
   path: string,
   schema: SchemaShape,
+  key?: Buffer,
+  migrations?: readonly Migration<SchemaShape>[],
 ): Promise<SchemaDatabase<SchemaShape>> {
   try {
-    return await open(path, { schema });
+    return await open(path, {
+      schema,
+      ...encryptionOption(key),
+      ...(migrations === undefined ? {} : { migrations }),
+    });
   } catch (err) {
-    throw lockError(path, err);
+    throw keyError(lockError(path, err));
   }
 }

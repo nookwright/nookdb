@@ -17,6 +17,13 @@ export interface UtilityOpenOptions {
   undo?: boolean | UndoOptions;
   transactions?: HostTransactionOptions;
   maxAttachmentSize?: number;
+  /**
+   * The encryption key, copied for this message. It crosses to the utility
+   * process over its parent port, which zeroes its copy once the database
+   * is open (the key then lives in that process's native memory, as it
+   * does in the main process with `openHost`).
+   */
+  encryption?: { key: Uint8Array };
 }
 
 /** Main process → utility process. */

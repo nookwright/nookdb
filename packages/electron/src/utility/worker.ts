@@ -140,12 +140,17 @@ export function runUtilityWorker(parentPort: ParentPortLike, hooks: WorkerHooks)
       const authorizer = msg.authorizeInMain
         ? mainAuthorizer
         : (mod.authorizer ?? new DenyAllAuthorizer());
-      host = await openHost(msg.path, {
-        schema: mod.schema,
-        authorizer,
-        ...(mod.migrations === undefined ? {} : { migrations: mod.migrations }),
-        ...msg.options,
-      });
+      try {
+        host = await openHost(msg.path, {
+          schema: mod.schema,
+          authorizer,
+          ...(mod.migrations === undefined ? {} : { migrations: mod.migrations }),
+          ...msg.options,
+        });
+      } finally {
+        // `open` made its own copy for the native call; drop this one.
+        msg.options.encryption?.key.fill(0);
+      }
       send({
         type: 'nook:ready',
         hasAuthorizer: msg.authorizeInMain || mod.authorizer !== undefined,

@@ -1,0 +1,239 @@
+---
+title: Encryption at rest
+description: Encrypt a database file with a 32-byte key. What is protected, what is not, how indexes, search, backups and key rotation behave.
+---
+
+Open a database with a 32-byte key and nookdb keeps its documents, ids, index entries and change log encrypted on disk with AES-256-GCM. A copied laptop disk, a synced folder or a stray `.nbkp` backup then reveals nothing of the contents without the key.
+
+```ts
+import { open, s } from 'nookdb';
+
+const db = await open('./app.db', {
+  schema,
+  encryption: { key }, // a 32-byte Buffer or Uint8Array
+});
+```
+
+Everything else works as before: queries, transactions, live queries, migrations, the change log, undo, backups and the Electron bridge. The key is only needed to open the file.
+
+## Keeping the key: Electron `safeStorage`
+
+The key must not live next to the database. On the desktop, the operating system's keychain is the natural place, and Electron exposes it through `safeStorage` (Keychain on macOS, DPAPI on Windows, the Secret Service or KWallet on Linux). Generate the key once, store it sealed, and unseal it at startup:
+
+```ts
+// main process
+import { app, safeStorage } from 'electron';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openHost, allowCollections } from '@nookdb/electron/main';
+
+function databaseKey(): Buffer {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('no OS keychain available to protect the database key');
+  }
+  const sealedPath = join(app.getPath('userData'), 'db.key');
+  if (existsSync(sealedPath)) {
+    return Buffer.from(safeStorage.decryptString(readFileSync(sealedPath)), 'base64');
+  }
+  const key = randomBytes(32);
+  writeFileSync(sealedPath, safeStorage.encryptString(key.toString('base64')));
+  return key;
+}
+
+app.whenReady().then(async () => {
+  const key = databaseKey();
+  const host = await openHost(join(app.getPath('userData'), 'app.db'), {
+    schema,
+    authorizer: allowCollections(['notes']),
+    encryption: { key },
+  });
+  key.fill(0); // nookdb keeps its own copy
+  // host.attach(win) …
+});
+```
+
+Renderers never see the key. `openHost` rejects with `NookEncryptionError` when the key is wrong or missing.
+
+On Linux without a keyring, `safeStorage` may fall back to a hard-coded password (`safeStorage.getSelectedStorageBackend()` returns `basic_text`); decide whether that is acceptable for your app.
+
+**A lost key means lost data.** There is no recovery and no back door. If users must be able to move the database to a new machine, give them a way to export the key or keep an unencrypted backup somewhere safe.
+
+## Threat model
+
+Encryption at rest protects a database **file** that someone obtains without the key: a stolen or discarded disk, a backup copied to a cloud folder, a file picked up by another user account, a support bundle. It does not protect a running app.
+
+| Protected | Not protected |
+| --- | --- |
+| Document contents, including field names | Code running inside your app's process, which holds the key while the database is open (a malicious dependency, a debugger, a compromised renderer that can reach the main process) |
+| Document ids | Malware that can read the key from the OS keychain as your user, or that waits for the app to open the database |
+| Values of encrypted indexed fields | Collection names |
+| Change log entries (operation, collection, id, before and after) | How many documents each collection holds, and approximately how large they are |
+| [Attachment](/guides/attachments/) content, names, types and digests | How many distinct files are stored and roughly how large each is (its number of 1 MiB chunks) |
+| Backups (`.nbkp`) made from the database | When each change log entry was written |
+| Detects tampering: a modified, swapped or moved value fails to read instead of returning wrong data | Which documents share a value in an encrypted indexed field (see [what leaks](#what-leaks)) |
+| | Values of `.plaintext()` fields in indexes and search |
+| | Data written while the database was unencrypted, which may remain in the file's free pages |
+
+It also does not hide access patterns from someone who watches the file change over time (which pages are written by each commit), and it does not replace the OS's full-disk encryption, which protects everything else your app stores too.
+
+## How it works
+
+- **Keys.** The 32-byte key is never used directly. Each database file gets a random 32-byte salt, and HKDF-SHA256 derives separate subkeys from the key and the salt: one for documents, one for ids stored as values, one for the change log, one for attachment content, and four HMAC-SHA256 keys for id tokens, index values, attachment ids and the key check. The same key gives unrelated subkeys in two files.
+- **Documents** are encrypted with AES-256-GCM, with a fresh random 96-bit nonce for every write. The id is encrypted together with the document, and the stored key of the record (collection and id token) is bound to the ciphertext as associated data, so a value moved to another record or collection fails to decrypt.
+- **Ids** never appear in clear. The record of a document is stored under an HMAC-SHA256 token of its collection and id, so `findOne({ id })` is still one lookup.
+- **Attachments.** File content is stored in 1 MiB chunks, each encrypted with AES-256-GCM under its own random nonce and bound to its file and position, so chunks cannot be reordered or moved between files. A file is not stored under its SHA-256 (which would let anyone holding a known file check whether the database contains it) but under an HMAC-SHA256 of the SHA-256 with a dedicated subkey. Equal files still get the same id, so each is stored once per database, and the ids are unrelated in two files. The real SHA-256 is only kept encrypted: in the document's attachment metadata and in the file's encrypted bookkeeping record.
+- **Key check.** The file stores its salt and an HMAC of a fixed string under the check subkey. Opening compares it in constant time and rejects a wrong key before any document is read. Neither value reveals anything about the key.
+- **Key material** is wiped from memory (zeroized) when the database closes. The key you pass is copied, and nookdb zeroes its copy after the open; your own buffer is not changed.
+
+## Indexes and queries
+
+An index on an encrypted field stores an HMAC-SHA256 of each value instead of the value. Equality is all a hash can answer, so on an encrypted database:
+
+| Query on an indexed field | Encrypted field (default) | `.plaintext()` field |
+| --- | --- | --- |
+| `{ field: value }`, `{ field: { $in: [...] } }` | uses the index | uses the index |
+| `$gt`, `$gte`, `$lt`, `$lte`, `$startsWith` | reads the documents (scan or a narrower index) | uses the index |
+| `sort` by the field with `limit` | sorts in memory | walks the index |
+| unique index | enforced | enforced |
+| relations (`s.ref`) | enforced (the reference index is an equality index) | enforced |
+| `aggregate` reading only index values | reads the documents | reads the index |
+
+Results are always correct; only the plan changes. `explain()` shows it: a range on an encrypted field reports a scan with a residual filter. In a composite index an equality on an encrypted field can still narrow the index for a `.plaintext()` field after it, for example `.index(['status', 'updatedAt'])` with `updatedAt` marked plaintext serves `find({ status: 'open' }, { sort: { updatedAt: 'desc' }, limit: 20 })` from the index.
+
+`.plaintext()` is the explicit opt-in for keeping a field's **index entries** readable, for fields where ranges or index-ordered reads matter more than secrecy, such as timestamps:
+
+```ts
+const schema = {
+  notes: s
+    .collection({
+      id: s.id(),
+      title: s.string(),
+      body: s.string(),
+      updatedAt: s.date().plaintext(),
+    })
+    .index('updatedAt'),
+};
+```
+
+The documents themselves stay encrypted; only the field's index (and search) entries are not. On an unencrypted database `.plaintext()` does nothing, and it has no effect on the id field. Adding or removing it rebuilds that index the next time the database opens.
+
+Unsorted results come back in id order, as a scan does, whichever index served them.
+
+### What leaks
+
+The keyed hash is deterministic, so someone with the file but not the key can see **which documents share a value** of an indexed encrypted field and how many distinct values it has, though not the values themselves. For a field with few possible values (a status, a boolean, a role) that pattern can be telling if the attacker also knows the data's shape, for example that most users are not admins. Index a low-cardinality field on an encrypted database only if that is acceptable, or leave it unindexed: queries on it still work, by scanning.
+
+Hashes are keyed per database file, so the same value has unrelated hashes in two files, and they cannot be looked up in a precomputed table.
+
+## Full-text search
+
+A search index needs its words on disk, which would defeat the encryption, so a `.searchable()` field on an encrypted database must also be marked `.plaintext()`:
+
+```ts
+title: s.string().plaintext().searchable(),
+```
+
+Opening an encrypted database with a searchable field that is not plaintext fails with `NookSchemaError` naming the field. A plaintext searchable field's words, positions and document lengths are readable in the file; the documents are not, and postings point to id tokens rather than ids. Mark only fields whose words may be exposed, such as titles of public content, or skip search on encrypted databases.
+
+## Change log and undo
+
+Each change log entry (operation, collection, id, and the document before and after) is encrypted as a whole, bound to its sequence number; only its commit time and transaction number stay readable, so retention by age keeps working. `db.changeLog.read()` and `db.changes()` return plaintext as usual.
+
+The undo history lives in memory only and never reaches the disk.
+
+## Errors
+
+| Situation | Error |
+| --- | --- |
+| Wrong key | `NookEncryptionError`: wrong encryption key |
+| Encrypted file opened without a key | `NookEncryptionError` |
+| Key given for a file that holds unencrypted data | `NookEncryptionError` (convert it with a backup and restore, below) |
+| Key that is not 32 bytes | `NookInvalidArgError` |
+| A stored value fails authentication (the file was modified or damaged) | `NookCorruptionError` |
+
+No error message contains key material or document contents. `NookEncryptionError` is mapped through the Electron bridge and the MCP server with the kind `encryption`.
+
+## Backups
+
+A backup of an encrypted database stays encrypted: entries are copied as stored, never decrypted, and the backup records the database's salt and key check (format version 2, see [the .nbkp format](/reference/nbkp-format/)). Backups of unencrypted databases are still written in format 1, and both formats restore.
+
+Restoring checks the backup's key before writing anything, and re-encrypts every entry for the target database:
+
+```ts
+// Same key: nothing to pass.
+await db.restore('./snap.nbkp');
+
+// The backup was made with another key, or the target is not encrypted.
+await db.restore('./snap.nbkp', { encryptionKey: oldKey });
+```
+
+A missing or wrong backup key throws `NookEncryptionError` and leaves the target untouched.
+
+### Encrypting or decrypting an existing database
+
+An existing unencrypted database cannot be encrypted in place: its old pages would keep the plaintext until the storage engine reuses them. Convert it through a backup into a new file instead:
+
+```ts
+const plain = await open('./app.db', { schema });
+await plain.backup('./app.nbkp');
+plain.close();
+
+const encrypted = await open('./app-encrypted.db', { schema, encryption: { key } });
+await encrypted.restore('./app.nbkp');
+encrypted.close();
+// Then replace app.db with app-encrypted.db, and delete app.nbkp securely.
+```
+
+Decrypting works the same way: restore an encrypted backup into a database opened without a key, passing `encryptionKey`. A file that holds no data yet (just created, or holding only index bookkeeping) becomes encrypted the first time it is opened with a key.
+
+## Rotating the key
+
+```ts
+await db.rekey(newKey);   // re-encrypt under a new key
+await db.rekey(null);     // or decrypt in place
+```
+
+`rekey` runs in one write transaction: every document, change log entry and attachment chunk is re-encrypted under a new salt (so every id token, attachment id and index hash changes too), and the indexes are rebuilt. `rekey(null)` decrypts attachment content back to its unencrypted layout. If the app crashes or the call fails, the database is still under the old key. Reads that started before it keep their snapshot; writes wait for it. Open the database with the new key from then on.
+
+The old ciphertext can remain in the file's free pages until they are reused. It can only be read with the old key, so rotation does not help if the old key was leaked together with an old copy of the file. After a suspected compromise, back up and restore into a new file with a new key, and delete the old file and its backups.
+
+`rekey(key)` on an unencrypted database throws `NookEncryptionError`, for the free-page reason above.
+
+## CLI and MCP server
+
+The CLI commands (`backup`, `restore`, `inspect`, `export`, `import`, `migrate`, `mcp`, `studio`) and the `nookdb-mcp` server take the key from a file or the environment:
+
+```sh
+nookdb export ./app.db --collection notes --key-file ./db.key
+NOOKDB_KEY=$(cat db.key.hex) nookdb inspect ./app.db
+nookdb restore snap.nbkp ./new.db --create --key-file ./new.key --backup-key-file ./old.key
+npx @nookdb/mcp ./app.db --schema ./schema.mjs --key-file ./db.key
+```
+
+A key file holds the 32 raw bytes, 64 hex characters, or the base64 of the 32 bytes (whitespace around the text is ignored). `NOOKDB_KEY` takes hex or base64. `restore` reads the key of an encrypted backup from `--backup-key-file` or `NOOKDB_BACKUP_KEY` when it differs from the target's key, and `restore --create` with a key is the command-line way to encrypt a database.
+
+There is deliberately no `--key <value>` option: command lines are saved in shell history and visible to other users through the process list. Without a key, an encrypted file is refused with an error that says how to pass one.
+
+## Performance
+
+Measured with the benchmark harness (`NOOK_BENCH_SEEDS=10000 NOOK_BENCH_CASES=encryption pnpm --filter @nookdb/benchmarks run run`), release build, Windows 11, Node 24, a collection of 10,000 documents of three short fields with one index:
+
+| Operation | Unencrypted | Encrypted |
+| --- | --- | --- |
+| find by id | 0.044 ms | 0.048 ms |
+| find by an indexed field (2,000 matches) | 1.5 ms | 4.5 ms |
+| full scan (10,000 documents) | 5.8 ms | 11.8 ms |
+| single insert (one commit) | 2.54 ms | 2.38 ms |
+| `insertMany` of 100 (one commit) | 2.9 ms | 9.7 ms |
+
+A single write is dominated by the commit's fsync, so encryption barely shows. Reads of many documents pay the per-document cost of an AES-GCM open, and indexed reads also sort the matches by id. Batched writes are slower mostly because id tokens are random: documents with neighbouring ids land on different pages of the storage tree, so a commit of 100 new documents rewrites many more pages than it would for ids that sort together. Queries that fall back from an index to a scan (ranges on encrypted fields) cost what a scan costs. Each stored document grows by 33 bytes plus the length of its id (nonce, authentication tag and the encrypted id). Each index entry ends with a 32-byte id token and holds the id encrypted (29 bytes plus its length), and an encrypted field's value in it is a 33-byte hash.
+
+## Limits
+
+- One key per database. There are no per-collection or per-field keys and no key escrow.
+- The key must be 32 random bytes. To derive it from a user's password, use a slow password hash (scrypt or Argon2) with a stored salt; nookdb does not do this for you.
+- Collection names, document counts and sizes, and change log times stay visible.
+- Encrypted fields cannot serve ranges, `$startsWith` or sorting from an index; mark the fields that need them `.plaintext()`.
+- Search requires `.plaintext()` on every searchable field.
+- In-place encryption of an existing database is refused; convert with a backup and restore. That includes a file that holds attachment content but no document (content kept for undo, for example).

@@ -556,6 +556,7 @@ impl RestoreHarness {
                 allow_overwrite: false,
                 skip_schema_check: false,
                 current_schema_hash: None,
+                backup_key: None,
             },
         );
         let mut fixed = data.to_vec();
@@ -566,6 +567,7 @@ impl RestoreHarness {
                 allow_overwrite: true,
                 skip_schema_check: false,
                 current_schema_hash: Some(RESTORE_SCHEMA_HASH),
+                backup_key: None,
             },
         );
     }

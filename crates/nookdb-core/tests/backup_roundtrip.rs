@@ -52,6 +52,7 @@ fn write_then_read_roundtrips_via_bytes() {
             allow_overwrite: false,
             skip_schema_check: false,
             current_schema_hash: None,
+            backup_key: None,
         },
     )
     .unwrap();

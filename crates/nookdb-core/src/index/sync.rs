@@ -19,8 +19,11 @@
 //!   files written with an earlier key encoding; the whole table is then
 //!   rebuilt from the stored documents.
 //! - `\0meta\0built\0{collection}\0{index id}` -> one byte, `1` for a
-//!   unique index and `0` otherwise. `index id` is the escaped field list
-//!   used in the entry keys (see [`crate::index::engine`]).
+//!   unique index and `0` otherwise, followed on an encrypted database by
+//!   one byte per field, `1` when that field is stored hashed (see
+//!   [`crate::index::engine`]); absent when no field is. `index id` is the
+//!   escaped field list used in the entry keys. A field gaining or losing
+//!   `.plaintext()` therefore rebuilds its indexes.
 //!
 //! Keeping the record next to the entries it describes means the two cannot
 //! drift: a backup carries neither, and a restore clears both.
@@ -29,9 +32,12 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::Value;
 
 use crate::codec::doc::{decode_document, IdentityCodec};
+use crate::crypto::Keyring;
 use crate::database::Database;
 use crate::error::NookError;
-use crate::index::engine::{encode_tuple, index_prefix, index_range, put_doc_entry};
+use crate::index::engine::{
+    encode_tuple, has_hashed, index_prefix, index_range, is_hashed, put_doc_entry,
+};
 use crate::schema::ir::{CollectionIr, IndexIr, SchemaIr};
 use crate::storage::{Entry, WriteTx};
 
@@ -46,8 +52,9 @@ const BUILT_PREFIX: &[u8] = b"\0meta\0built\0";
 /// Exclusive upper bound of the `BUILT_PREFIX` range.
 const BUILT_UPPER: &[u8] = b"\0meta\0built\x01";
 
-/// `(collection, index fields)` -> `unique`.
-type IndexSet = BTreeMap<(String, Vec<String>), bool>;
+/// `(collection, index fields)` -> `(unique, hashed)`, where `hashed` lists
+/// per field whether it is stored hashed, and is empty when none is.
+type IndexSet = BTreeMap<(String, Vec<String>), (bool, Vec<bool>)>;
 
 /// What [`sync_indexes`] changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -106,7 +113,10 @@ impl IndexSyncReport {
 /// - `NookError::Corruption` if the bookkeeping records are malformed.
 /// - Storage errors.
 pub fn sync_indexes(db: &Database, schema: &SchemaIr) -> Result<IndexSyncReport, NookError> {
-    let declared = declared(schema);
+    if db.is_encrypted() {
+        crate::crypto::check_schema(schema)?;
+    }
+    let declared = declared(schema, db.keyring().as_deref());
     let in_line = db.read(|tx| {
         if tx.index_get(FORMAT_KEY)?.as_deref() != Some(FORMAT_VERSION) {
             return Ok(false);
@@ -132,7 +142,7 @@ pub fn sync_indexes(db: &Database, schema: &SchemaIr) -> Result<IndexSyncReport,
 
 /// Every index `schema` declares. A field list declared twice is one index,
 /// unique if either declaration is.
-fn declared(schema: &SchemaIr) -> IndexSet {
+fn declared(schema: &SchemaIr, crypto: Option<&Keyring>) -> IndexSet {
     let mut out = IndexSet::new();
     for (name, ir) in schema.collections() {
         // Such a collection can hold no documents (storage rejects the
@@ -141,11 +151,31 @@ fn declared(schema: &SchemaIr) -> IndexSet {
             continue;
         }
         for idx in &ir.indexes {
-            *out.entry((name.to_string(), idx.fields.clone()))
-                .or_insert(false) |= idx.unique;
+            let hashed = if has_hashed(crypto, idx) {
+                (0..idx.fields.len())
+                    .map(|i| is_hashed(crypto, idx, i))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            out.entry((name.to_string(), idx.fields.clone()))
+                .or_insert((false, hashed))
+                .0 |= idx.unique;
         }
     }
     out
+}
+
+/// Empties the index and search tables and rebuilds every index the schema
+/// declares from the stored documents, inside `tx` (a rekey: every stored
+/// token and hash changed).
+pub(crate) fn rebuild(tx: &mut WriteTx<'_>, schema: &SchemaIr) -> Result<(), NookError> {
+    tx.clear_index_table()?;
+    tx.clear_search_table()?;
+    let declared = declared(schema, tx.crypto());
+    apply(tx, schema, &declared)?;
+    crate::search::sync::apply(tx, schema)?;
+    Ok(())
 }
 
 fn apply(
@@ -181,11 +211,16 @@ fn apply(
     // Indexes to build, grouped by collection so each collection is read
     // once however many of its indexes are new.
     let mut todo: BTreeMap<&str, Vec<IndexIr>> = BTreeMap::new();
-    for ((collection, fields), unique) in declared {
-        if built.get(&(collection.clone(), fields.clone())) != Some(unique) {
+    for ((collection, fields), want) in declared {
+        if built.get(&(collection.clone(), fields.clone())) != Some(want) {
+            let plaintext = schema
+                .collection(collection)
+                .and_then(|c| c.indexes.iter().find(|i| &i.fields == fields))
+                .map_or_else(|| vec![false; fields.len()], |i| i.plaintext.clone());
             todo.entry(collection.as_str()).or_default().push(IndexIr {
                 fields: fields.clone(),
-                unique: *unique,
+                unique: want.0,
+                plaintext,
             });
         }
     }
@@ -199,7 +234,13 @@ fn apply(
         // restore emptied the index table — so observers must recompute.
         tx.record_reset(collection);
         for idx in indexes {
-            tx.index_put(&built_key(collection, &idx.fields), &[u8::from(idx.unique)])?;
+            let mut record = vec![u8::from(idx.unique)];
+            if has_hashed(tx.crypto(), &idx) {
+                record.extend(
+                    (0..idx.fields.len()).map(|i| u8::from(is_hashed(tx.crypto(), &idx, i))),
+                );
+            }
+            tx.index_put(&built_key(collection, &idx.fields), &record)?;
             report
                 .built
                 .push((collection.to_string(), idx.display_name()));
@@ -272,11 +313,7 @@ fn duplicate(collection: &str, idx: &IndexIr, doc: &Value, a: &[u8], b: &[u8]) -
 }
 
 fn display(fields: &[String]) -> String {
-    IndexIr {
-        fields: fields.to_vec(),
-        unique: false,
-    }
-    .display_name()
+    IndexIr::new(fields.to_vec(), false).display_name()
 }
 
 /// Removes every entry of the index over `fields` and its record.
@@ -336,12 +373,19 @@ fn parse_built(records: &[Entry]) -> Result<IndexSet, NookError> {
         let split = rest.iter().position(|&b| b == 0).ok_or_else(corrupt)?;
         let collection = std::str::from_utf8(&rest[..split]).map_err(|_| corrupt())?;
         let fields = parse_index_id(&rest[split + 1..]).ok_or_else(corrupt)?;
-        let unique = match v.as_slice() {
-            [0] => false,
-            [1] => true,
+        let (unique, hashed) = match v.split_first() {
+            Some((&u @ (0 | 1), rest)) => (u == 1, rest),
             _ => return Err(corrupt()),
         };
-        out.insert((collection.to_string(), fields), unique);
+        if !(hashed.is_empty() || hashed.len() == fields.len()) || hashed.iter().any(|&h| h > 1) {
+            return Err(corrupt());
+        }
+        let hashed: Vec<bool> = if hashed.contains(&1) {
+            hashed.iter().map(|&h| h == 1).collect()
+        } else {
+            Vec::new()
+        };
+        out.insert((collection.to_string(), fields), (unique, hashed));
     }
     Ok(out)
 }
@@ -434,7 +478,7 @@ mod tests {
             let fields: Vec<String> = fields.into_iter().map(String::from).collect();
             let k = built_key("users", &fields);
             let set = parse_built(&[(k, vec![1])]).unwrap();
-            assert_eq!(set.get(&("users".into(), fields)), Some(&true));
+            assert_eq!(set.get(&("users".into(), fields)), Some(&(true, vec![])));
         }
     }
 

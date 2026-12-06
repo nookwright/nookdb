@@ -77,9 +77,11 @@ pub fn link(
     }
     for (cname, field) in new_indexes {
         if let Some(c) = collections.get_mut(&cname) {
+            let plaintext = c.field(&field).is_some_and(|f| f.plaintext);
             c.indexes.push(IndexIr {
                 fields: vec![field],
                 unique: false,
+                plaintext: vec![plaintext],
             });
         }
     }

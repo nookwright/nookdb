@@ -20,6 +20,7 @@ Error
     ├── NookSchemaError        // schema validation, schema hash mismatch
     ├── NookMigrationError     // ledger corruption, migration runner errors
     ├── NookReferenceError     // s.ref integrity: missing referenced document, onDelete restrict
+    ├── NookEncryptionError    // wrong, missing or unexpected encryption key; refused conversion
     ├── NookChangeLogTrimmedError // db.changes({ since }) past the retained log
     └── NookPlatformError      // missing precompiled binary for current platform
 ```
@@ -36,6 +37,7 @@ Errors that originate in the Rust core cross the NAPI boundary as a plain messag
 [conflict] users.email = "ali@example.com" already exists
 [schema] backup schema hash mismatch
 [reference] posts "p1": field "authorId" references users "u9", which does not exist
+[encryption] wrong encryption key
 ```
 
 The TS surface reads the prefix, picks the matching subclass, and removes the prefix. So this form is internal: the `message` you see on a caught error has no `[kind]` in front.
@@ -88,3 +90,7 @@ try {
 ## Stable kinds
 
 The mapping from a failure to its error class is part of the stable public API: the same Rust enum variant maps to the same class across nookdb releases. Message wording is not; branch on `instanceof`.
+
+## Encryption errors
+
+`NookEncryptionError` (kind `encryption`) is thrown when a database or backup is opened with a wrong key, an encrypted one without a key, an unencrypted database that already holds data with a key, or when `rekey(key)` is called on an unencrypted database. Its message never contains key material. A stored value that fails authentication on an encrypted database (the file was modified or damaged) is a `NookCorruptionError`, and a key that is not 32 bytes a `NookInvalidArgError`. See [Encryption at rest](/guides/encryption/#errors).

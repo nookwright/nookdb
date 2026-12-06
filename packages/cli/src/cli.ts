@@ -18,6 +18,8 @@ const MEMORY_PATH = ':memory:';
 export interface ProgramCtx {
   stdout: NodeJS.WritableStream;
   stderr: NodeJS.WritableStream;
+  /** Where `NOOKDB_KEY` / `NOOKDB_BACKUP_KEY` are read. Default `process.env`. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**

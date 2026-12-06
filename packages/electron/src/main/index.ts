@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import {
   open,
   type ChangeLogOptions,
+  type EncryptionOptions,
   type Migration,
   type SchemaShape,
   type UndoOptions,
@@ -74,6 +75,13 @@ export interface OpenHostOptions<TSchema extends SchemaShape> {
    * more is refused before any content is sent.
    */
   maxAttachmentSize?: number;
+  /**
+   * Encrypts the database at rest, as for `open(path, { schema,
+   * encryption })`. Keep the key outside the database, for example sealed
+   * with Electron's `safeStorage`. Renderers never see the key; a wrong or
+   * missing key makes `openHost` reject with `NookEncryptionError`.
+   */
+  encryption?: EncryptionOptions;
 }
 
 export interface HostHandle {
@@ -223,6 +231,7 @@ export async function openHost<TSchema extends SchemaShape>(
     ...(options.maxAttachmentSize === undefined
       ? {}
       : { maxAttachmentSize: options.maxAttachmentSize }),
+    ...(options.encryption === undefined ? {} : { encryption: options.encryption }),
   });
   let authorizer = options.authorizer;
   if (authorizer === undefined) {

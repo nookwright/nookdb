@@ -158,6 +158,7 @@ const NAME_TO_KIND: Readonly<Record<string, string>> = Object.freeze({
   NookClosedError: 'closed',
   NookMigrationError: 'migration',
   NookReferenceError: 'reference',
+  NookEncryptionError: 'encryption',
 });
 
 const PREFIX_RE = /^\[([a-z_]+)\] (.*)$/s;

@@ -23,6 +23,7 @@ MCP clients start the server themselves as a child process and talk to it over s
 | `--schema <module>` | A module exporting `schema`, the object your app passes to `open(path, { schema })`. Recommended. |
 | `--write` | Also expose `insert`, `update` and `delete`. Requires `--schema`. |
 | `--max-results <n>` | Most documents one `find` call returns. Default `100`, at most `10000`. |
+| `--key-file <path>` | The key of an [encrypted](/guides/encryption/) database: a file holding the 32 raw bytes, 64 hex characters or base64. Without it the key is read from `NOOKDB_KEY` (hex or base64); without either, an encrypted file is refused. The key is never accepted as an argument value, since arguments land in shell history and the process list. |
 
 ## The schema module
 
@@ -127,6 +128,7 @@ On Windows, if the client cannot find `npx`, use `"command": "cmd"` with `"args"
 - **One file only.** The server exposes no backup, restore or file tools and accepts no paths from the client; collection names are checked against the database.
 - **Bounded results.** `find` is capped by `--max-results`, `insert` by 100 documents per call.
 - **Prompt injection.** Document contents are passed to the assistant as data. Text stored in your database could try to steer the assistant; review what it proposes before approving write tool calls.
+- **Encrypted databases.** The server decrypts documents to answer queries, so whatever the assistant asks for leaves the file in clear. Keep the key file readable only by you, and prefer `--key-file` over putting `NOOKDB_KEY` in a client configuration that other tools can read.
 - **The schema module is code.** `--schema` imports and runs the module, like `nookdb migrate run` does. Only point it at your own files.
 - Opening with a schema brings the file's indexes in line with that schema, exactly as your app's `open` does, so use the schema version that matches the file.
 
@@ -154,4 +156,7 @@ const { server, close } = await createNookMcpServer({ path: './app.db', schema, 
 await server.connect(transport);
 // …
 await close();
+
+// An encrypted database: pass its 32-byte key.
+await runStdioServer({ path: './app.db', schema, encryptionKey: key });
 ```

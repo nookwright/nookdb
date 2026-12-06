@@ -8,6 +8,7 @@ import { runTransactionSuite } from './cases/transaction.bench.js';
 import { runLiveSuite } from './cases/live.bench.js';
 import { runAggregateSuite } from './cases/aggregate.bench.js';
 import { runSearchSuite } from './cases/search.bench.js';
+import { runEncryptionSuite } from './cases/encryption.bench.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS = join(HERE, '..', 'results.json');
@@ -36,6 +37,7 @@ const SUITES: Record<string, (seed: number) => Promise<SuiteResult>> = {
   live: runLiveSuite,
   aggregate: runAggregateSuite,
   search: runSearchSuite,
+  encryption: runEncryptionSuite,
 };
 
 // NOOK_BENCH_CASES=aggregate,count runs only those cases. A partial run

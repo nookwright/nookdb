@@ -315,6 +315,9 @@ mod tests {
     }
 
     impl DocSource for Counting<'_> {
+        fn crypto(&self) -> Option<&crate::crypto::Keyring> {
+            self.tx.crypto()
+        }
         fn get_doc(&self, collection: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
             *self
                 .gets

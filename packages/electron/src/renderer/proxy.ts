@@ -134,8 +134,10 @@ export function remoteAttachmentMethods<TDoc>(
       let mime = options.mime;
       if (data instanceof Uint8Array) {
         size = data.byteLength;
-        // `slice` copies, so transferring the part never detaches `data`.
-        part = (a, b) => Promise.resolve(data.slice(a, b).buffer);
+        // `Uint8Array#slice` copies, so transferring the part never detaches
+        // `data`. Called through the prototype: a Node `Buffer`'s own `slice`
+        // returns a view of its (possibly pooled, larger) memory.
+        part = (a, b) => Promise.resolve(Uint8Array.prototype.slice.call(data, a, b).buffer);
       } else if (data instanceof ArrayBuffer) {
         size = data.byteLength;
         part = (a, b) => Promise.resolve(data.slice(a, b));

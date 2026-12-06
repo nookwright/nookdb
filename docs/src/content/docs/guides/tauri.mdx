@@ -282,6 +282,7 @@ Errors are the same `Nook*Error` classes `nookdb` throws (`NookSchemaError`, `No
 | Native addon            | `nookdb`'s Node binding in the main process                        | None: the plugin links the Rust core                                       |
 | Undo history            | In the main process                                                | In the app process, shared by all windows                                  |
 | [Attachments](/guides/attachments/) | `putAttachment`, `getAttachment`, `removeAttachment` from a renderer | Not supported yet: the attachment methods reject with a `NookError`        |
+| [Encryption at rest](/guides/encryption/) | `openHost(path, { encryption: { key } })`                 | Not supported yet: the plugin opens the database unencrypted, and refuses an encrypted file |
 
 ## Example
 

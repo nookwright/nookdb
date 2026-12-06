@@ -31,13 +31,20 @@
 //! sum of their lengths (two `u64` LE), for BM25's `N` and average length.
 //!
 //! Keys starting with `\0` are bookkeeping (see [`sync`]).
+//!
+//! On an encrypted database (see [`crate::crypto`]) only fields marked
+//! `.plaintext()` may be searchable (checked when the database is opened).
+//! `{doc_id}` in the keys is then the document's token, and the document
+//! length record also holds the id, sealed: `len (u32 LE) | sealed id`.
 use std::collections::BTreeMap;
 
 use redb::TableDefinition;
 use serde_json::Value;
 
+use crate::crypto::keyring::AAD_SEARCH;
+use crate::crypto::Keyring;
 use crate::error::NookError;
-use crate::index::engine::{escape_into, prefix_successor};
+use crate::index::engine::{escape_into, id_ref, prefix_successor};
 use crate::schema::ir::CollectionIr;
 use crate::storage::{Entry, ReadTx, WriteTx};
 
@@ -65,9 +72,14 @@ const ITEM_GAP: u32 = 1;
 pub(crate) trait SearchSource {
     fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError>;
     fn search_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError>;
+    /// The keys the source reads with (`None`: unencrypted database).
+    fn search_crypto(&self) -> Option<&Keyring>;
 }
 
 impl SearchSource for ReadTx {
+    fn search_crypto(&self) -> Option<&Keyring> {
+        Self::crypto(self)
+    }
     fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         Self::search_get(self, k)
     }
@@ -77,6 +89,9 @@ impl SearchSource for ReadTx {
 }
 
 impl SearchSource for WriteTx<'_> {
+    fn search_crypto(&self) -> Option<&Keyring> {
+        Self::crypto(self)
+    }
     fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         Self::search_get(self, k)
     }
@@ -206,6 +221,27 @@ fn decode_u32(bytes: &[u8]) -> Result<u32, NookError> {
         })
 }
 
+/// The length of a document length record: its first four bytes (the rest
+/// is the sealed id on an encrypted database).
+fn record_len(bytes: &[u8]) -> Result<u32, NookError> {
+    decode_u32(bytes.get(..4).unwrap_or(bytes))
+}
+
+/// The value of the document length record `key`: the length, followed by
+/// the sealed id on an encrypted database.
+fn doc_record(
+    crypto: Option<&Keyring>,
+    key: &[u8],
+    len: u32,
+    id: &[u8],
+) -> Result<Vec<u8>, NookError> {
+    let mut out = len.to_le_bytes().to_vec();
+    if let Some(k) = crypto {
+        out.extend_from_slice(&k.seal_id(AAD_SEARCH, key, id)?);
+    }
+    Ok(out)
+}
+
 /// `(documents, total length)` of one searchable field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FieldStats {
@@ -245,15 +281,24 @@ pub(crate) fn read_stats<S: SearchSource + ?Sized>(
         .map_or_else(|| Ok(FieldStats::default()), |b| FieldStats::decode(&b))
 }
 
-pub(crate) fn read_doc_len<S: SearchSource + ?Sized>(
+/// The length and id of the document stored under `doc_ref` (its id, or
+/// its token on an encrypted database) in the index of `field`.
+pub(crate) fn read_doc<S: SearchSource + ?Sized>(
     src: &S,
     collection: &str,
     field: &str,
-    id: &[u8],
-) -> Result<Option<u32>, NookError> {
-    src.search_get(&doc_key(collection, field, id))?
-        .map(|b| decode_u32(&b))
-        .transpose()
+    doc_ref: &[u8],
+) -> Result<Option<(u32, Vec<u8>)>, NookError> {
+    let key = doc_key(collection, field, doc_ref);
+    let Some(b) = src.search_get(&key)? else {
+        return Ok(None);
+    };
+    let len = record_len(&b)?;
+    let id = match src.search_crypto() {
+        None => doc_ref.to_vec(),
+        Some(k) => k.open_id(AAD_SEARCH, &key, b.get(4..).unwrap_or_default())?,
+    };
+    Ok(Some((len, id)))
 }
 
 // ── maintenance ──────────────────────────────────────────────────────────────
@@ -321,22 +366,24 @@ pub(crate) fn index_field(
     let Some((terms, len)) = field_terms(doc.get(field)) else {
         return Ok(());
     };
+    let r = id_ref(tx.crypto(), collection, id);
     for (term, positions) in &terms {
         tx.search_put(
-            &posting_key(collection, field, term, id),
+            &posting_key(collection, field, term, &r),
             &encode_positions(positions),
         )?;
     }
-    let dk = doc_key(collection, field, id);
+    let dk = doc_key(collection, field, &r);
     let mut stats = read_stats(&*tx, collection, field)?;
     if let Some(old) = tx.search_get(&dk)? {
         // Already indexed (an earlier build): replace its length.
-        stats.total_len = stats.total_len.saturating_sub(u64::from(decode_u32(&old)?));
+        stats.total_len = stats.total_len.saturating_sub(u64::from(record_len(&old)?));
     } else {
         stats.docs += 1;
     }
     stats.total_len += u64::from(len);
-    tx.search_put(&dk, &len.to_le_bytes())?;
+    let record = doc_record(tx.crypto(), &dk, len, id)?;
+    tx.search_put(&dk, &record)?;
     tx.search_put(&stats_key(collection, field), &stats.encode())
 }
 
@@ -353,18 +400,19 @@ pub(crate) fn unindex_doc(
     doc: &Value,
     id: &[u8],
 ) -> Result<(), NookError> {
+    let r = id_ref(tx.crypto(), collection, id);
     for field in ir.searchable_fields() {
         let Some((terms, _)) = field_terms(doc.get(field)) else {
             continue;
         };
         for term in terms.keys() {
-            tx.search_delete(&posting_key(collection, field, term, id))?;
+            tx.search_delete(&posting_key(collection, field, term, &r))?;
         }
-        let dk = doc_key(collection, field, id);
+        let dk = doc_key(collection, field, &r);
         if let Some(old) = tx.search_get(&dk)? {
             let mut stats = read_stats(&*tx, collection, field)?;
             stats.docs = stats.docs.saturating_sub(1);
-            stats.total_len = stats.total_len.saturating_sub(u64::from(decode_u32(&old)?));
+            stats.total_len = stats.total_len.saturating_sub(u64::from(record_len(&old)?));
             tx.search_delete(&dk)?;
             tx.search_put(&stats_key(collection, field), &stats.encode())?;
         }

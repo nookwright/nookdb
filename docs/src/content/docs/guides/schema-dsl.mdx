@@ -185,6 +185,17 @@ await db.notes.search('local first');   // [{ doc, score }, …], best match fir
 
 `.searchable()` indexes a string field, or every item of an array of strings, for `collection.search` and `liveSearch`. `open()` builds the index for documents already stored and drops it when you remove `.searchable()`, as it does for indexes. On any other field type, `open()` rejects the schema with a `NookSchemaError`. The query syntax, the matching rules (case, accents, Turkish İ/ı) and ranking are covered in the [Full-text search guide](/guides/full-text-search/).
 
+On a database opened with `encryption`, a searchable field must also be marked `.plaintext()`, since its search index stores words in clear; see [Encryption at rest](/guides/encryption/#full-text-search).
+
+## Encryption: `.plaintext()`
+
+On an [encrypted database](/guides/encryption/), an indexed field is indexed by a keyed hash, which serves equality and `$in` but not ranges, `$startsWith` or index-ordered sorting. `.plaintext()` keeps a field's index and search entries unencrypted so those work; the document itself stays encrypted. It can be chained anywhere on any field builder and has no effect on an unencrypted database.
+
+```ts
+updatedAt: s.date().plaintext(),
+title: s.string().plaintext().searchable(),
+```
+
 ## Changing a schema later
 
 `open()` does not compare the schema you pass with the data already in the file, and nothing is rewritten for you:

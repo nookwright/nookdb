@@ -10,6 +10,7 @@ import {
   NookStorageError,
   open,
   watchCommits,
+  type EncryptionOptions,
   type SchemaDatabase,
   type SchemaShape,
 } from 'nookdb';
@@ -347,6 +348,12 @@ export interface StudioServerOptions {
    * touched.
    */
   changeLog?: boolean;
+  /**
+   * The key of an encrypted database, as for `open(path, { schema,
+   * encryption })`. Without it an encrypted file is refused with
+   * `NookEncryptionError`.
+   */
+  encryption?: EncryptionOptions;
   /** Port on 127.0.0.1. Default `0` (a free port). */
   port?: number;
   /** Directory of the built UI (defaults to the one in the package). */
@@ -387,6 +394,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     db = await open(path, {
       schema: options.schema,
       ...(options.changeLog === true ? { changeLog: true } : {}),
+      ...(options.encryption === undefined ? {} : { encryption: options.encryption }),
     });
   } catch (err) {
     if (isLockedError(err)) {

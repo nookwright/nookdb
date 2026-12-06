@@ -5,6 +5,7 @@ import {
   LiveQuery,
   NookClosedError,
   NookConflictError,
+  NookEncryptionError,
   NookError,
   NookMigrationError,
   NookSchemaError,
@@ -23,7 +24,11 @@ type Handler = (args: Record<string, unknown>) => unknown;
 function plugin(overrides: Record<string, Handler> = {}) {
   const calls: { cmd: string; args: Record<string, unknown> }[] = [];
   const handlers: Record<string, Handler> = {
-    open: () => ({ connection: 7, changeLog: false, undoState: { canUndo: false, canRedo: false } }),
+    open: () => ({
+      connection: 7,
+      changeLog: false,
+      undoState: { canUndo: false, canRedo: false },
+    }),
     migrate_plan: () => [],
     verify_references: () => null,
     close: () => null,
@@ -77,7 +82,9 @@ describe('connectNook', () => {
     expect(insert.args['collection']).toBe('todos');
     expect(JSON.parse(insert.args['docJson'] as string)).toMatchObject({ id: 't1', title: 'milk' });
 
-    expect(await db.todos.find({ done: false })).toEqual([{ id: 't1', title: 'milk', done: false }]);
+    expect(await db.todos.find({ done: false })).toEqual([
+      { id: 't1', title: 'milk', done: false },
+    ]);
     const find = p.calls.find((c) => c.cmd === 'find')!;
     expect(JSON.parse(find.args['filterJson'] as string)).toEqual({ done: false });
     expect(await db.todos.count()).toBe(1);
@@ -173,14 +180,16 @@ describe('errors', () => {
         throw '[conflict] duplicate id t1';
       },
       count: () => {
-        throw '[forbidden] collection \'todos\' is not allowed for this window';
+        throw "[forbidden] collection 'todos' is not allowed for this window";
       },
       find: () => {
         throw 'nookdb.find not allowed. Permissions associated with this command: nookdb:allow-find';
       },
     });
     const db = await connectNook({ schema });
-    const conflict = await db.todos.insert({ id: 't1', title: 'a', done: false }).catch((e: unknown) => e);
+    const conflict = await db.todos
+      .insert({ id: 't1', title: 'a', done: false })
+      .catch((e: unknown) => e);
     expect(conflict).toBeInstanceOf(NookConflictError);
     expect((conflict as Error).message).toContain('duplicate id t1');
     const forbidden = await db.todos.count().catch((e: unknown) => e);
@@ -289,6 +298,16 @@ describe('transactions', () => {
   });
 });
 
+describe('encryption', () => {
+  it('is not supported: rekey(key) is refused without calling the plugin', async () => {
+    const p = plugin({});
+    const db = await connectNook({ schema });
+    await expect(db.rekey(new Uint8Array(32))).rejects.toBeInstanceOf(NookEncryptionError);
+    await expect(db.rekey(null)).resolves.toBeUndefined();
+    expect(p.names().slice(2)).toEqual([]);
+  });
+});
+
 describe('attachments', () => {
   it('are refused with a clear error, without calling the plugin', async () => {
     const files = {
@@ -314,13 +333,16 @@ describe('undo and the change log', () => {
   it('keeps canUndo current from commit pings and undo results', async () => {
     let commits: unknown;
     const p = plugin({
-      open: () => ({ connection: 7, changeLog: true, undoState: { canUndo: false, canRedo: false } }),
+      open: () => ({
+        connection: 7,
+        changeLog: true,
+        undoState: { canUndo: false, canRedo: false },
+      }),
       watch_commits: (args) => {
         commits = args['onCommit'];
         return { canUndo: false, canRedo: false };
       },
-      undo: () =>
-        JSON.stringify({ status: 'applied', state: { canUndo: false, canRedo: true } }),
+      undo: () => JSON.stringify({ status: 'applied', state: { canUndo: false, canRedo: true } }),
       clear_undo: () => ({ canUndo: false, canRedo: false }),
       change_log_read: () => JSON.stringify({ entries: [], nextSeq: 0 }),
       unwatch_commits: () => null,

@@ -7,13 +7,35 @@
 //!
 //! # Format
 //!
-//! `header | entry frames | sentinel | [attachment frames | sentinel] | crc32`
+//! ```text
+//! version 1: header | entry frames | sentinel | crc32
+//! version 2: header | flags | [key header] | entry frames | sentinel
+//!            | [attachment frames | sentinel] | crc32
+//! ```
 //!
-//! Version 1 has no attachment section. Version 2 adds it: the rows of the
-//! attachment table (content chunks and their bookkeeping, see
-//! [`crate::attachments`]) as frames of the same `key | value` shape. A
-//! database that holds no attachment is still written as version 1, so
-//! such backups stay readable by older releases; both versions restore.
+//! Version 2 adds a `flags` byte after the version 1 header, naming the
+//! optional parts that follow:
+//!
+//! - [`FLAG_ENCRYPTED`]: the backup was made from an encrypted database
+//!   (see [`crate::crypto`]). The database's key header (salt and key check
+//!   value, nothing secret) follows the flags, and every entry and
+//!   attachment row is copied as stored, encrypted.
+//! - [`FLAG_ATTACHMENTS`]: an attachment section follows the entries: the
+//!   rows of the attachment table (content chunks and their bookkeeping,
+//!   see [`crate::attachments`]) as frames of the same `key | value` shape.
+//!
+//! A version 2 file sets at least one flag and no unknown one. An
+//! unencrypted database without attachments is still written as version 1,
+//! so such backups stay readable by older releases; both versions restore.
+//!
+//! # Encrypted backups
+//!
+//! Restoring checks the backup's key before writing anything. When the
+//! backup or the target is encrypted, every entry and attachment content is
+//! decrypted with the backup's key (if any) and stored with the target's
+//! keys (if any): so an unencrypted backup restored into an encrypted
+//! database is encrypted, and an encrypted backup restored into an
+//! unencrypted database (given its key) is decrypted.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -22,13 +44,20 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::codec::collection_of_composite;
+use crate::crypto::keyring::HEADER_LEN as KEY_HEADER_LEN;
+use crate::crypto::{EncryptionKey, Keyring};
 use crate::database::Database;
 use crate::error::NookError;
 
 const MAGIC: &[u8; 8] = b"NOOKBKUP";
 const FORMAT_VER: u16 = 1;
-/// The format version with an attachment section.
-const FORMAT_VER_ATTACHMENTS: u16 = 2;
+/// The format version with a flags byte (see the [module docs](self)).
+pub const FORMAT_VER_FLAGS: u16 = 2;
+/// Version 2 flag: made from an encrypted database; the key header follows
+/// the flags byte.
+pub const FLAG_ENCRYPTED: u8 = 0b01;
+/// Version 2 flag: an attachment section follows the entries.
+pub const FLAG_ATTACHMENTS: u8 = 0b10;
 
 /// The redb major.minor marker recorded in the header. Informational; the
 /// logical backup format does not depend on redb internals.
@@ -49,12 +78,30 @@ pub(crate) struct BackupHeader {
     pub schema_hash: Option<[u8; 32]>,
     pub redb_marker: u32,
     pub entry_count_hint: u64,
+    /// The key header of the encrypted database the backup was made from
+    /// (version 2 with [`FLAG_ENCRYPTED`]); `None` otherwise.
+    pub key_header: Option<Vec<u8>>,
+    /// An attachment section follows the entries (version 2 with
+    /// [`FLAG_ATTACHMENTS`]).
+    pub attachments: bool,
 }
 
 impl BackupHeader {
     /// Total on-disk size of the header, in bytes.
     #[cfg(test)]
     pub(crate) const SIZE: usize = 8 + 2 + 8 + 1 + 32 + 4 + 8;
+
+    /// The version 2 flags byte this header describes.
+    const fn flags(&self) -> u8 {
+        let mut flags = 0;
+        if self.key_header.is_some() {
+            flags |= FLAG_ENCRYPTED;
+        }
+        if self.attachments {
+            flags |= FLAG_ATTACHMENTS;
+        }
+        flags
+    }
 
     pub(crate) fn write_to<W: std::io::Write>(&self, w: &mut W) -> std::io::Result<()> {
         w.write_all(MAGIC)?;
@@ -69,6 +116,18 @@ impl BackupHeader {
         }
         w.write_all(&self.redb_marker.to_be_bytes())?;
         w.write_all(&self.entry_count_hint.to_be_bytes())?;
+        let flags = self.flags();
+        if self.format_ver == FORMAT_VER_FLAGS {
+            w.write_all(&[flags])?;
+            if let Some(kh) = &self.key_header {
+                w.write_all(kh)?;
+            }
+        } else if flags != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a version 1 backup cannot hold encrypted data or attachments",
+            ));
+        }
         Ok(())
     }
 
@@ -83,7 +142,7 @@ impl BackupHeader {
         let mut fv = [0u8; 2];
         read_exact_or_truncated(r, &mut fv)?;
         let format_ver = u16::from_be_bytes(fv);
-        if format_ver != FORMAT_VER && format_ver != FORMAT_VER_ATTACHMENTS {
+        if format_ver != FORMAT_VER && format_ver != FORMAT_VER_FLAGS {
             return Err(NookError::Corruption {
                 msg: format!("unsupported backup format version {format_ver}"),
             });
@@ -110,12 +169,34 @@ impl BackupHeader {
         let mut ec = [0u8; 8];
         read_exact_or_truncated(r, &mut ec)?;
         let entry_count_hint = u64::from_be_bytes(ec);
+        let flags = if format_ver == FORMAT_VER_FLAGS {
+            let mut flags = [0u8; 1];
+            read_exact_or_truncated(r, &mut flags)?;
+            let flags = flags[0];
+            if flags == 0 || flags & !(FLAG_ENCRYPTED | FLAG_ATTACHMENTS) != 0 {
+                return Err(NookError::Corruption {
+                    msg: format!("invalid backup flags {flags:#04x}"),
+                });
+            }
+            flags
+        } else {
+            0
+        };
+        let key_header = if flags & FLAG_ENCRYPTED != 0 {
+            let mut kh = vec![0u8; KEY_HEADER_LEN];
+            read_exact_or_truncated(r, &mut kh)?;
+            Some(kh)
+        } else {
+            None
+        };
         Ok(Self {
             format_ver,
             created_ms,
             schema_hash,
             redb_marker,
             entry_count_hint,
+            key_header,
+            attachments: flags & FLAG_ATTACHMENTS != 0,
         })
     }
 }
@@ -319,14 +400,21 @@ pub struct RestoreStats {
 }
 
 /// Options controlling restore behaviour.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct RestoreOptions {
     pub allow_overwrite: bool,
     pub skip_schema_check: bool,
     pub current_schema_hash: Option<[u8; 32]>,
+    /// The key of an encrypted backup. Defaults to the target database's
+    /// own key; needed when the backup was made with another key or the
+    /// target is not encrypted.
+    pub backup_key: Option<EncryptionKey>,
 }
 
-/// Streams every (`composite_key`, value) entry in `db` to `w` in the `.nbkp` v1 format.
+/// Streams every entry and attachment row of `db` to `w` as `.nbkp`.
+///
+/// Version 1 is written, or version 2 when the database is encrypted or
+/// holds attachments (see the [module docs](self)).
 ///
 /// The DB is read under a single redb read transaction (consistent MVCC snapshot —
 /// concurrent writers are not blocked). `schema_hash` is recorded in the header when
@@ -346,22 +434,31 @@ pub fn write_backup<W: std::io::Write>(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 
-    // One snapshot for documents and attachment content alike.
-    let (entries, attachment_rows) =
-        db.read(|tx| Ok((tx.list_entries_raw()?, crate::attachments::all_rows(tx)?)))?;
+    // Entries, attachment rows and the key header from one snapshot: stored
+    // values are copied as they are (encrypted on an encrypted database),
+    // never decrypted.
+    let (entries, attachment_rows, key_header) = db.read(|tx| {
+        Ok((
+            tx.list_entries_raw()?,
+            crate::attachments::all_rows(tx)?,
+            tx.crypto().map(Keyring::header),
+        ))
+    })?;
 
     let mut counting = CountingWriter { inner: w, count: 0 };
     let mut crc = CrcWriter::new(&mut counting);
     let header = BackupHeader {
-        format_ver: if attachment_rows.is_empty() {
+        format_ver: if attachment_rows.is_empty() && key_header.is_none() {
             FORMAT_VER
         } else {
-            FORMAT_VER_ATTACHMENTS
+            FORMAT_VER_FLAGS
         },
         created_ms,
         schema_hash,
         redb_marker: REDB_MARKER,
         entry_count_hint: u64::try_from(entries.len()).unwrap_or(u64::MAX),
+        key_header,
+        attachments: !attachment_rows.is_empty(),
     };
     header.write_to(&mut crc).map_err(NookError::from)?;
     for (k, v) in &entries {
@@ -398,7 +495,8 @@ impl<W: std::io::Write> std::io::Write for CountingWriter<'_, W> {
     }
 }
 
-/// Reads a `.nbkp` v1 stream from `r` into `db` according to `opts`.
+/// Reads a `.nbkp` stream (version 1 or 2) from `r` into `db` according to
+/// `opts`.
 ///
 /// Validates magic, format version, and CRC32 footer. Schema-hash and
 /// overwrite checks are applied before any data is written; the redb
@@ -417,8 +515,10 @@ impl<W: std::io::Write> std::io::Write for CountingWriter<'_, W> {
 ///
 /// # Errors
 ///
-/// `NookError::Corruption` for format problems (magic, version, CRC,
-/// truncation). `NookError::Schema` for schema-hash mismatch.
+/// `NookError::Corruption` for format problems (magic, version, flags, CRC,
+/// truncation, attachment content that does not match its digest).
+/// `NookError::Encryption` when the backup is encrypted and no key, or the
+/// wrong key, is available. `NookError::Schema` for schema-hash mismatch.
 /// `NookError::Conflict` for non-empty target without `allow_overwrite`.
 /// `NookError::Storage` for I/O failures.
 pub fn read_backup<R: std::io::Read>(
@@ -426,11 +526,20 @@ pub fn read_backup<R: std::io::Read>(
     r: &mut R,
     opts: RestoreOptions,
 ) -> Result<RestoreStats, NookError> {
+    let RestoreOptions {
+        allow_overwrite,
+        skip_schema_check,
+        current_schema_hash,
+        backup_key,
+    } = opts;
     let mut counting = CountingReader { inner: r, count: 0 };
     let mut crc = CrcReader::new(&mut counting);
     let header = BackupHeader::read_from(&mut crc)?;
-    if !opts.skip_schema_check {
-        if let (Some(bh), Some(ch)) = (header.schema_hash, opts.current_schema_hash) {
+    // Checked before reading any entry: a wrong key fails fast and writes
+    // nothing.
+    let source = backup_keyring(db, header.key_header.as_deref(), backup_key.as_ref())?;
+    if !skip_schema_check {
+        if let (Some(bh), Some(ch)) = (header.schema_hash, current_schema_hash) {
             if bh != ch {
                 return Err(NookError::Schema {
                     msg: "backup schema hash mismatch".into(),
@@ -447,7 +556,7 @@ pub fn read_backup<R: std::io::Read>(
         }
     }
     let mut attachment_rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    if header.format_ver == FORMAT_VER_ATTACHMENTS {
+    if header.attachments {
         loop {
             match read_entry(&mut crc)? {
                 ReadEntry::Sentinel => break,
@@ -458,7 +567,9 @@ pub fn read_backup<R: std::io::Read>(
     crc.finish_and_verify()?;
 
     db.write(|tx| {
-        if opts.allow_overwrite {
+        // Re-encode entries when either side is encrypted.
+        let reencode = source.is_some() || tx.crypto().is_some();
+        if allow_overwrite {
             tx.clear_entries()?;
         } else if tx.has_any_entry()? {
             return Err(NookError::Conflict {
@@ -473,13 +584,29 @@ pub fn read_backup<R: std::io::Read>(
             // Content left behind by documents removed earlier.
             tx.clear_attachment_table()?;
         }
-        for (k, v) in &attachment_rows {
-            tx.attach_put(k, v)?;
-        }
+        // Re-encoded for the target's keys when either side is encrypted.
+        crate::attachments::restore_rows(
+            tx,
+            std::mem::take(&mut attachment_rows),
+            source.as_ref(),
+        )?;
         let mut restored: BTreeSet<&str> = BTreeSet::new();
         for (k, v) in &entries {
-            tx.put_raw(k, v)?;
-            if let Some(c) = collection_of_composite(k) {
+            let collection = collection_of_composite(k);
+            if reencode {
+                let c = collection.ok_or_else(|| NookError::Corruption {
+                    msg: "backup entry has a malformed key".to_string(),
+                })?;
+                if let Some(ring) = &source {
+                    let (id, value) = ring.open_doc(k, v)?;
+                    tx.put_rewritten(c, &id, &value)?;
+                } else {
+                    tx.put_rewritten(c, &k[c.len() + 1..], v)?;
+                }
+            } else {
+                tx.put_raw(k, v)?;
+            }
+            if let Some(c) = collection {
                 restored.insert(c);
             }
         }
@@ -495,6 +622,42 @@ pub fn read_backup<R: std::io::Read>(
         entry_count,
         bytes_read,
     })
+}
+
+/// The keyring that opens the entries of a backup whose key header is
+/// `key_header` (`None`: an unencrypted backup): derived from `backup_key`,
+/// or from the target database's key, and checked against the header.
+///
+/// # Errors
+///
+/// `NookError::Encryption` when the backup is encrypted and no key is
+/// available, or the key is not the backup's.
+fn backup_keyring(
+    db: &Database,
+    key_header: Option<&[u8]>,
+    backup_key: Option<&EncryptionKey>,
+) -> Result<Option<Keyring>, NookError> {
+    let Some(kh) = key_header else {
+        return Ok(None);
+    };
+    let own = db.keyring();
+    let key = match (backup_key, own.as_deref()) {
+        (Some(k), _) => k.clone(),
+        (None, Some(ring)) => ring.master().clone(),
+        (None, None) => {
+            return Err(NookError::Encryption {
+                msg: "the backup is encrypted: pass its key to restore it".to_string(),
+            })
+        }
+    };
+    Keyring::from_header(&key, kh)
+        .map(Some)
+        .map_err(|e| match e {
+            NookError::Encryption { .. } => NookError::Encryption {
+                msg: "wrong key for this backup: it was encrypted with another key".to_string(),
+            },
+            other => other,
+        })
 }
 
 struct CountingReader<'a, R: std::io::Read> {
@@ -611,6 +774,8 @@ mod tests {
             schema_hash: Some([7u8; 32]),
             redb_marker: REDB_MARKER,
             entry_count_hint: 42,
+            key_header: None,
+            attachments: false,
         }
     }
 
@@ -665,6 +830,64 @@ mod tests {
             ),
             other => panic!("expected Corruption, got {other:?}"),
         }
+    }
+
+    fn flagged(key_header: Option<Vec<u8>>, attachments: bool) -> BackupHeader {
+        BackupHeader {
+            format_ver: FORMAT_VER_FLAGS,
+            key_header,
+            attachments,
+            ..sample()
+        }
+    }
+
+    #[test]
+    fn version_2_headers_round_trip_every_flag_combination() {
+        for (kh, att, flags) in [
+            (Some(vec![1u8; KEY_HEADER_LEN]), false, FLAG_ENCRYPTED),
+            (None, true, FLAG_ATTACHMENTS),
+            (
+                Some(vec![2u8; KEY_HEADER_LEN]),
+                true,
+                FLAG_ENCRYPTED | FLAG_ATTACHMENTS,
+            ),
+        ] {
+            let h = flagged(kh.clone(), att);
+            let mut buf = Vec::new();
+            h.write_to(&mut buf).unwrap();
+            assert_eq!(buf[BackupHeader::SIZE], flags);
+            let expected = BackupHeader::SIZE + 1 + kh.as_ref().map_or(0, Vec::len);
+            assert_eq!(buf.len(), expected);
+            assert_eq!(BackupHeader::read_from(&mut buf.as_slice()).unwrap(), h);
+            // Cut anywhere inside the version 2 part: truncated.
+            for cut in BackupHeader::SIZE..buf.len() {
+                let err = BackupHeader::read_from(&mut &buf[..cut]).unwrap_err();
+                assert!(err.to_string().contains("truncated"), "{err}");
+            }
+        }
+    }
+
+    #[test]
+    fn version_2_rejects_empty_and_unknown_flags() {
+        let mut buf = Vec::new();
+        flagged(None, true).write_to(&mut buf).unwrap();
+        for bad in [0u8, 0b100, 0x80, 0xff] {
+            buf[BackupHeader::SIZE] = bad;
+            let err = BackupHeader::read_from(&mut buf.as_slice()).unwrap_err();
+            assert!(
+                matches!(&err, NookError::Corruption { msg } if msg.contains("invalid backup flags")),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_1_cannot_carry_flags() {
+        let h = BackupHeader {
+            attachments: true,
+            ..sample()
+        };
+        assert!(h.write_to(&mut Vec::new()).is_err());
     }
 
     #[test]
@@ -830,6 +1053,8 @@ mod tests {
                     schema_hash: None,
                     redb_marker: REDB_MARKER,
                     entry_count_hint: u64::try_from(entries.len()).unwrap(),
+                    key_header: None,
+                    attachments: false,
                 }.write_to(&mut w).unwrap();
                 for (k, v) in &entries {
                     write_entry(&mut w, k, v).unwrap();
