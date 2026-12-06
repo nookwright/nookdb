@@ -117,7 +117,19 @@ impl Database {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let inner = RedbDatabase::create(path).map_err(map_redb_db_error)?;
+        let inner = match RedbDatabase::create(path) {
+            Ok(inner) => inner,
+            // A creation killed before redb wrote its magic number leaves a
+            // file redb refuses for good; it holds nothing, so start it over
+            // (see `crate::interrupted_create`). Anything else still fails.
+            Err(e)
+                if crate::interrupted_create::is_invalid_data(&e)
+                    && crate::interrupted_create::reset_if_interrupted(path)? =>
+            {
+                RedbDatabase::create(path).map_err(map_redb_db_error)?
+            }
+            Err(e) => return Err(map_redb_db_error(e)),
+        };
         let crypto = crate::crypto::attach(&inner, key)?;
         let db = Self::with_backend(inner, Backend::File, crypto);
         db.log.set_dormant(crate::changelog::log_exists(&db.inner)?);
@@ -513,7 +525,7 @@ impl Database {
     }
 }
 
-fn map_redb_db_error(e: redb::DatabaseError) -> NookError {
+pub(crate) fn map_redb_db_error(e: redb::DatabaseError) -> NookError {
     match e {
         redb::DatabaseError::Storage(s) => map_redb_storage_error(s),
         other => NookError::Storage(std::io::Error::other(other.to_string())),
