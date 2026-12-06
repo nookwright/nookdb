@@ -19,7 +19,7 @@ function fakeLive(initial: number[]): {
         next = undefined;
       };
     },
-    dispose: vi.fn<[], void>(),
+    dispose: vi.fn<() => void>(),
     [Symbol.asyncIterator]() {
       return {
         next: (): Promise<IteratorResult<number[]>> =>
@@ -44,7 +44,7 @@ function fakeLiveWithError(initial: number[]): {
         onErrorCb = undefined;
       };
     },
-    dispose: vi.fn<[], void>(),
+    dispose: vi.fn<() => void>(),
     [Symbol.asyncIterator]() {
       return {
         next: (): Promise<IteratorResult<number[]>> =>
@@ -126,7 +126,7 @@ describe('useLive', () => {
     // Trigger a recompute error from the live query; wrapped in act so React
     // flushes the forceRender state update and the re-render that throws.
     act(() => {
-      triggerError(new Error('boom') as unknown as NookError);
+      triggerError(new Error('boom'));
     });
     // useLive rethrew; React 18 concurrent recovery re-threw (ref still set);
     // the boundary caught it and shows its fallback.
@@ -188,7 +188,7 @@ describe('useLive', () => {
       </Boundary>,
     );
     act(() => {
-      a.triggerError(new Error('stale') as unknown as NookError);
+      a.triggerError(new Error('stale'));
       rerender(
         <Boundary>
           <Keyed k="b" make={make} />
@@ -236,7 +236,7 @@ function lazyLive(): {
         next = undefined;
       };
     },
-    dispose: vi.fn<[], void>(),
+    dispose: vi.fn<() => void>(),
   } as unknown as LiveQuery<number>;
   return { lq, emit: (v) => next?.(v), isSubscribed: () => next !== undefined };
 }

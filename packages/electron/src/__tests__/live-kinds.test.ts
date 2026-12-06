@@ -247,7 +247,7 @@ describe('Host — subscribe validation', () => {
         collection: 'todos',
         filterJson: '{}',
         ...subscribe,
-      } as Envelope);
+      });
       await vi.waitFor(() =>
         expect(sent.some((e) => e.type === 'response' && e.id === 's1')).toBe(true),
       );

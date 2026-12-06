@@ -45,15 +45,26 @@ export function App({ db }: { db: DB }) {
             <input
               type="checkbox"
               checked={t.done}
-              onChange={() => { void toggle(t); }}
+              onChange={() => {
+                void toggle(t);
+              }}
             />
-            <span style={{ flex: 1, textDecoration: t.done ? 'line-through' : 'none' }}>{t.title}</span>
-            <button onClick={() => { void remove(t); }}>×</button>
+            <span style={{ flex: 1, textDecoration: t.done ? 'line-through' : 'none' }}>
+              {t.title}
+            </span>
+            <button
+              onClick={() => {
+                void remove(t);
+              }}
+            >
+              ×
+            </button>
           </li>
         ))}
       </ul>
       <p style={{ color: '#666', marginTop: 24 }}>
-        {todos.length} item{todos.length === 1 ? '' : 's'} · {todos.filter((t) => !t.done).length} unfinished
+        {todos.length} item{todos.length === 1 ? '' : 's'} · {todos.filter((t) => !t.done).length}{' '}
+        unfinished
       </p>
     </main>
   );

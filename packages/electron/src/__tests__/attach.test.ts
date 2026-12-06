@@ -80,7 +80,7 @@ function setup() {
   const wc = new FakeWebContents();
   const win: AttachableWindow = { webContents: wc };
   let n = 0;
-  const connections: { port: FakePort; sender: SenderInfo; drop: Mock<[], void> }[] = [];
+  const connections: { port: FakePort; sender: SenderInfo; drop: Mock<() => void> }[] = [];
   const onDetach = vi.fn();
   const deps = {
     newChannel: () => {

@@ -112,7 +112,14 @@ window.__nook = {
       let same = got.data.byteLength === size;
       for (let i = 0; same && i < size; i++) same = got.data[i] === data[i];
       const doc = await db.files.findOne({ id });
-      return { ok: true, putMs, getMs, size: meta.size, same, docMeta: doc.blob.sha256 === meta.sha256 };
+      return {
+        ok: true,
+        putMs,
+        getMs,
+        size: meta.size,
+        same,
+        docMeta: doc.blob.sha256 === meta.sha256,
+      };
     } catch (err) {
       return describe(err);
     }

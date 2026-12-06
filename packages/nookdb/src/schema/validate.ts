@@ -63,8 +63,7 @@ export interface CollectionView {
   readonly _fields: Readonly<Record<string, FieldView>>;
   /** Fields `.timestamps()` maintains; the core fills them when absent. */
   readonly _timestamps?:
-    | { readonly createdAt: string | null; readonly updatedAt: string | null }
-    | undefined;
+    { readonly createdAt: string | null; readonly updatedAt: string | null } | undefined;
 }
 
 type Path = (string | number)[];

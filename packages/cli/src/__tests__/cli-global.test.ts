@@ -13,7 +13,8 @@ describe('CLI global options', () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(['--version'], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
     expect(await collect(stdout)).toMatch(/^\S+/);
   });
@@ -22,7 +23,8 @@ describe('CLI global options', () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(['--help'], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
     const out = await collect(stdout);
     expect(out).toMatch(/Usage:/);
@@ -33,7 +35,8 @@ describe('CLI global options', () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(['bogus'], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(2);
     expect(await collect(stderr)).toMatch(/unknown command|invalid|error/i);
   });
@@ -55,7 +58,8 @@ describe('the :memory: database path', () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(args, { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(1);
     const err = await collect(stderr);
     expect(err).toMatch(/\[invalid_arg\]/);

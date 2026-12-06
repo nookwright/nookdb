@@ -23,10 +23,9 @@ const sharedTsRules = {
   '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
   '@typescript-eslint/explicit-module-boundary-types': 'error',
   'no-console': ['warn', { allow: ['warn', 'error'] }],
-  // The three rules below extend ESLint core rules via getESLintCoreRule(), an
-  // internal API removed in ESLint v9. They crash at rule-load time with
-  // @typescript-eslint v7. Disabling them works around the tool incompatibility;
-  // the underlying code quality is enforced by the other enabled rules.
+  // Off since the move to ESLint 9, when these rules failed to load under
+  // @typescript-eslint v7. They load again under v8; turning them back on is a
+  // separate cleanup (dot-notation and no-empty-function report existing code).
   'dot-notation': 'off',
   '@typescript-eslint/dot-notation': 'off',
   'no-empty-function': 'off',
@@ -73,7 +72,13 @@ export default [
       },
     },
     plugins: { '@typescript-eslint': tseslint, 'react-hooks': reactHooks },
-    rules: { ...sharedTsRules, ...reactHooks.configs.recommended.rules },
+    // The two classic hook rules. The React Compiler rules that the plugin's
+    // recommended preset now also turns on are not enabled here.
+    rules: {
+      ...sharedTsRules,
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+    },
   },
   {
     files: ['packages/react/src/**/__tests__/**/*.{ts,tsx}'],
@@ -214,6 +219,15 @@ export default [
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-non-null-assertion': 'off',
+    },
+  },
+  // Tests in every package pass mocked methods to expect() and throw plain
+  // strings to stand in for rejections from native code and the Tauri plugin.
+  {
+    files: ['**/__tests__/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/unbound-method': 'off',
+      '@typescript-eslint/only-throw-error': 'off',
     },
   },
 ];

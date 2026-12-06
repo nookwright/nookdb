@@ -311,7 +311,7 @@ export function makeHistoryMembers<TSchema extends SchemaShape>(
     collections: readonly string[] | undefined,
   ): Promise<ChangeLogPage<E>> => {
     try {
-      return (await backend.read(since, limit, collections)) as ChangeLogPage<E>;
+      return await backend.read(since, limit, collections);
     } catch (err) {
       throw mapped(err);
     }
@@ -366,6 +366,7 @@ export function makeHistoryMembers<TSchema extends SchemaShape>(
     if (!closed) streams.add(close);
 
     const pull = async (): Promise<IteratorResult<E>> => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- rethrows the stored failure as it was raised
       if (failure !== undefined) throw failure;
       for (;;) {
         const queued = queue.shift();
@@ -383,6 +384,7 @@ export function makeHistoryMembers<TSchema extends SchemaShape>(
             wake?.();
           },
         );
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- rethrows the stored failure as it was raised
         if (failure !== undefined) throw failure;
         const seen = commits;
         const page = await read(cursor, pageSize, collections);
@@ -402,6 +404,7 @@ export function makeHistoryMembers<TSchema extends SchemaShape>(
           wake = resolve;
         });
         wake = undefined;
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- rethrows the stored failure as it was raised
         if (failure !== undefined) throw failure;
       }
     };
@@ -429,7 +432,7 @@ export function makeHistoryMembers<TSchema extends SchemaShape>(
   }
 
   const members: HistoryMembers<TSchema> = {
-    changes: changes as HistoryMembers<TSchema>['changes'],
+    changes: changes,
     changeLog: {
       async read(options: ChangeLogReadOptions = {}): Promise<ChangeLogPage<E>> {
         const since = options.since === undefined ? 0 : checkCursor(options.since, 'since');

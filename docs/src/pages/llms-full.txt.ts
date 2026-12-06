@@ -58,16 +58,17 @@ const rank = (id: string) => {
 function toPlainMarkdown(raw: string): string {
   return raw
     .replace(/^import\s.+?;?\s*$/gm, '') // import lines
-    .replace(/<\/?(Steps|Aside|Tabs|TabItem|Card|CardGrid|LinkCard|Badge|FileTree|Icon)\b[^>]*>/g, '')
+    .replace(
+      /<\/?(Steps|Aside|Tabs|TabItem|Card|CardGrid|LinkCard|Badge|FileTree|Icon)\b[^>]*>/g,
+      '',
+    )
     .replace(/\n{3,}/g, '\n\n') // collapse the blank lines those leave behind
     .trim();
 }
 
 export const GET: APIRoute = async ({ site }) => {
   const base = (site?.toString() ?? 'https://nookdb.pages.dev/').replace(/\/$/, '');
-  const docs = (await getCollection('docs')).sort(
-    (a: Doc, b: Doc) => rank(a.id) - rank(b.id),
-  );
+  const docs = (await getCollection('docs')).sort((a: Doc, b: Doc) => rank(a.id) - rank(b.id));
 
   const sections = docs.map((d: Doc) => {
     const url = `${base}/${slugify(d.id)}/`;

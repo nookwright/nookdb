@@ -119,16 +119,22 @@ import { useLive } from '@nookdb/react';
 
 function AdminList({ db }) {
   const admins = useLive(() => db.users.live({ role: 'admin' }), [db]);
-  return <ul>{admins.map((u) => <li key={u.id}>{u.email}</li>)}</ul>;
+  return (
+    <ul>
+      {admins.map((u) => (
+        <li key={u.id}>{u.email}</li>
+      ))}
+    </ul>
+  );
 }
 ```
 
 ### Vue, Svelte and Solid
 
 ```ts
-const { data: admins } = useLive(() => db.users.live({ role: 'admin' }));      // @nookdb/vue
-const admins = liveStore(() => db.users.live({ role: 'admin' }));             // @nookdb/svelte
-const [admins] = createLive(() => db.users.live({ role: 'admin' }));          // @nookdb/solid
+const { data: admins } = useLive(() => db.users.live({ role: 'admin' })); // @nookdb/vue
+const admins = liveStore(() => db.users.live({ role: 'admin' })); // @nookdb/svelte
+const [admins] = createLive(() => db.users.live({ role: 'admin' })); // @nookdb/solid
 ```
 
 Each helper disposes the query when the component goes away and rebuilds it when a value it reads changes. See the [Vue](https://nookdb.pages.dev/guides/vue/), [Svelte](https://nookdb.pages.dev/guides/svelte/) and [Solid](https://nookdb.pages.dev/guides/solid/) guides.
@@ -204,20 +210,20 @@ nookdb inspect ./app.db
 
 ## Packages
 
-| Package                 | Purpose                                                                 |
-| ----------------------- | ----------------------------------------------------------------------- |
-| `nookdb`                | Core TypeScript API: schema, queries, live queries, transactions        |
-| `@nookdb/electron`      | Electron bridge: `/main`, `/preload`, `/renderer`, `/utility`           |
-| `@nookdb/tauri`         | Tauri 2 webview client, used with the `tauri-plugin-nookdb` crate       |
-| `@nookdb/react`         | `useLive` and `useUndo` for React                                       |
-| `@nookdb/vue`           | `useLive` and `useUndo` for Vue                                         |
-| `@nookdb/svelte`        | `liveStore` and `undoStore` for Svelte 4 and 5                          |
-| `@nookdb/solid`         | `createLive` and `createUndo` for Solid                                 |
-| `@nookdb/cli`           | `nookdb` CLI: `backup`, `restore`, `migrate`, `inspect`, `export`, `import`, `studio`, `mcp` |
-| `@nookdb/studio`        | Development tool to browse, filter, edit and explain a database         |
-| `@nookdb/mcp`           | MCP server: query a database file from an MCP client, read-only by default |
-| `nookdb-core` (crate)   | The Rust storage engine                                                 |
-| `tauri-plugin-nookdb` (crate) | The Tauri 2 plugin that runs the core in the app process          |
+| Package                       | Purpose                                                                                      |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `nookdb`                      | Core TypeScript API: schema, queries, live queries, transactions                             |
+| `@nookdb/electron`            | Electron bridge: `/main`, `/preload`, `/renderer`, `/utility`                                |
+| `@nookdb/tauri`               | Tauri 2 webview client, used with the `tauri-plugin-nookdb` crate                            |
+| `@nookdb/react`               | `useLive` and `useUndo` for React                                                            |
+| `@nookdb/vue`                 | `useLive` and `useUndo` for Vue                                                              |
+| `@nookdb/svelte`              | `liveStore` and `undoStore` for Svelte 4 and 5                                               |
+| `@nookdb/solid`               | `createLive` and `createUndo` for Solid                                                      |
+| `@nookdb/cli`                 | `nookdb` CLI: `backup`, `restore`, `migrate`, `inspect`, `export`, `import`, `studio`, `mcp` |
+| `@nookdb/studio`              | Development tool to browse, filter, edit and explain a database                              |
+| `@nookdb/mcp`                 | MCP server: query a database file from an MCP client, read-only by default                   |
+| `nookdb-core` (crate)         | The Rust storage engine                                                                      |
+| `tauri-plugin-nookdb` (crate) | The Tauri 2 plugin that runs the core in the app process                                     |
 
 ## Development
 

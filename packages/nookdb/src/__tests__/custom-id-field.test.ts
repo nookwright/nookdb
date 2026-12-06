@@ -48,7 +48,11 @@ describe('collections whose id field is not named `id`', () => {
         await tx.people.update({ uid: 'a' }, { team: 'blue' });
       });
       expect(await db.people.count()).toBe(2);
-      expect(await db.people.findOne({ uid: 'a' })).toEqual({ uid: 'a', name: 'Ada', team: 'blue' });
+      expect(await db.people.findOne({ uid: 'a' })).toEqual({
+        uid: 'a',
+        name: 'Ada',
+        team: 'blue',
+      });
       expect(await db.people.findOne({ uid: 'b' })).toEqual({ uid: 'b', name: 'Bob', team: 'red' });
     } finally {
       db.close();

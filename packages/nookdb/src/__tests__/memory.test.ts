@@ -59,9 +59,7 @@ describe("open(':memory:')", () => {
   it('enforces unique indexes', async () => {
     const db = await memDb();
     await db.users.insert({ email: 'dup@x.io' });
-    await expect(db.users.insert({ email: 'dup@x.io' })).rejects.toBeInstanceOf(
-      NookConflictError,
-    );
+    await expect(db.users.insert({ email: 'dup@x.io' })).rejects.toBeInstanceOf(NookConflictError);
   });
 
   it('gives every open its own independent database', async () => {

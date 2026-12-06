@@ -32,11 +32,7 @@ function loadEs5(file: string, deps: Record<string, Exports>): Exports {
   };
   const factory = runInThisContext(`(function (exports, require, module) {
 ${outputText}
-})`) as (
-    e: Exports,
-    r: typeof require,
-    m: typeof module,
-  ) => void;
+})`) as (e: Exports, r: typeof require, m: typeof module) => void;
   factory(module.exports, require, module);
   return module.exports;
 }

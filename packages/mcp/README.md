@@ -12,12 +12,12 @@ npx -y @nookdb/mcp ./app.db --schema ./schema.mjs
 npx -y @nookdb/mcp ./app.db --schema ./schema.mjs --write
 ```
 
-| Option | Description |
-| --- | --- |
-| `<db-path>` | An existing database file. It is never created. |
-| `--schema <module>` | A module exporting `schema` (the object your app passes to `open`). Enables typed queries in the core, `explain`, `aggregate`, and exact schema details. |
-| `--write` | Also expose `insert`, `update` and `delete`. Needs `--schema`. |
-| `--max-results <n>` | Most documents one `find` call returns (default 100, at most 10000). |
+| Option              | Description                                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<db-path>`         | An existing database file. It is never created.                                                                                                               |
+| `--schema <module>` | A module exporting `schema` (the object your app passes to `open`). Enables typed queries in the core, `explain`, `aggregate`, and exact schema details.      |
+| `--write`           | Also expose `insert`, `update` and `delete`. Needs `--schema`.                                                                                                |
+| `--max-results <n>` | Most documents one `find` call returns (default 100, at most 10000).                                                                                          |
 | `--key-file <path>` | File holding the key of an encrypted database: 32 raw bytes, 64 hex characters or base64 (or set `NOOKDB_KEY`). Keys are never accepted as an argument value. |
 
 The server speaks MCP over stdio, so MCP clients start it as a child process. A typical client entry:
@@ -27,7 +27,13 @@ The server speaks MCP over stdio, so MCP clients start it as a child process. A 
   "mcpServers": {
     "nookdb": {
       "command": "npx",
-      "args": ["-y", "@nookdb/mcp", "/absolute/path/to/app.db", "--schema", "/absolute/path/to/schema.mjs"]
+      "args": [
+        "-y",
+        "@nookdb/mcp",
+        "/absolute/path/to/app.db",
+        "--schema",
+        "/absolute/path/to/schema.mjs"
+      ]
     }
   }
 }
@@ -37,17 +43,17 @@ The server speaks MCP over stdio, so MCP clients start it as a child process. A 
 
 ## Tools
 
-| Tool | When | What it does |
-| --- | --- | --- |
-| `list_collections` | always | Collection names with document counts. |
-| `describe_schema` | always | With a schema: id field, fields with types and constraints, indexes. Without: field names and JSON types sampled from stored documents. |
-| `find` | always | `filter`, `sort`, `limit`, `offset`. Capped at `--max-results`; the response says `truncated` and gives `nextOffset`. |
-| `count` | always | Number of documents matching a filter. |
-| `explain` | with `--schema` | The query plan: index used, scan kind, documents examined. |
-| `aggregate` | with `--schema` | Counts, sums, averages, minimums and maximums, overall or per group, computed in the engine. |
-| `insert` | with `--write` | 1 to 100 documents in one transaction. |
-| `update` | with `--write` | Update operators (`$set`, `$unset`, `$inc`, `$push`, `$pull`) on matching documents, atomically. |
-| `delete` | with `--write` | Deletes matching documents. |
+| Tool               | When            | What it does                                                                                                                            |
+| ------------------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_collections` | always          | Collection names with document counts.                                                                                                  |
+| `describe_schema`  | always          | With a schema: id field, fields with types and constraints, indexes. Without: field names and JSON types sampled from stored documents. |
+| `find`             | always          | `filter`, `sort`, `limit`, `offset`. Capped at `--max-results`; the response says `truncated` and gives `nextOffset`.                   |
+| `count`            | always          | Number of documents matching a filter.                                                                                                  |
+| `explain`          | with `--schema` | The query plan: index used, scan kind, documents examined.                                                                              |
+| `aggregate`        | with `--schema` | Counts, sums, averages, minimums and maximums, overall or per group, computed in the engine.                                            |
+| `insert`           | with `--write`  | 1 to 100 documents in one transaction.                                                                                                  |
+| `update`           | with `--write`  | Update operators (`$set`, `$unset`, `$inc`, `$push`, `$pull`) on matching documents, atomically.                                        |
+| `delete`           | with `--write`  | Deletes matching documents.                                                                                                             |
 
 `update` and `delete` refuse to run without a filter unless the call passes `all: true`. Errors come back as tool errors carrying the nookdb error kind, for example `[conflict] write conflict: users.email duplicate`.
 

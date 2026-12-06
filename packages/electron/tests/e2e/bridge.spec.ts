@@ -1,4 +1,10 @@
-import { _electron as electron, test, expect, type ElectronApplication, type Page } from '@playwright/test';
+import {
+  _electron as electron,
+  test,
+  expect,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,7 +43,10 @@ declare global {
         same?: boolean;
         docMeta?: boolean;
       }>;
-      attachmentPut(id: string, size: number): Promise<{ ok: boolean; name?: string; message?: string }>;
+      attachmentPut(
+        id: string,
+        size: number,
+      ): Promise<{ ok: boolean; name?: string; message?: string }>;
       disconnect(): void;
     };
     __nookLoadError?: string;
@@ -206,7 +215,11 @@ test('disconnect drains host without error', async () => {
     closed = true;
   } finally {
     if (!closed) {
-      try { await app.close(); } catch { /* already closed */ }
+      try {
+        await app.close();
+      } catch {
+        /* already closed */
+      }
     }
   }
 });
@@ -272,7 +285,9 @@ test('when the host closes, the renderer sees NookClosedError', async () => {
     await expect.poll(() => win.evaluate(() => window.__nook.liveSnaps().length)).toBe(1);
 
     await app.evaluate(async () => {
-      await (globalThis as unknown as { __nookHost: { close(): Promise<void> } }).__nookHost.close();
+      await (
+        globalThis as unknown as { __nookHost: { close(): Promise<void> } }
+      ).__nookHost.close();
     });
 
     await expect
@@ -294,7 +309,9 @@ test('a renderer puts and gets attachments over the bridge', async () => {
     await waitForNook(win);
     expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
 
-    const small = await win.evaluate(() => window.__nook.attachmentRoundTrip('f1', 5 * 1024 * 1024 + 3));
+    const small = await win.evaluate(() =>
+      window.__nook.attachmentRoundTrip('f1', 5 * 1024 * 1024 + 3),
+    );
     expect(small).toMatchObject({ ok: true, size: 5 * 1024 * 1024 + 3, same: true, docMeta: true });
 
     const MiB50 = 50 * 1024 * 1024;

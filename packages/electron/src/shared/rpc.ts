@@ -253,7 +253,7 @@ export class RpcDispatcher {
       // Orphan response — fall through to onUnhandled.
     } else if (env.type === 'hello-ack') {
       const exp = this.#expecting.get('hello');
-      if (exp !== undefined && exp.type === 'hello-ack') {
+      if (exp?.type === 'hello-ack') {
         this.#expecting.delete('hello');
         clearTimeout(exp.timer);
         exp.resolve(env);

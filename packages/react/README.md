@@ -17,7 +17,13 @@ import { useLive } from '@nookdb/react';
 
 function AdminList({ db }) {
   const admins = useLive(() => db.users.live({ role: 'admin' }), [db]);
-  return <ul>{admins.map((u) => <li key={u.id}>{u.email}</li>)}</ul>;
+  return (
+    <ul>
+      {admins.map((u) => (
+        <li key={u.id}>{u.email}</li>
+      ))}
+    </ul>
+  );
 }
 ```
 
@@ -42,8 +48,12 @@ function UndoButtons({ db }) {
   const { undo, redo, canUndo, canRedo } = useUndo(db);
   return (
     <>
-      <button disabled={!canUndo} onClick={() => undo()}>Undo</button>
-      <button disabled={!canRedo} onClick={() => redo()}>Redo</button>
+      <button disabled={!canUndo} onClick={() => undo()}>
+        Undo
+      </button>
+      <button disabled={!canRedo} onClick={() => redo()}>
+        Redo
+      </button>
     </>
   );
 }

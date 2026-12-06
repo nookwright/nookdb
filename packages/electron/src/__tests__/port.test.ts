@@ -140,7 +140,7 @@ describe('exposeNookBridge (preload)', () => {
   it('hands the port over once the page asks, with the page origin as target', () => {
     const win = new FakeWindow();
     const ipc = new FakeIpc();
-    exposeNookBridge(ipc as unknown as Parameters<typeof exposeNookBridge>[0], asWindow(win));
+    exposeNookBridge(ipc, asWindow(win));
     const { port1 } = channel();
     ipc.deliver(port1);
     expect(win.posted).toEqual([]);
@@ -155,7 +155,7 @@ describe('exposeNookBridge (preload)', () => {
   it('hands the port over as soon as it arrives when the page already asked', () => {
     const win = new FakeWindow();
     const ipc = new FakeIpc();
-    exposeNookBridge(ipc as unknown as Parameters<typeof exposeNookBridge>[0], asWindow(win));
+    exposeNookBridge(ipc, asWindow(win));
     win.postMessage(PORT_REQUEST, 'app://renderer');
     const { port1 } = channel();
     ipc.deliver(port1);
@@ -169,7 +169,7 @@ describe('exposeNookBridge (preload)', () => {
   it('ignores requests from other windows or frames', () => {
     const win = new FakeWindow();
     const ipc = new FakeIpc();
-    exposeNookBridge(ipc as unknown as Parameters<typeof exposeNookBridge>[0], asWindow(win));
+    exposeNookBridge(ipc, asWindow(win));
     const { port1 } = channel();
     ipc.deliver(port1);
     win.dispatch({ data: PORT_REQUEST, source: new FakeWindow('https://evil.example'), ports: [] });
@@ -179,7 +179,7 @@ describe('exposeNookBridge (preload)', () => {
   it('end to end: connect picks up the port the preload relays', async () => {
     const win = new FakeWindow();
     const ipc = new FakeIpc();
-    exposeNookBridge(ipc as unknown as Parameters<typeof exposeNookBridge>[0], asWindow(win));
+    exposeNookBridge(ipc, asWindow(win));
     const pending = electronPortTransport(asWindow(win));
     const { port1, port2 } = channel();
     ipc.deliver(port1);

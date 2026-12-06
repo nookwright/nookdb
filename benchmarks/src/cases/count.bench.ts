@@ -29,7 +29,9 @@ export async function runCountSuite(seed: number): Promise<SuiteResult> {
   };
   const nook = await open(join(dir, 'nook.db'), { schema: nookSchema });
   const sqlite = new Database(join(dir, 'sqlite.db'));
-  sqlite.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, role TEXT); CREATE INDEX idx_role ON users(role);');
+  sqlite.exec(
+    'CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, role TEXT); CREATE INDEX idx_role ON users(role);',
+  );
   const insertSql = sqlite.prepare('INSERT INTO users (id, email, role) VALUES (?, ?, ?)');
 
   for (let i = 0; i < seed; i++) {
@@ -41,8 +43,12 @@ export async function runCountSuite(seed: number): Promise<SuiteResult> {
   const sqliteCount = sqlite.prepare('SELECT COUNT(*) AS n FROM users WHERE role = ?');
   const bench = new Bench({ time: 1500 });
   bench
-    .add('nookdb · count by role',         async () => { await nook.users.count({ role: 'admin' }); })
-    .add('better-sqlite3 · count by role', () => { sqliteCount.get('admin'); });
+    .add('nookdb · count by role', async () => {
+      await nook.users.count({ role: 'admin' });
+    })
+    .add('better-sqlite3 · count by role', () => {
+      sqliteCount.get('admin');
+    });
 
   await bench.run();
 

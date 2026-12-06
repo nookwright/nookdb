@@ -190,9 +190,7 @@ class FieldBuilder<TOut, Opt extends boolean = false, Null extends boolean = fal
 
 /** The value a field slot holds: `| null` when nullable, `| undefined` when optional. */
 type FieldValueOf<TOut, Opt extends boolean, Null extends boolean> =
-  | TOut
-  | (Null extends true ? null : never)
-  | (Opt extends true ? undefined : never);
+  TOut | (Null extends true ? null : never) | (Opt extends true ? undefined : never);
 
 // ── Typed builder subclasses ──────────────────────────────────────────────────
 //
@@ -346,11 +344,10 @@ const MIME_PATTERN = /^(\*\/\*|[A-Za-z0-9!#$&^_.+-]+\/(\*|[A-Za-z0-9!#$&^_.+-]+)
  * `.optional()` / `.nullable()` keep the builder, so `.maxSize()` and
  * `.accept()` can come before or after them.
  */
-class AttachmentBuilder<Opt extends boolean = false, Null extends boolean = false> extends FieldBuilder<
-  AttachmentMeta,
-  Opt,
-  Null
-> {
+class AttachmentBuilder<
+  Opt extends boolean = false,
+  Null extends boolean = false,
+> extends FieldBuilder<AttachmentMeta, Opt, Null> {
   constructor(state: FieldState = { type: 'attachment' }) {
     super(state);
   }
@@ -398,9 +395,9 @@ const ON_DELETE: readonly string[] = ['restrict', 'cascade', 'setNull'] satisfie
 /**
  * `TItem` is the inner builder; the inferred TS value is `TItem['_out'][]`.
  */
-class ArrayBuilder<TItem extends FieldBuilder<unknown, boolean, boolean>>
-  extends FieldBuilder<TItem['_out'][]>
-{
+class ArrayBuilder<TItem extends FieldBuilder<unknown, boolean, boolean>> extends FieldBuilder<
+  TItem['_out'][]
+> {
   /** @internal — the item builder for descriptor recursion */
   readonly _itemBuilder: TItem;
 
@@ -431,12 +428,11 @@ type Fields = Record<string, AnyBuilder>;
 // ── Builder → document-type inference ─────────────────────────────────────────
 
 /** The inferred value type of a single builder, with `| null` if nullable. */
-type ValueOf<B> =
-  B extends { readonly _out: infer T; readonly _null: infer N }
-    ? N extends true
-      ? T | null
-      : T
-    : never;
+type ValueOf<B> = B extends { readonly _out: infer T; readonly _null: infer N }
+  ? N extends true
+    ? T | null
+    : T
+  : never;
 
 /** Keys whose builder has `_opt === true` (become optional keys via `?`). */
 type OptionalKeys<TFields> = {
@@ -497,25 +493,29 @@ export type RelationName<K extends string> = K extends `${infer B}_id`
  * nullable reference.
  */
 export type RefsOf<TFields> = {
-  [K in keyof TFields & string as TFields[K] extends {
-    readonly _ref: { readonly as: infer A };
-  }
-    ? [A] extends [never]
-      ? RelationName<K>
-      : A & string
-    : never]: TFields[K] extends {
+  [
+    K in keyof TFields & string as TFields[K] extends {
+      readonly _ref: { readonly as: infer A };
+    }
+      ? [A] extends [never]
+        ? RelationName<K>
+        : A & string
+      : never
+  ]: TFields[K] extends {
     readonly _ref: { readonly target: infer T };
     readonly _opt: infer O;
     readonly _null: infer N;
   }
-    ? { readonly target: T; readonly nullable: O extends true ? true : N extends true ? true : false }
+    ? {
+        readonly target: T;
+        readonly nullable: O extends true ? true : N extends true ? true : false;
+      }
     : never;
 };
 
 /** A field name, or a non-empty list of field names for a composite index. */
 type IndexFields<TFields> =
-  | (string & keyof TFields)
-  | readonly [string & keyof TFields, ...(string & keyof TFields)[]];
+  (string & keyof TFields) | readonly [string & keyof TFields, ...(string & keyof TFields)[]];
 
 /** Options of {@link CollectionBuilder.timestamps}. */
 export interface TimestampsOptions<
@@ -905,6 +905,7 @@ type AssertTrue<T extends true> = T;
 // by `tsc --noEmit` (the CI typecheck gate). `_liveCanonical` is intentionally
 // unused at runtime: it is module-private, unreferenced, and never exported —
 // a bundler/tree-shaker drops it with zero behavior impact.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 const _liveCanonical = {
   users: s
     .collection({
@@ -930,6 +931,7 @@ type _InferenceGuard = AssertTrue<
 
 // `s.date()` infers `string` (ISO-8601), matching what reads return — not
 // `Date`, which reads never produce.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 const _liveDates = {
   events: s.collection({
     id: s.id(),
@@ -940,6 +942,7 @@ const _liveDates = {
 };
 
 // `.timestamps()` adds required `string` fields, renamed or left out on request.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 const _liveTimestamps = {
   posts: s.collection({ id: s.id(), title: s.string() }).timestamps().index('updatedAt'),
   notes: s.collection({ id: s.id() }).timestamps({ createdAt: 'created', updatedAt: false }),
@@ -965,6 +968,7 @@ type _DateInferenceGuard = AssertTrue<
 >;
 
 // `s.attachment()` infers the stored metadata, optional/nullable as declared.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 const _liveAttachments = {
   notes: s.collection({
     id: s.id(),

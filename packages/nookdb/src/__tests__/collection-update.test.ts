@@ -5,11 +5,13 @@ import { s } from '../schema/s.js';
 import { NookSchemaError } from '../errors.js';
 
 const schema = {
-  users: s.collection({
-    id: s.id(),
-    email: s.string().email(),
-    role: s.enum(['admin', 'user']),
-  }).uniqueIndex('email'),
+  users: s
+    .collection({
+      id: s.id(),
+      email: s.string().email(),
+      role: s.enum(['admin', 'user']),
+    })
+    .uniqueIndex('email'),
 };
 
 describe('Collection.update', () => {
@@ -53,9 +55,9 @@ describe('Collection.update', () => {
       const before = await db.users.find();
       const stableId = before[0]?.id ?? '';
 
-      await expect(
-        db.users.update({ role: 'user' }, { id: 'different-id' } as never),
-      ).rejects.toThrow(NookSchemaError);
+      await expect(db.users.update({ role: 'user' }, { id: 'different-id' })).rejects.toThrow(
+        NookSchemaError,
+      );
 
       const after = await db.users.find();
       expect(after).toHaveLength(1);
@@ -71,9 +73,9 @@ describe('Collection.update', () => {
     const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ email: 'a@b.c', role: 'user' });
-      await expect(
-        db.users.update({ role: 'user' }, { id: undefined } as never),
-      ).rejects.toThrow(NookSchemaError);
+      await expect(db.users.update({ role: 'user' }, { id: undefined } as never)).rejects.toThrow(
+        NookSchemaError,
+      );
     } finally {
       db.close();
     }

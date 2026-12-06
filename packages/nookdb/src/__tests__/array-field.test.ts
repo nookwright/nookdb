@@ -39,9 +39,7 @@ describe('s.array', () => {
   it('rejects wrong item type (server-side validation)', async () => {
     const db = await open(':memory:', { schema });
     try {
-      await expect(
-        db.notes.insert({ title: 'c', tags: [123] as never }),
-      ).rejects.toThrow();
+      await expect(db.notes.insert({ title: 'c', tags: [123] as never })).rejects.toThrow();
     } finally {
       db.close();
     }
@@ -58,9 +56,7 @@ describe('s.array', () => {
     try {
       await db.posts.insert({ tags: ['a', 'b', 'a'] });
       expect(await db.posts.find()).toHaveLength(1);
-      await expect(db.posts.insert({ tags: ['a', 'z' as 'a'] })).rejects.toThrow(
-        NookSchemaError,
-      );
+      await expect(db.posts.insert({ tags: ['a', 'z' as 'a'] })).rejects.toThrow(NookSchemaError);
       await expect(db.posts.insert({ tags: ['a', 'z' as 'a'] })).rejects.toThrow(/tags\[1\]/);
       expect(await db.posts.find()).toHaveLength(1);
     } finally {

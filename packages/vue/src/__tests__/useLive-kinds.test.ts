@@ -44,9 +44,7 @@ describe('useLive with a liveCount query', () => {
 
   it('types a source that can return no query with the [] no-query value', () => {
     const scope = effectScope(true);
-    const result = scope.run(() =>
-      useLive((): LiveQuery<Item, Item | null> | null => null),
-    )!;
+    const result = scope.run(() => useLive((): LiveQuery<Item, Item | null> | null => null))!;
     expectTypeOf(result.data).toEqualTypeOf<Readonly<Ref<Item | null | []>>>();
     expect(result.data.value).toEqual([]);
     scope.stop();

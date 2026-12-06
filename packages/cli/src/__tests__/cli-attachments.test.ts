@@ -42,7 +42,14 @@ describe('CLI: attachments', () => {
     it(`exports attachment metadata, not content, as ${format}`, async () => {
       const out = join(dir, `docs.${format}`);
       const r = await cli([
-        'export', join(dir, 'src.db'), '--collection', 'docs', '--out', out, '--schema', SCHEMA,
+        'export',
+        join(dir, 'src.db'),
+        '--collection',
+        'docs',
+        '--out',
+        out,
+        '--schema',
+        SCHEMA,
       ]);
       expect(r.code, r.err).toBe(0);
       const text = await readFile(out, 'utf8');
@@ -55,14 +62,20 @@ describe('CLI: attachments', () => {
       const bad = await cli(['import', fresh, out, '--collection', 'docs', '--schema', SCHEMA]);
       expect(bad.code).not.toBe(0);
       expect(bad.err).toMatch(/not stored/);
-
     });
   }
 
   it('imports metadata whose content the target database holds', async () => {
     const out = join(dir, 'docs.json');
     const r = await cli([
-      'export', join(dir, 'src.db'), '--collection', 'docs', '--out', out, '--schema', SCHEMA,
+      'export',
+      join(dir, 'src.db'),
+      '--collection',
+      'docs',
+      '--out',
+      out,
+      '--schema',
+      SCHEMA,
     ]);
     expect(r.code, r.err).toBe(0);
     // Copies of the exported documents under new ids.

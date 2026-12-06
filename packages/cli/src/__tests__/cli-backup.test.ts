@@ -14,8 +14,12 @@ async function collect(stream: NodeJS.ReadableStream): Promise<string> {
 
 describe('CLI: backup', () => {
   let dir: string;
-  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'nook-cli-bk-')); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'nook-cli-bk-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('writes a .nbkp file with summary stats', async () => {
     const dbPath = join(dir, 'app.db');
@@ -27,7 +31,8 @@ describe('CLI: backup', () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(['backup', dbPath, out], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
     const printed = await collect(stdout);
     expect(printed).toMatch(/entries/);
@@ -40,7 +45,8 @@ describe('CLI: backup', () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(['backup'], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(2);
   });
 
@@ -55,7 +61,8 @@ describe('CLI: backup', () => {
     await writeFile(blocker, 'not a directory');
     const invalidDbPath = join(blocker, 'nested.db');
     const code = await run(['backup', invalidDbPath, join(dir, 'out.nbkp')], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(1);
     expect(await collect(stderr)).toMatch(/error/i);
   });

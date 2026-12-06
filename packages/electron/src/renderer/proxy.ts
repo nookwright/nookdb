@@ -384,11 +384,7 @@ export function remoteQueries<TDoc>(
       // fields as options.
       const { filter, ...rest } = options ?? {};
       const argsJson = JSON.stringify({ query, filter: filter ?? {} });
-      return call<SearchHit<TDoc>[]>(
-        'search',
-        argsJson,
-        serializeSearchOptions(rest as SearchOptions<never>),
-      );
+      return call<SearchHit<TDoc>[]>('search', argsJson, serializeSearchOptions(rest));
     },
   };
 }

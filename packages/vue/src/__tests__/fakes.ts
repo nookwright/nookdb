@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 import { LiveQuery, NookStorageError, type LiveNative, type NookError } from 'nookdb/schema';
 
 export interface FakeLive {
@@ -8,7 +8,7 @@ export interface FakeLive {
   /** Delivers a terminal recompute error to the current subscriber. */
   fail: (e: NookError) => void;
   isSubscribed: () => boolean;
-  dispose: ReturnType<typeof vi.fn<[], void>>;
+  dispose: Mock<() => void>;
 }
 
 /**
@@ -22,7 +22,7 @@ export function fakeLive(initial?: number[]): FakeLive {
   let received = initial !== undefined;
   let next: ((v: number[]) => void) | undefined;
   let onError: ((e: NookError) => void) | undefined;
-  const dispose = vi.fn<[], void>(() => {
+  const dispose = vi.fn<() => void>(() => {
     next = undefined;
     onError = undefined;
   });
@@ -64,11 +64,11 @@ export function storageError(message: string): NookError {
 /** A stub native layer that drives a real `LiveQuery`. */
 export function stubNative(initial: unknown[]): {
   native: LiveNative;
-  liveCancel: ReturnType<typeof vi.fn<[string], void>>;
+  liveCancel: Mock<(a: string) => void>;
   emit: (env: unknown) => void;
 } {
   let cb: ((env: string) => void) | undefined;
-  const liveCancel = vi.fn<[string], void>();
+  const liveCancel = vi.fn<(a: string) => void>();
   const native: LiveNative = {
     live: (_c, _f, _o, onEmit) => {
       cb = onEmit;

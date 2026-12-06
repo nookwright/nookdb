@@ -134,7 +134,9 @@ describe('s.ref: integrity', () => {
       .insert({ id: 'p9', title: 'x', authorId: 'ghost' })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NookReferenceError);
-    expect((err as Error).message).toContain('posts "p9": field "authorId" references users "ghost"');
+    expect((err as Error).message).toContain(
+      'posts "p9": field "authorId" references users "ghost"',
+    );
     await expect(db.posts.update({ id: 'p1' }, { authorId: 'ghost' })).rejects.toThrow(
       NookReferenceError,
     );
@@ -165,7 +167,7 @@ describe('s.ref: integrity', () => {
       await tx.users.insert({ id: 'u1', name: 'Ada' });
       await tx.posts.insert({ id: 'p1', title: 't', authorId: 'u1' });
       const [post] = await tx.posts.find({}, { include: ['author'] });
-      expectTypeOf(post).toEqualTypeOf<(Flat<Post & { author: User }>) | undefined>();
+      expectTypeOf(post).toEqualTypeOf<Flat<Post & { author: User }> | undefined>();
       expect(post?.author.name).toBe('Ada');
     });
     expect(await db.posts.count()).toBe(1);
@@ -203,7 +205,7 @@ describe('s.ref: include', () => {
   it('adds related documents, typed per relation', async () => {
     const db = await openBlog();
     const posts = await db.posts.find({}, { include: ['author', 'editor'], sort: { id: 'asc' } });
-    expectTypeOf(posts).toEqualTypeOf<(Flat<Post & { author: User; editor: User | null }>)[]>();
+    expectTypeOf(posts).toEqualTypeOf<Flat<Post & { author: User; editor: User | null }>[]>();
     expect(posts[0]).toEqual({
       id: 'p1',
       title: 'one',
@@ -215,7 +217,7 @@ describe('s.ref: include', () => {
     expect(posts[1]?.editor).toBeNull();
 
     const one = await db.posts.findOne({ id: 'p2' }, { include: ['reviewedBy'] });
-    expectTypeOf(one).toEqualTypeOf<(Flat<Post & { reviewedBy: User | null }>) | null>();
+    expectTypeOf(one).toEqualTypeOf<Flat<Post & { reviewedBy: User | null }> | null>();
     expect(one?.reviewedBy).toBeNull();
 
     // Without include nothing changes, type included.
@@ -232,7 +234,10 @@ describe('s.ref: include', () => {
     const db = await open(':memory:', { schema: tree });
     await db.nodes.insertMany([{ id: 'a' }, { id: 'b', parent: 'a' }]);
     const b = await db.nodes.findOne({ id: 'b' }, { include: ['parent'] });
-    expectTypeOf(b).toEqualTypeOf<{ id: string; parent: { id: string; parent?: string } | null } | null>();
+    expectTypeOf(b).toEqualTypeOf<{
+      id: string;
+      parent: { id: string; parent?: string } | null;
+    } | null>();
     expect(b).toEqual({ id: 'b', parent: { id: 'a' } });
     db.close();
   });
@@ -251,7 +256,7 @@ describe('s.ref: include', () => {
   it('live queries with include re-emit when an included document changes', async () => {
     const db = await openBlog();
     const lq = db.posts.live({ id: 'p2' }, { include: ['author'] });
-    expectTypeOf(lq.value).toEqualTypeOf<(Flat<Post & { author: User }>)[]>();
+    expectTypeOf(lq.value).toEqualTypeOf<Flat<Post & { author: User }>[]>();
     await lq.ready();
     expect(lq.value[0]?.author.name).toBe('Ada');
     const seen: string[] = [];
@@ -264,7 +269,7 @@ describe('s.ref: include', () => {
     });
 
     const one = db.posts.liveOne('p1', { include: ['editor'] });
-    expectTypeOf(one.value).toEqualTypeOf<(Flat<Post & { editor: User | null }>) | null>();
+    expectTypeOf(one.value).toEqualTypeOf<Flat<Post & { editor: User | null }> | null>();
     await one.ready();
     expect(one.value?.editor?.name).toBe('Bob');
     await db.posts.update({ id: 'p1' }, { editorId: null });
@@ -299,7 +304,9 @@ describe('s.ref: existing data', () => {
     };
     const err = await open(path, { schema: v2 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NookReferenceError);
-    expect((err as Error).message).toContain('posts "p2": field "authorId" references users "gone"');
+    expect((err as Error).message).toContain(
+      'posts "p2": field "authorId" references users "gone"',
+    );
 
     // A migration repairs the data before the check runs.
     const db2 = await open(path, {

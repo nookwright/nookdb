@@ -71,7 +71,7 @@ const corpus: [string, Record<string, unknown>][] = [
   ['email minimal', { ...base, email: '@' }],
   ['regex matches anywhere-anchored', { ...base, code: 'XYZ-0' }],
   ['Date for a date field', { ...base, at: new Date('2026-02-03T04:05:06.000Z') }],
-  ['Date for a string field', { ...base, name: new Date(0) as unknown as string }],
+  ['Date for a string field', { ...base, name: new Date(0) }],
   ['date field any string', { ...base, at: 'not a date' }],
   ['undefined optional key', { ...base, email: undefined }],
   ['empty arrays', { ...base, tags: [], scores: [], matrix: [] }],
@@ -144,7 +144,7 @@ describe('~standard validation matches the core', () => {
       let stored: unknown;
       let insertError: unknown;
       try {
-        await db.items.insert(input as never);
+        await db.items.insert(input);
         stored = await db.items.findOne({ id: (input as { id: string }).id });
       } catch (err) {
         insertError = err;

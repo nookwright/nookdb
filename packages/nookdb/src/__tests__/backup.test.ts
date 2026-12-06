@@ -19,7 +19,7 @@ describe('Database.backup / .restore round-trip', () => {
     };
     const db1 = await open(join(dir, 'src.db'), { schema });
     await db1.users.insert({ id: 'alice', email: 'a@x.com' });
-    await db1.users.insert({ id: 'bob',   email: 'b@x.com' });
+    await db1.users.insert({ id: 'bob', email: 'b@x.com' });
 
     const bk = await db1.backup(join(dir, 'snap.nbkp'));
     expect(bk.entryCount).toBeGreaterThanOrEqual(2);
@@ -32,7 +32,7 @@ describe('Database.backup / .restore round-trip', () => {
     expect(rs.entryCount).toBe(bk.entryCount);
 
     const all = await db2.users.find();
-    expect(all.map(u => u.id).sort()).toEqual(['alice', 'bob']);
+    expect(all.map((u) => u.id).sort()).toEqual(['alice', 'bob']);
     db2.close();
   });
 });
@@ -48,9 +48,7 @@ describe('Database.restore and live queries', () => {
 
   it('an indexed live query goes straight to the restored result, never through []', async () => {
     const schema = {
-      users: s
-        .collection({ id: s.id(), role: s.enum(['admin', 'user']) })
-        .index('role'),
+      users: s.collection({ id: s.id(), role: s.enum(['admin', 'user']) }).index('role'),
     };
     const src = await open(join(dir, 'src.db'), { schema });
     await src.users.insert({ id: 'r1', role: 'admin' });

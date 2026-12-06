@@ -5,11 +5,13 @@ import { s } from '../schema/s.js';
 import { NookConflictError, NookInvalidArgError } from '../errors.js';
 
 const schema = {
-  users: s.collection({
-    id: s.id(),
-    name: s.string(),
-    email: s.string().email(),
-  }).uniqueIndex('email'),
+  users: s
+    .collection({
+      id: s.id(),
+      name: s.string(),
+      email: s.string().email(),
+    })
+    .uniqueIndex('email'),
 };
 
 describe('insert of an existing id', () => {
@@ -17,9 +19,9 @@ describe('insert of an existing id', () => {
     const db = await open(':memory:', { schema });
     try {
       await db.users.insert({ id: 'u1', name: 'Ali', email: 'ali@x.io' });
-      await expect(
-        db.users.insert({ id: 'u1', name: 'Veli', email: 'veli@x.io' }),
-      ).rejects.toThrow(NookConflictError);
+      await expect(db.users.insert({ id: 'u1', name: 'Veli', email: 'veli@x.io' })).rejects.toThrow(
+        NookConflictError,
+      );
       expect(await db.users.find()).toEqual([{ id: 'u1', name: 'Ali', email: 'ali@x.io' }]);
       // The rejected document's unique email was never claimed.
       await db.users.insert({ id: 'u2', name: 'Veli', email: 'veli@x.io' });

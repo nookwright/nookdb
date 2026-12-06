@@ -58,8 +58,8 @@ export function App({ db }: { db: DB }) {
         ))}
       </ul>
       <p style={{ color: '#666', marginTop: 24 }}>
-        {todos.length} item{todos.length === 1 ? '' : 's'} ·{' '}
-        {todos.filter((t) => !t.done).length} unfinished
+        {todos.length} item{todos.length === 1 ? '' : 's'} · {todos.filter((t) => !t.done).length}{' '}
+        unfinished
       </p>
     </main>
   );

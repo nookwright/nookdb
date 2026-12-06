@@ -42,6 +42,6 @@
     "build:debug": "napi build --platform --js index.js --dts index.d.ts"
   },
   "devDependencies": {
-    "@napi-rs/cli": "^3.6.2"
+    "@napi-rs/cli": "^3.11.1"
   }
 }

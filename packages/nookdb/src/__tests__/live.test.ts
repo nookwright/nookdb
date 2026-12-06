@@ -16,7 +16,7 @@ import { NookError } from '../errors.js';
  */
 function stubNative(initial: unknown[]) {
   let cb: ((env: string) => void) | undefined;
-  const liveCancel = vi.fn<[string], void>();
+  const liveCancel = vi.fn<(a: string) => void>();
   const native: LiveNative = {
     live: vi.fn((_c: string, _f: string, _o: string | undefined, onEmit: (env: string) => void) => {
       cb = onEmit;
@@ -63,7 +63,7 @@ describe('LiveQuery', () => {
   it('an error envelope invokes onError and makes for-await throw; query is terminal', async () => {
     const { native, liveCancel, emit } = stubNative([]);
     const lq = new LiveQuery<unknown>(native, 'u', {});
-    const onError = vi.fn<[NookError], void>();
+    const onError = vi.fn<(a: NookError) => void>();
     lq.subscribe(() => {}, onError);
     emit({ ok: false, error: '[storage] disk gone' });
     await vi.waitFor(() => expect(onError).toHaveBeenCalled());
@@ -153,13 +153,20 @@ describe('LiveQuery', () => {
   });
 
   it('forwards optionsJson to native.live', async () => {
-    const live = vi.fn(() => Promise.resolve({ subscriptionId: 's1', initialJson: '{"ok":true,"value":[]}' }));
+    const live = vi.fn(() =>
+      Promise.resolve({ subscriptionId: 's1', initialJson: '{"ok":true,"value":[]}' }),
+    );
     const liveCancel = vi.fn();
     const native = { live, liveCancel } as unknown as LiveNative;
     const optionsJson = JSON.stringify({ sort: [['n', 'asc']], limit: 3 });
     new LiveQuery(native, 'u', { role: 'user' }, optionsJson);
     await new Promise((r) => setTimeout(r, 0));
-    expect(live).toHaveBeenCalledWith('u', JSON.stringify({ role: 'user' }), optionsJson, expect.any(Function));
+    expect(live).toHaveBeenCalledWith(
+      'u',
+      JSON.stringify({ role: 'user' }),
+      optionsJson,
+      expect.any(Function),
+    );
   });
 });
 
@@ -178,7 +185,7 @@ describe('LiveQuery.ready()', () => {
             delayMs,
           );
         }),
-      liveCancel: vi.fn<[string], void>(),
+      liveCancel: vi.fn<(a: string) => void>(),
     };
   }
 
@@ -200,7 +207,7 @@ describe('LiveQuery.ready()', () => {
   it('rejects with the typed error when registration fails', async () => {
     const native: LiveNative = {
       live: () => Promise.reject(new Error('[schema] unknown collection u')),
-      liveCancel: vi.fn<[string], void>(),
+      liveCancel: vi.fn<(a: string) => void>(),
     };
     const lq = new LiveQuery(native, 'u', {});
     await expect(lq.ready()).rejects.toMatchObject({ name: 'NookSchemaError' });
@@ -230,7 +237,7 @@ describe('LiveQuery ordering and late subscribers', () => {
           resolve = r;
         });
       },
-      liveCancel: vi.fn<[string], void>(),
+      liveCancel: vi.fn<(a: string) => void>(),
     };
     return {
       native,
@@ -267,11 +274,11 @@ describe('LiveQuery ordering and late subscribers', () => {
   it('subscribe() on a failed query reports the error immediately', async () => {
     const native: LiveNative = {
       live: () => Promise.reject(new Error('[schema] unknown collection u')),
-      liveCancel: vi.fn<[string], void>(),
+      liveCancel: vi.fn<(a: string) => void>(),
     };
     const lq = new LiveQuery(native, 'u', {});
     await expect(lq.ready()).rejects.toBeDefined();
-    const onError = vi.fn<[NookError], void>();
+    const onError = vi.fn<(a: NookError) => void>();
     const next = vi.fn();
     const off = lq.subscribe(next, onError);
     expect(onError).toHaveBeenCalledTimes(1);
@@ -285,7 +292,7 @@ describe('LiveQuery iteration after failure', () => {
   it('for-await on a failed query rejects instead of hanging', async () => {
     const native: LiveNative = {
       live: () => Promise.reject(new Error('[storage] gone')),
-      liveCancel: vi.fn<[string], void>(),
+      liveCancel: vi.fn<(a: string) => void>(),
     };
     const lq = new LiveQuery(native, 'u', {});
     await expect(lq.ready()).rejects.toBeDefined();
@@ -303,7 +310,7 @@ describe('LiveQuery registration errors', () => {
     const thrown = new CustomNookError('nope');
     const native: LiveNative = {
       live: () => Promise.reject(thrown),
-      liveCancel: vi.fn<[string], void>(),
+      liveCancel: vi.fn<(a: string) => void>(),
     };
     const lq = new LiveQuery(native, 'u', {});
     await expect(lq.ready()).rejects.toBe(thrown);

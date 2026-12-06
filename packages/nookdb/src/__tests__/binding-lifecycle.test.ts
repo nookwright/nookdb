@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os';
 import { open } from '../index.js';
 import { s, toDescriptor } from '../schema/s.js';
 import { loadBinding } from '../loader.js';
-import { mapNativeError, NookClosedError, NookInvalidArgError, NookSchemaError } from '../errors.js';
+import {
+  mapNativeError,
+  NookClosedError,
+  NookInvalidArgError,
+  NookSchemaError,
+} from '../errors.js';
 import type { NativeDatabase } from '../database.js';
 
 const schema = {

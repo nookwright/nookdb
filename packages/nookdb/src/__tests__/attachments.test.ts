@@ -15,11 +15,7 @@ import {
   type StoredAttachment,
 } from '../index.js';
 import { s, toDescriptor } from '../schema/s.js';
-import {
-  NookConflictError,
-  NookInvalidArgError,
-  NookSchemaError,
-} from '../errors.js';
+import { NookConflictError, NookInvalidArgError, NookSchemaError } from '../errors.js';
 
 const MiB = 1024 * 1024;
 
@@ -231,12 +227,12 @@ describe('putAttachment / getAttachment / removeAttachment', () => {
       await expect(db.notes.putAttachment('ghost', 'photo', bytes(1), png)).rejects.toThrow(
         NookInvalidArgError,
       );
-      await expect(
-        db.notes.putAttachment('n', 'title' as never, bytes(1), png),
-      ).rejects.toThrow(NookSchemaError);
-      await expect(
-        db.notes.putAttachment('n', 'photo', 42 as never, png),
-      ).rejects.toThrow(NookInvalidArgError);
+      await expect(db.notes.putAttachment('n', 'title' as never, bytes(1), png)).rejects.toThrow(
+        NookSchemaError,
+      );
+      await expect(db.notes.putAttachment('n', 'photo', 42 as never, png)).rejects.toThrow(
+        NookInvalidArgError,
+      );
       await expect(db.notes.removeAttachment('ghost', 'photo')).rejects.toThrow(
         NookInvalidArgError,
       );

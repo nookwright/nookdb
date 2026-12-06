@@ -355,7 +355,10 @@ describe('connectNook with a schema that differs from the host', () => {
     const host = new Host(db, hostSchema, new PermissiveAuthorizer());
     const { client, server } = makePortPair();
     // A real MessagePort delivers the messages posted before a close first.
-    const ordered: ServerTransport = { ...server, close: () => queueMicrotask(() => server.close()) };
+    const ordered: ServerTransport = {
+      ...server,
+      close: () => queueMicrotask(() => server.close()),
+    };
     host.acceptClient(ordered, sender);
     try {
       const err = await connectNook({ schema: rendererSchema, transport: client }).catch(

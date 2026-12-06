@@ -22,7 +22,8 @@ export function decodeKeyText(text: string, source: string): Buffer {
   const t = text.trim();
   let key: Buffer | undefined;
   if (HEX_RE.test(t)) key = Buffer.from(t, 'hex');
-  else if (BASE64_RE.test(t)) key = Buffer.from(t, t.includes('-') || t.includes('_') ? 'base64url' : 'base64');
+  else if (BASE64_RE.test(t))
+    key = Buffer.from(t, t.includes('-') || t.includes('_') ? 'base64url' : 'base64');
   if (key?.length !== KEY_BYTES) {
     key?.fill(0);
     throw new NookInvalidArgError(
@@ -82,7 +83,7 @@ export async function loadEncryptionKey(
  * any other error unchanged.
  */
 export function withKeyHint(err: unknown, how: string): unknown {
-  if (err instanceof NookEncryptionError && /is encrypted/.test(err.message)) {
+  if (err instanceof NookEncryptionError && err.message.includes('is encrypted')) {
     return new NookEncryptionError(`${err.message}. ${how}`);
   }
   return err;

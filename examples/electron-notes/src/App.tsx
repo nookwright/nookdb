@@ -43,10 +43,18 @@ export function App({ db }: { db: DB }) {
       <aside style={{ borderRight: '1px solid #ddd', overflow: 'auto' }}>
         <input
           type="search"
-          placeholder="Search notes (try nook* or &quot;exact phrase&quot;)"
+          placeholder='Search notes (try nook* or "exact phrase")'
           value={query}
-          onChange={(e) => { setQuery(e.target.value); }}
-          style={{ width: '100%', boxSizing: 'border-box', padding: '8px 12px', border: 0, borderBottom: '1px solid #ddd' }}
+          onChange={(e) => {
+            setQuery(e.target.value);
+          }}
+          style={{
+            width: '100%',
+            boxSizing: 'border-box',
+            padding: '8px 12px',
+            border: 0,
+            borderBottom: '1px solid #ddd',
+          }}
         />
         <NoteList
           notes={sorted}
@@ -64,7 +72,9 @@ export function App({ db }: { db: DB }) {
           <NoteEditor
             key={selected.id}
             note={selected}
-            onChange={(patch) => { void updateNote(selected, patch); }}
+            onChange={(patch) => {
+              void updateNote(selected, patch);
+            }}
             onDelete={async () => {
               await db.notes.delete({ id: selected.id });
               setSelectedId(null);

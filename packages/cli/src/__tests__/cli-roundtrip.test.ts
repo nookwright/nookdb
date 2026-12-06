@@ -54,13 +54,24 @@ describe('CLI: export → import round trip', () => {
       it(`yields identical documents through ${format} (export ${withSchema ? 'with' : 'without'} --schema)`, async () => {
         const out = join(dir, `users.${format}`);
         const exp = await cli([
-          'export', join(dir, 'src.db'), '--collection', 'users', '--out', out,
+          'export',
+          join(dir, 'src.db'),
+          '--collection',
+          'users',
+          '--out',
+          out,
           ...(withSchema ? ['--schema', USERS_SCHEMA] : []),
         ]);
         expect(exp.code, exp.err).toBe(0);
         const dest = join(dir, 'dest.db');
         const imp = await cli([
-          'import', dest, out, '--collection', 'users', '--schema', USERS_SCHEMA,
+          'import',
+          dest,
+          out,
+          '--collection',
+          'users',
+          '--schema',
+          USERS_SCHEMA,
         ]);
         expect(imp.code, imp.err).toBe(0);
         expect(await withDb(dest, (db) => db.users.find())).toEqual(STORED);

@@ -198,7 +198,8 @@ describe('subscriptions per port', () => {
     try {
       for (const bad of [0, -1, 1.5, Number.NaN]) {
         expect(
-          () => new Host(db, schema, new PermissiveAuthorizer(), undefined, { maxSubscriptions: bad }),
+          () =>
+            new Host(db, schema, new PermissiveAuthorizer(), undefined, { maxSubscriptions: bad }),
         ).toThrow(/maxSubscriptions must be a positive integer/);
       }
     } finally {

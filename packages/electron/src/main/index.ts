@@ -216,7 +216,10 @@ function electronChannelFactory(): () => ElectronChannel {
 export function checkMaxSubscriptions(value: unknown): void {
   if (value === undefined) return;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
-    throw new NookInvalidArgError(`maxSubscriptions must be a positive integer, got ${String(value)}`);
+    throw new NookInvalidArgError(
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- any value, shown as given
+      `maxSubscriptions must be a positive integer, got ${String(value)}`,
+    );
   }
 }
 

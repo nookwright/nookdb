@@ -63,7 +63,9 @@ describe('CLI: import with references', () => {
     ]);
     const r = await cli(importArgs('posts', posts, '--json'));
     expect(r.code).not.toBe(0);
-    const report = JSON.parse(r.out) as { errors: { record: number; field?: string; message: string }[] };
+    const report = JSON.parse(r.out) as {
+      errors: { record: number; field?: string; message: string }[];
+    };
     expect(report.errors).toEqual([
       {
         record: 2,

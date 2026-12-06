@@ -39,7 +39,7 @@
     "@nookdb/binding": "workspace:*"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^1.6.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "valibot": "^1.6.0",
     "zod": "^4.6.7"
   },

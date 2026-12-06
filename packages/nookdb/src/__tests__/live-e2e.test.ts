@@ -7,9 +7,7 @@ import { open, s } from '../index.js';
 describe('reactive E2E', () => {
   it('live() emits initial, tracks insert + delete, then disposes; reopen persists', async () => {
     const schema = {
-      users: s
-        .collection({ id: s.id(), role: s.enum(['admin', 'user'] as const) })
-        .index('role'),
+      users: s.collection({ id: s.id(), role: s.enum(['admin', 'user'] as const) }).index('role'),
     };
     const dir = mkdtempSync(join(tmpdir(), 'nook-live-'));
     const path = join(dir, 'app.db');

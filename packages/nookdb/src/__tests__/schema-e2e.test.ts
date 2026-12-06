@@ -57,7 +57,9 @@ describe('schema API end-to-end', () => {
     // noUncheckedIndexedAccess: listCollection returned ≥1 entry per insert above
     // void cast suppresses no-unsafe-return: JSON.parse returns `any` but the
     // test only cares that no exception is thrown, not the parsed value.
-    expect(() => { void JSON.parse(entries[0]!.value.toString('utf8')); }).not.toThrow();
+    expect(() => {
+      void JSON.parse(entries[0]!.value.toString('utf8'));
+    }).not.toThrow();
     raw.close();
   });
 

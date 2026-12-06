@@ -26,16 +26,22 @@ async function collect(stream: NodeJS.ReadableStream): Promise<string> {
 
 describe('CLI: migrate', () => {
   let dir: string;
-  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'nook-cli-mig-')); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'nook-cli-mig-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('status on fresh DB prints current_version: 0', async () => {
     const dbPath = join(dir, 'app.db');
-    const db = await open(dbPath); db.close();
+    const db = await open(dbPath);
+    db.close();
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(['migrate', 'status', dbPath], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
     const out = await collect(stdout);
     expect(out).toMatch(/current_version:\s*0/);
@@ -44,17 +50,22 @@ describe('CLI: migrate', () => {
 
   it('up --versions 1,2 then status shows current_version: 2', async () => {
     const dbPath = join(dir, 'app.db');
-    const db = await open(dbPath); db.close();
+    const db = await open(dbPath);
+    db.close();
 
     {
-      const stdout = new PassThrough(); const stderr = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
       const code = await run(['migrate', 'up', dbPath, '--versions', '1,2'], { stdout, stderr });
-      stdout.end(); stderr.end();
+      stdout.end();
+      stderr.end();
       expect(code).toBe(0);
     }
-    const stdout = new PassThrough(); const stderr = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
     const code = await run(['migrate', 'status', dbPath], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
     const out = await collect(stdout);
     expect(out).toMatch(/current_version:\s*2/);
@@ -62,26 +73,33 @@ describe('CLI: migrate', () => {
 
   it('up without --versions → exit 2 (usage error)', async () => {
     const dbPath = join(dir, 'app.db');
-    const db = await open(dbPath); db.close();
-    const stdout = new PassThrough(); const stderr = new PassThrough();
+    const db = await open(dbPath);
+    db.close();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
     const code = await run(['migrate', 'up', dbPath], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(2);
   });
 
   it('rejects --versions with non-numeric token (exit 1)', async () => {
     const dbPath = join(dir, 'app.db');
-    const db = await open(dbPath); db.close();
-    const stdout = new PassThrough(); const stderr = new PassThrough();
+    const db = await open(dbPath);
+    db.close();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
     const code = await run(['migrate', 'up', dbPath, '--versions', '1,abc,3'], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(1);
     expect(await collect(stderr)).toMatch(/version|number|invalid/i);
   });
 
   it('run is the new name of up and records --versions', async () => {
     const dbPath = join(dir, 'app.db');
-    const db = await open(dbPath); db.close();
+    const db = await open(dbPath);
+    db.close();
     expect((await cli(['migrate', 'run', dbPath, '--versions', '1,3'])).code).toBe(0);
     const { out } = await cli(['migrate', 'status', dbPath]);
     expect(out).toMatch(/current_version:\s*3/);
@@ -90,9 +108,14 @@ describe('CLI: migrate', () => {
 
   it('status --migrations lists the pending versions of a migrations module', async () => {
     const dbPath = join(dir, 'app.db');
-    const db = await open(dbPath); db.close();
+    const db = await open(dbPath);
+    db.close();
     const { code, out } = await cli([
-      'migrate', 'status', dbPath, '--migrations', join(FIXTURES, 'migrations.mjs'),
+      'migrate',
+      'status',
+      dbPath,
+      '--migrations',
+      join(FIXTURES, 'migrations.mjs'),
     ]);
     expect(code).toBe(0);
     expect(out).toMatch(/applied:\s*\[\]/);
@@ -126,14 +149,26 @@ describe('CLI: migrate', () => {
 
   it('accepts a module whose default export carries schema and migrations', async () => {
     const dbPath = join(dir, 'app.db');
-    const r = await cli(['migrate', 'run', dbPath, '--migrations', join(FIXTURES, 'migrations-default.mjs')]);
+    const r = await cli([
+      'migrate',
+      'run',
+      dbPath,
+      '--migrations',
+      join(FIXTURES, 'migrations-default.mjs'),
+    ]);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/Ran 1 migration\(s\): 1/);
   });
 
   it('a failing migration exits 1 and names the version', async () => {
     const dbPath = join(dir, 'app.db');
-    const r = await cli(['migrate', 'run', dbPath, '--migrations', join(FIXTURES, 'migrations-failing.mjs')]);
+    const r = await cli([
+      'migrate',
+      'run',
+      dbPath,
+      '--migrations',
+      join(FIXTURES, 'migrations-failing.mjs'),
+    ]);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/migration 1 failed: nope/);
   });
@@ -141,7 +176,13 @@ describe('CLI: migrate', () => {
   it('run with both --migrations and --versions is a usage error', async () => {
     const dbPath = join(dir, 'app.db');
     const r = await cli([
-      'migrate', 'run', dbPath, '--versions', '1', '--migrations', join(FIXTURES, 'migrations.mjs'),
+      'migrate',
+      'run',
+      dbPath,
+      '--versions',
+      '1',
+      '--migrations',
+      join(FIXTURES, 'migrations.mjs'),
     ]);
     expect(r.code).toBe(2);
   });

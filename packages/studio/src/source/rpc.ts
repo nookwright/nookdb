@@ -46,6 +46,7 @@ export async function dispatchRpc(
     throw new NookInvalidArgError(`unknown method ${JSON.stringify(method)}`);
   }
   if (!Array.isArray(params)) throw new NookInvalidArgError('params must be an array');
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with apply(source, ...) below
   const fn = source[method] as (...args: unknown[]) => Promise<unknown>;
   return fn.apply(source, params);
 }

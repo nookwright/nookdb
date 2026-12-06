@@ -20,9 +20,7 @@ export interface LiveStore<T, V = T[]> extends Readable<V> {
 
 /** One store or a non-empty array of stores, as accepted by `derived`. */
 export type DependencyStores =
-  | Readable<unknown>
-  | [Readable<unknown>, ...Readable<unknown>[]]
-  | readonly Readable<unknown>[];
+  Readable<unknown> | [Readable<unknown>, ...Readable<unknown>[]] | readonly Readable<unknown>[];
 
 /** The value(s) of `DependencyStores`, as passed to the factory. */
 export type DependencyValues<S> =

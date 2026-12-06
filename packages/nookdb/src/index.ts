@@ -111,6 +111,7 @@ export interface UndoOptions<C extends string = string> {
 function positiveInt(value: unknown, what: string): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- any value, shown as given
     throw new NookInvalidArgError(`${what} must be a positive integer, got ${String(value)}`);
   }
   return value;

@@ -45,13 +45,21 @@ describe('CLI: import', () => {
     const r = await cli(importArgs(src, '--json'));
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out)).toEqual({
-      collection: 'users', format: 'json', mode: 'insert', dryRun: false,
-      imported: 1, inserted: 1, replaced: 0,
+      collection: 'users',
+      format: 'json',
+      mode: 'insert',
+      dryRun: false,
+      imported: 1,
+      inserted: 1,
+      replaced: 0,
     });
   });
 
   it('imports JSON Lines, skipping blank lines', async () => {
-    const src = await file('users.jsonl', `${JSON.stringify(user(1))}\n\n${JSON.stringify(user(2))}\n`);
+    const src = await file(
+      'users.jsonl',
+      `${JSON.stringify(user(1))}\n\n${JSON.stringify(user(2))}\n`,
+    );
     const r = await cli(importArgs(src));
     expect(r.code).toBe(0);
     expect(await users()).toEqual([user(1), user(2)]);
@@ -68,22 +76,37 @@ describe('CLI: import', () => {
     expect(r.code).toBe(0);
     expect(await users()).toEqual([
       {
-        id: 'u1', name: 'Al', email: 'al@example.com', age: 31, score: 2.5, active: true,
-        role: 'admin', joined: '2024-01-01T00:00:00.000Z', nick: null, tags: ['x'], ratings: [1, 2],
+        id: 'u1',
+        name: 'Al',
+        email: 'al@example.com',
+        age: 31,
+        score: 2.5,
+        active: true,
+        role: 'admin',
+        joined: '2024-01-01T00:00:00.000Z',
+        nick: null,
+        tags: ['x'],
+        ratings: [1, 2],
       },
       {
-        id: 'u2', name: 'Bo', email: 'bo@example.com', score: null, active: false, role: 'user',
-        joined: '2024-01-02T00:00:00.000Z', lastSeen: '2024-06-01T00:00:00.000Z', nick: '',
-        tags: [], ratings: [],
+        id: 'u2',
+        name: 'Bo',
+        email: 'bo@example.com',
+        score: null,
+        active: false,
+        role: 'user',
+        joined: '2024-01-02T00:00:00.000Z',
+        lastSeen: '2024-06-01T00:00:00.000Z',
+        nick: '',
+        tags: [],
+        ratings: [],
       },
     ]);
   });
 
   it('accepts columns in any order and fills defaults and generated ids for empty cells', async () => {
     const src = await file('notes.csv', 'done,body,key\n,first,n1\ntrue,second,\n');
-    const r = await cli([
-      'import', dbPath, src, '--collection', 'notes', '--schema', USERS_SCHEMA,
-    ]);
+    const r = await cli(['import', dbPath, src, '--collection', 'notes', '--schema', USERS_SCHEMA]);
     expect(r.code).toBe(0);
     const notes = await withDb(dbPath, (db) => db.notes.find());
     expect(notes).toHaveLength(2);
@@ -135,7 +158,13 @@ describe('CLI: import', () => {
     const src = await file('notes.json', JSON.stringify([{ id: 'n1', title: 'Hi' }]));
     for (const mod of ['migrations.mjs', 'migrations-default.mjs']) {
       const r = await cli([
-        'import', join(dir, `${mod}.db`), src, '--collection', 'notes', '--schema', join(FIXTURES, mod),
+        'import',
+        join(dir, `${mod}.db`),
+        src,
+        '--collection',
+        'notes',
+        '--schema',
+        join(FIXTURES, mod),
       ]);
       expect(r.code, r.err).toBe(0);
       expect(r.out).toBe('imported 1 document into notes\n');
@@ -145,7 +174,13 @@ describe('CLI: import', () => {
   it('fails on a module without a schema export', async () => {
     const src = await file('users.json', '[]');
     const r = await cli([
-      'import', dbPath, src, '--collection', 'users', '--schema', join(FIXTURES, 'no-schema.mjs'),
+      'import',
+      dbPath,
+      src,
+      '--collection',
+      'users',
+      '--schema',
+      join(FIXTURES, 'no-schema.mjs'),
     ]);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/must export `schema`/);
@@ -159,7 +194,11 @@ describe('CLI: import', () => {
 
   it('imports nothing from an empty file or a header-only CSV', async () => {
     for (const [name, content] of [
-      ['a.json', ''], ['b.jsonl', ''], ['c.csv', ''], ['d.csv', `${CSV_HEADER}\r\n`], ['e.json', '[]'],
+      ['a.json', ''],
+      ['b.jsonl', ''],
+      ['c.csv', ''],
+      ['d.csv', `${CSV_HEADER}\r\n`],
+      ['e.json', '[]'],
     ] as const) {
       const r = await cli(importArgs(await file(name, content)));
       expect(r.code, name).toBe(0);
@@ -189,7 +228,10 @@ describe('CLI: import', () => {
     it('names the record, field and reason, and writes nothing', async () => {
       const noName = user(2);
       delete noName.name;
-      const src = await file('users.json', JSON.stringify([user(1), noName, user(3, { age: 'old' })]));
+      const src = await file(
+        'users.json',
+        JSON.stringify([user(1), noName, user(3, { age: 'old' })]),
+      );
       const r = await cli(importArgs(src));
       expect(r.code).toBe(1);
       expect(r.err).toMatch(/nothing was written/);
@@ -209,9 +251,13 @@ describe('CLI: import', () => {
       const r = await cli(importArgs(src));
       expect(r.code).toBe(1);
       expect(r.err).toMatch(/record 2 \(line 4\): field "age": expected a number, got "abc"/);
-      expect(r.err).toMatch(/record 2 \(line 4\): field "active": expected true or false, got "yes"/);
+      expect(r.err).toMatch(
+        /record 2 \(line 4\): field "active": expected true or false, got "yes"/,
+      );
       expect(r.err).toMatch(/record 3 \(line 5\): field "tags": expected a JSON array/);
-      expect(r.err).toMatch(/record 3 \(line 5\): field "role": expected one of "admin", "user", got "boss"/);
+      expect(r.err).toMatch(
+        /record 3 \(line 5\): field "role": expected one of "admin", "user", got "boss"/,
+      );
       expect(await users()).toEqual([]);
     });
 
@@ -271,13 +317,18 @@ describe('CLI: import', () => {
       expect(invalid.err).toMatch(/invalid JSON/);
       const items = await cli(importArgs(await file('c.json', JSON.stringify([user(1), 5]))));
       expect(items.err).toMatch(/record 2: not a JSON object/);
-      const lines = await cli(importArgs(await file('d.jsonl', `${JSON.stringify(user(1))}\n{oops\n`)));
+      const lines = await cli(
+        importArgs(await file('d.jsonl', `${JSON.stringify(user(1))}\n{oops\n`)),
+      );
       expect(lines.err).toMatch(/record 2 \(line 2\): invalid JSON/);
       expect(await users()).toEqual([]);
     });
 
     it('reports duplicate ids with both record numbers', async () => {
-      const src = await file('users.json', JSON.stringify([user(1), user(2), user(3, { id: 'u1' })]));
+      const src = await file(
+        'users.json',
+        JSON.stringify([user(1), user(2), user(3, { id: 'u1' })]),
+      );
       const r = await cli(importArgs(src));
       expect(r.code).toBe(1);
       expect(r.err).toMatch(/record 3: duplicate id "u1" \(also in record 1\)/);
@@ -290,7 +341,9 @@ describe('CLI: import', () => {
       );
       const r = await cli(importArgs(src));
       expect(r.code).toBe(1);
-      expect(r.err).toMatch(/record 2: duplicate value for unique index on "email" \(also in record 1\)/);
+      expect(r.err).toMatch(
+        /record 2: duplicate value for unique index on "email" \(also in record 1\)/,
+      );
     });
 
     it('reports a record whose id already exists in insert mode', async () => {
@@ -326,7 +379,11 @@ describe('CLI: import', () => {
       const r = await cli(importArgs(src, '--json'));
       expect(r.code).toBe(1);
       expect(JSON.parse(r.out)).toEqual({
-        collection: 'users', format: 'json', mode: 'insert', dryRun: false, imported: 0,
+        collection: 'users',
+        format: 'json',
+        mode: 'insert',
+        dryRun: false,
+        imported: 0,
         errors: [{ record: 1, field: 'age', message: 'field "age" must be a number' }],
         truncated: false,
       });
@@ -353,11 +410,17 @@ describe('CLI: import', () => {
       });
       const src = await file(
         'users.json',
-        JSON.stringify([user(1, { email: 'user2@example.com' }), user(2, { email: 'user1@example.com' })]),
+        JSON.stringify([
+          user(1, { email: 'user2@example.com' }),
+          user(2, { email: 'user1@example.com' }),
+        ]),
       );
       const r = await cli(importArgs(src, '--mode', 'upsert'));
       expect(r.code).toBe(0);
-      expect((await users()).map((u) => u.email)).toEqual(['user2@example.com', 'user1@example.com']);
+      expect((await users()).map((u) => u.email)).toEqual([
+        'user2@example.com',
+        'user1@example.com',
+      ]);
     });
 
     it('a record taking the unique value of a document outside the file is refused', async () => {
@@ -365,12 +428,18 @@ describe('CLI: import', () => {
         await db.users.insert(user(1));
         await db.users.insert(user(2));
       });
-      const src = await file('users.json', JSON.stringify([user(1, { email: 'user2@example.com' })]));
+      const src = await file(
+        'users.json',
+        JSON.stringify([user(1, { email: 'user2@example.com' })]),
+      );
       const r = await cli(importArgs(src, '--mode', 'upsert'));
       expect(r.code).toBe(1);
       expect(r.err).toMatch(/record 1/);
       expect(r.err).toMatch(/email/);
-      expect((await users()).map((u) => u.email)).toEqual(['user1@example.com', 'user2@example.com']);
+      expect((await users()).map((u) => u.email)).toEqual([
+        'user1@example.com',
+        'user2@example.com',
+      ]);
     });
 
     it('two records with the same id are refused, naming the second', async () => {
@@ -404,7 +473,9 @@ describe('CLI: import', () => {
   it('imports 10,000 CSV records in one transaction', async () => {
     const lines = [CSV_HEADER];
     for (let i = 0; i < 10_000; i++) {
-      lines.push(`u${i},User ${i},u${i}@example.com,${i % 90},${i / 4},${i % 2 === 0},user,2024-01-01T00:00:00.000Z,,,"[""t""]",[${i}]`);
+      lines.push(
+        `u${i},User ${i},u${i}@example.com,${i % 90},${i / 4},${i % 2 === 0},user,2024-01-01T00:00:00.000Z,,,"[""t""]",[${i}]`,
+      );
     }
     const src = await file('big.csv', lines.join('\n'));
     const started = performance.now();

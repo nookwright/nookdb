@@ -14,8 +14,12 @@ async function collect(stream: NodeJS.ReadableStream): Promise<string> {
 
 describe('CLI: restore', () => {
   let dir: string;
-  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'nook-cli-rs-')); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'nook-cli-rs-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('restores into an existing empty DB (default)', async () => {
     const srcDb = await open(join(dir, 'src.db'));
@@ -29,8 +33,12 @@ describe('CLI: restore', () => {
 
     const stdout = new PassThrough();
     const stderr = new PassThrough();
-    const code = await run(['restore', join(dir, 'snap.nbkp'), join(dir, 'dst.db')], { stdout, stderr });
-    stdout.end(); stderr.end();
+    const code = await run(['restore', join(dir, 'snap.nbkp'), join(dir, 'dst.db')], {
+      stdout,
+      stderr,
+    });
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
 
     const dst2 = await open(join(dir, 'dst.db'));
@@ -51,8 +59,12 @@ describe('CLI: restore', () => {
 
     const stdout = new PassThrough();
     const stderr = new PassThrough();
-    const code = await run(['restore', join(dir, 'snap.nbkp'), join(dir, 'dst.db')], { stdout, stderr });
-    stdout.end(); stderr.end();
+    const code = await run(['restore', join(dir, 'snap.nbkp'), join(dir, 'dst.db')], {
+      stdout,
+      stderr,
+    });
+    stdout.end();
+    stderr.end();
     expect(code).toBe(1);
     expect(await collect(stderr)).toMatch(/conflict|not empty/i);
   });
@@ -73,7 +85,8 @@ describe('CLI: restore', () => {
       ['restore', join(dir, 'snap.nbkp'), join(dir, 'dst.db'), '--allow-overwrite'],
       { stdout, stderr },
     );
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
   });
 
@@ -85,11 +98,12 @@ describe('CLI: restore', () => {
 
     const stdout = new PassThrough();
     const stderr = new PassThrough();
-    const code = await run(
-      ['restore', join(dir, 'snap.nbkp'), join(dir, 'fresh.db'), '--create'],
-      { stdout, stderr },
-    );
-    stdout.end(); stderr.end();
+    const code = await run(['restore', join(dir, 'snap.nbkp'), join(dir, 'fresh.db'), '--create'], {
+      stdout,
+      stderr,
+    });
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
   });
 
@@ -101,11 +115,12 @@ describe('CLI: restore', () => {
 
     const stdout = new PassThrough();
     const stderr = new PassThrough();
-    const code = await run(
-      ['restore', join(dir, 'snap.nbkp'), join(dir, 'absent.db')],
-      { stdout, stderr },
-    );
-    stdout.end(); stderr.end();
+    const code = await run(['restore', join(dir, 'snap.nbkp'), join(dir, 'absent.db')], {
+      stdout,
+      stderr,
+    });
+    stdout.end();
+    stderr.end();
     expect(code).toBe(1);
     expect(await collect(stderr)).toMatch(/not found|missing|create/i);
   });
@@ -120,7 +135,8 @@ describe('CLI: restore', () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const code = await run(['restore', badPath, join(dir, 'dst.db')], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(1);
     expect(await collect(stderr)).toMatch(/corruption|magic|checksum/i);
   });

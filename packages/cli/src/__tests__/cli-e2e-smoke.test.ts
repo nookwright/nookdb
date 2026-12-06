@@ -11,8 +11,12 @@ const BIN = resolve(HERE, '..', '..', 'bin', 'nookdb.mjs');
 
 describe('CLI smoke E2E (real bin via execa)', () => {
   let dir: string;
-  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'nook-smoke-')); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'nook-smoke-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('--version prints something, exit 0', async () => {
     const { stdout, exitCode } = await execa('node', [BIN, '--version']);
@@ -32,7 +36,8 @@ describe('CLI smoke E2E (real bin via execa)', () => {
       expect(r.exitCode).toBe(0);
     }
     const dstPath = join(dir, 'dst.db');
-    const dst = await open(dstPath); dst.close();
+    const dst = await open(dstPath);
+    dst.close();
     {
       const r = await execa('node', [BIN, 'restore', snap, dstPath]);
       expect(r.exitCode).toBe(0);
@@ -45,7 +50,8 @@ describe('CLI smoke E2E (real bin via execa)', () => {
 
   it('migrate status on fresh DB', async () => {
     const dbPath = join(dir, 'fresh.db');
-    const db = await open(dbPath); db.close();
+    const db = await open(dbPath);
+    db.close();
     const { stdout, exitCode } = await execa('node', [BIN, 'migrate', 'status', dbPath]);
     expect(exitCode).toBe(0);
     expect(stdout).toMatch(/current_version:\s*0/);

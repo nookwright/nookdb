@@ -31,7 +31,9 @@ import { connectNook } from '@nookdb/tauri';
 import { s } from 'nookdb/schema';
 
 const db = await connectNook({
-  schema: { todos: s.collection({ id: s.id(), title: s.string(), done: s.boolean().default(false) }) },
+  schema: {
+    todos: s.collection({ id: s.id(), title: s.string(), done: s.boolean().default(false) }),
+  },
 });
 await db.todos.insert({ title: 'Try nookdb' });
 db.todos.live({ done: false }).subscribe((todos) => console.log(todos));
@@ -39,18 +41,22 @@ db.todos.live({ done: false }).subscribe((todos) => console.log(todos));
 
 ## Permissions
 
-| Identifier               | Grants                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------- |
-| `nookdb:default`         | Reads and writes: queries, live queries, writes, transactions, migrations, change log, undo |
-| `nookdb:read-write`      | The same as `default`                                                                       |
-| `nookdb:read-only`       | Connects and reads; every write, transaction, migration run and undo is refused              |
-| `nookdb:backup-restore`  | `db.backup(path)` and `db.restore(path)` (not in `default`)                                 |
-| `nookdb:scope`           | No command; carries the collection scope                                                    |
+| Identifier              | Grants                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `nookdb:default`        | Reads and writes: queries, live queries, writes, transactions, migrations, change log, undo |
+| `nookdb:read-write`     | The same as `default`                                                                       |
+| `nookdb:read-only`      | Connects and reads; every write, transaction, migration run and undo is refused             |
+| `nookdb:backup-restore` | `db.backup(path)` and `db.restore(path)` (not in `default`)                                 |
+| `nookdb:scope`          | No command; carries the collection scope                                                    |
 
 Restrict a window to some collections with scope entries:
 
 ```json
-{ "identifier": "nookdb:scope", "allow": [{ "collection": "todos" }], "deny": [{ "collection": "secrets" }] }
+{
+  "identifier": "nookdb:scope",
+  "allow": [{ "collection": "todos" }],
+  "deny": [{ "collection": "secrets" }]
+}
 ```
 
 A denied collection is always refused; when any `allow` entry exists, only

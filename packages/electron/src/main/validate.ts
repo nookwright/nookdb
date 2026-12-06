@@ -151,7 +151,7 @@ function objectJson(
 
 function optionsJson(env: Record<string, unknown>): QueryOptions | undefined {
   if (env.optionsJson === undefined) return undefined;
-  return objectJson(env, 'optionsJson', 'options') as QueryOptions;
+  return objectJson(env, 'optionsJson', 'options');
 }
 
 const LIVE_KINDS: ReadonlySet<string> = new Set<LiveKind>([
@@ -208,7 +208,7 @@ function searchParts(
   }
   return {
     search,
-    options: Object.keys(rest).length === 0 ? undefined : (rest as QueryOptions),
+    options: Object.keys(rest).length === 0 ? undefined : rest,
   };
 }
 

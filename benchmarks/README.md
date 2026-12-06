@@ -13,15 +13,15 @@ The runner writes `results.json` and prints a Markdown-friendly summary.
 
 ## Cases
 
-| Case | What it measures |
-| --- | --- |
-| `insert` | Single-row insert (one commit each); 100-row batch (`insertMany` / one sqlite transaction) |
-| `find` | Primary id, secondary index equality, full scan |
-| `count` | Count under a filter |
-| `transaction` | Read-modify-write loop of 100 docs: one commit per op, and inside one `db.transaction` |
-| `live` | One insert, then wait for the live query's emission (nookdb only) |
-| `aggregate` | `GROUP BY` count on an indexed field, count + sum + avg per customer (every row), filtered sum per year |
-| `search` | Full-text search, top 20 by BM25: one term, a prefix, a phrase, two terms (vs an FTS5 table with `unicode61 remove_diacritics 2`) |
+| Case          | What it measures                                                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `insert`      | Single-row insert (one commit each); 100-row batch (`insertMany` / one sqlite transaction)                                        |
+| `find`        | Primary id, secondary index equality, full scan                                                                                   |
+| `count`       | Count under a filter                                                                                                              |
+| `transaction` | Read-modify-write loop of 100 docs: one commit per op, and inside one `db.transaction`                                            |
+| `live`        | One insert, then wait for the live query's emission (nookdb only)                                                                 |
+| `aggregate`   | `GROUP BY` count on an indexed field, count + sum + avg per customer (every row), filtered sum per year                           |
+| `search`      | Full-text search, top 20 by BM25: one term, a prefix, a phrase, two terms (vs an FTS5 table with `unicode61 remove_diacritics 2`) |
 
 Each case runs across seed sizes of 1k / 10k / 100k rows.
 

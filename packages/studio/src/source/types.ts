@@ -36,8 +36,7 @@ export interface TablePage {
 
 /** How the table query runs, from `explain` or `explainSearch`. */
 export type ExplainResult =
-  | { kind: 'find'; plan: QueryPlan }
-  | { kind: 'search'; plan: SearchPlan };
+  { kind: 'find'; plan: QueryPlan } | { kind: 'search'; plan: SearchPlan };
 
 /** An aggregation spec (as `collection.aggregate` takes it), plain JSON. */
 export type AggregateSpecJson = Doc;

@@ -3,6 +3,7 @@ import { describe, expectTypeOf, it } from 'vitest';
 import { s } from '../index.js';
 import type { FieldOperators, Filter, QueryPlan } from '../index.js';
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 const schema = {
   users: s.collection({
     id: s.id(),

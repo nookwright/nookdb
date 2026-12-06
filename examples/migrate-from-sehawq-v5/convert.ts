@@ -76,7 +76,9 @@ async function main(): Promise<number> {
     }
     const { collection } = split;
     const slot = (report.perCollection[collection] ??= { imported: 0, skipped: 0, reasons: [] });
-    const coll = (db as unknown as Record<string, { insert(d: unknown): Promise<void> }>)[collection];
+    const coll = (db as unknown as Record<string, { insert(d: unknown): Promise<void> }>)[
+      collection
+    ];
     if (typeof coll?.insert !== 'function') {
       slot.skipped += 1;
       slot.reasons.push(`no collection ${collection} in schema`);
@@ -106,7 +108,9 @@ async function main(): Promise<number> {
   return 0;
 }
 
-main().then((code) => process.exit(code)).catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+main()
+  .then((code) => process.exit(code))
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

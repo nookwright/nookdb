@@ -93,7 +93,12 @@ describe('remoteLiveNative drives the real LiveQuery', () => {
     const t = makeMemoryTransport();
     const d = new RpcDispatcher(t);
     const live = remoteLiveNative(t, d);
-    new LiveQuery<{ id: string }>(live, 'users', {}, JSON.stringify({ sort: { n: 'asc' }, limit: 2 }));
+    new LiveQuery<{ id: string }>(
+      live,
+      'users',
+      {},
+      JSON.stringify({ sort: { n: 'asc' }, limit: 2 }),
+    );
     await waitForEnvelope(t, isSubscribe);
     const sub = t.sent.find(
       (e): e is Extract<Envelope, { type: 'subscribe' }> => e.type === 'subscribe',

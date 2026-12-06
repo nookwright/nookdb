@@ -59,9 +59,7 @@ function makeServer(): MemoryServer {
 const sender: SenderInfo = { frameUrl: null, origin: null, webContentsId: 1 };
 const descriptor = canonicalize(JSON.parse(toDescriptor(schema as never)));
 
-async function withDb<R>(
-  fn: (db: SchemaDatabase<typeof schema>) => Promise<R>,
-): Promise<R> {
+async function withDb<R>(fn: (db: SchemaDatabase<typeof schema>) => Promise<R>): Promise<R> {
   const dir = await mkdtemp(join(tmpdir(), 'seam-'));
   const db = await open(join(dir, 'app.db'), { schema });
   try {

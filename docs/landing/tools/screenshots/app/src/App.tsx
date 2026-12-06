@@ -68,17 +68,34 @@ export function App({ db }: { db: DB }) {
         {todos.map((t) => (
           <li key={t.id} className={t.done ? 'done' : undefined}>
             <label>
-              <input type="checkbox" checked={t.done} onChange={() => { void toggle(t); }} />
+              <input
+                type="checkbox"
+                checked={t.done}
+                onChange={() => {
+                  void toggle(t);
+                }}
+              />
               <i aria-hidden="true" />
               <span>{t.title}</span>
             </label>
-            <button className="del" aria-label={S.del(t.title)} onClick={() => { void remove(t); }}>×</button>
+            <button
+              className="del"
+              aria-label={S.del(t.title)}
+              onClick={() => {
+                void remove(t);
+              }}
+            >
+              ×
+            </button>
           </li>
         ))}
       </ul>
       <footer className="foot">
         <span className="tally">{S.tally(todos.length, left)}</span>
-        <span className="live"><b />{S.live} · app.db</span>
+        <span className="live">
+          <b />
+          {S.live} · app.db
+        </span>
       </footer>
     </main>
   );

@@ -101,7 +101,8 @@ export interface AggregateSpec<TDoc> {
    * `[['sum.total', 'desc'], ['status', 'asc']]`. `null` outputs sort last.
    * Default: group key ascending.
    */
-  sort?: { [K in AggregateSortField<TDoc>]?: 'asc' | 'desc' } | readonly AggregateSortKey<TDoc>[];
+  sort?:
+    Partial<Record<AggregateSortField<TDoc>, 'asc' | 'desc'>> | readonly AggregateSortKey<TDoc>[];
   /** Most rows to return, after sorting. */
   limit?: number;
 }
@@ -116,8 +117,7 @@ type OptionalKeys<T> = {
 
 /** The value a group field takes in a row: its type, `null` when missing. */
 type GroupValue<TDoc, K extends keyof TDoc> =
-  | Exclude<TDoc[K], undefined>
-  | (K extends OptionalKeys<TDoc> ? null : never);
+  Exclude<TDoc[K], undefined> | (K extends OptionalKeys<TDoc> ? null : never);
 
 type Simplify<T> = T extends infer O ? { [K in keyof O]: O[K] } : never;
 
@@ -134,18 +134,20 @@ type CountPart<S> = S extends { count: true }
     : unknown;
 
 /** A `sum` or `avg` output object: one number per field. */
-type NumbersPart<Op extends string, S, V> = S extends { [P in Op]: infer F }
-  ? [Listed<F>] extends [never]
-    ? unknown
-    : { [P in Op]: { [K in Listed<F> & string]: V } }
-  : unknown;
+type NumbersPart<Op extends string, S, V> =
+  S extends Record<Op, infer F>
+    ? [Listed<F>] extends [never]
+      ? unknown
+      : Record<Op, Record<Listed<F> & string, V>>
+    : unknown;
 
 /** A `min` or `max` output object: one value of the field's type per field. */
-type ExtremesPart<Op extends string, TDoc, S> = S extends { [P in Op]: infer F }
-  ? [Listed<F>] extends [never]
-    ? unknown
-    : { [P in Op]: { [K in Listed<F> & keyof TDoc]: NonNullable<TDoc[K]> | null } }
-  : unknown;
+type ExtremesPart<Op extends string, TDoc, S> =
+  S extends Record<Op, infer F>
+    ? [Listed<F>] extends [never]
+      ? unknown
+      : Record<Op, { [K in Listed<F> & keyof TDoc]: NonNullable<TDoc[K]> | null }>
+    : unknown;
 
 /**
  * One result row of the aggregation `S` over documents of type `TDoc`:
@@ -168,7 +170,7 @@ type SpecKey = keyof AggregateSpec<unknown>;
  * Rejects keys an {@link AggregateSpec} does not have (a typo such as
  * `grupBy` would otherwise be ignored by inference).
  */
-export type ExactAggregateSpec<S> = S & { [K in Exclude<keyof S, SpecKey>]: never };
+export type ExactAggregateSpec<S> = S & Record<Exclude<keyof S, SpecKey>, never>;
 
 /**
  * How an aggregation was executed, returned by `explainAggregate()`.

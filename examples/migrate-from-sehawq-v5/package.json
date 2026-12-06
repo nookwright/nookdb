@@ -9,6 +9,6 @@
   },
   "dependencies": {
     "nookdb": "workspace:*",
-    "tsx": "^4.19.0"
+    "tsx": "^4.23.15"
   }
 }

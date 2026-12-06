@@ -253,8 +253,7 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
  * called: a failing write rejects at once and leaves the transaction as it
  * was, so the callback may catch the error and go on.
  */
-export interface TxCollection<TDoc, TRel = Record<never, never>>
-  extends AttachmentMethods<TDoc> {
+export interface TxCollection<TDoc, TRel = Record<never, never>> extends AttachmentMethods<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
   insertMany(docs: readonly Partial<TDoc>[]): Promise<string[]>;
   find<const I extends readonly IncludeKey<TRel>[]>(
@@ -520,7 +519,7 @@ async function runTransaction<TSchema extends SchemaShape, T>(
     // arrive here untyped. So we map only `Error` instances that are NOT already `NookError`,
     // preserving subclass identity for everything else (and propagating user-thrown
     // non-`Error` values unchanged).
-    throw err instanceof NookError ? err : (err instanceof Error ? mapNativeError(err) : err);
+    throw err instanceof NookError ? err : err instanceof Error ? mapNativeError(err) : err;
   } finally {
     inWriteTxnFlags.delete(native);
   }
@@ -719,8 +718,7 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
 ): SchemaDatabase<TSchema> {
   const registered = [...migrationVersions].sort((a, b) => a - b);
   const backend =
-    historyBackend ??
-    nativeHistoryBackend(native as NativeSchemaDatabase & Partial<HistoryNative>);
+    historyBackend ?? nativeHistoryBackend(native as NativeSchemaDatabase & Partial<HistoryNative>);
   const history = makeHistoryMembers<TSchema>(backend);
   const handle: Record<string, unknown> = {
     close(): void {
@@ -804,7 +802,7 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
   };
   defineHistoryMembers(handle, history.members);
   registerCommitWatch(handle, (onCommit) => backend.watch(onCommit));
-  transactionOpeners.set(handle, transactionOpener(native, schema) as TransactionOpener);
+  transactionOpeners.set(handle, transactionOpener(native, schema));
 
   // Checked against the handle's actual members so a newly added db-level
   // method can never be silently overwritten by a collection.
@@ -851,7 +849,7 @@ function makeTxCollection<TDoc>(
   const impl = {
     ...txAttachmentMethods<TDoc>(native, txHandle, collName, builder),
     async insert(doc: Partial<TDoc>): Promise<void> {
-      const filled = applyDefaults(builder, doc as Record<string, unknown>);
+      const filled = applyDefaults(builder, doc);
       try {
         await native.txInsert(txHandle, collName, JSON.stringify(filled));
       } catch (err) {
@@ -930,7 +928,7 @@ function makeTxCollection<TDoc>(
       }
     },
     async upsert(doc: Partial<TDoc>): Promise<UpsertResult> {
-      const filled = applyDefaults(builder, doc as Record<string, unknown>);
+      const filled = applyDefaults(builder, doc);
       try {
         return (await native.txUpsert(txHandle, collName, JSON.stringify(filled))) as UpsertResult;
       } catch (err) {
@@ -985,6 +983,7 @@ type _AssertTrue<T extends true> = T;
 
 // A LIVE `s.*` schema chain — mirrors the `_liveCanonical` pattern in
 // `s.ts`. Module-private const: never exported, never referenced at runtime.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 const _seedSchema = {
   users: _s
     .collection({
@@ -1052,6 +1051,7 @@ type _ReservedNamesCoverMembers = _AssertTrue<
 // `include` MUST add each included relation's document, typed from the
 // target collection (`| null` for an optional or nullable reference), and
 // leave the result untouched without `include`.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 const _refSchema = {
   users: _s.collection({ id: _s.id(), name: _s.string() }),
   posts: _s.collection({
@@ -1061,6 +1061,7 @@ const _refSchema = {
   }),
 };
 type _RefDb = SchemaDatabase<typeof _refSchema>;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 declare const _refDb: _RefDb;
 interface _RefUser {
   id: string;
@@ -1075,7 +1076,13 @@ interface _RefPost {
 type _IncludeTypesRelations = _AssertTrue<
   _Equals<
     Awaited<ReturnType<typeof _refDb.posts.find<readonly ['author', 'editor']>>>,
-    { id: string; authorId: string; editorId: string | null; author: _RefUser; editor: _RefUser | null }[]
+    {
+      id: string;
+      authorId: string;
+      editorId: string | null;
+      author: _RefUser;
+      editor: _RefUser | null;
+    }[]
   >
 >;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars

@@ -6,7 +6,11 @@ import { s, toDescriptor } from '../schema/s.js';
 const schema = {
   notes: s.collection({
     id: s.id(),
-    title: s.string().min(1).max(10).regex(/^[a-zA-Z ]+$/),
+    title: s
+      .string()
+      .min(1)
+      .max(10)
+      .regex(/^[a-zA-Z ]+$/),
   }),
 };
 
@@ -63,9 +67,7 @@ describe('s.string() chain methods', () => {
       fields: RawFieldShape[];
     }
     const desc = JSON.parse(toDescriptor(schema)) as Record<string, RawCollectionShape>;
-    const titleField = desc.notes?.fields.find(
-      (f) => f.name === 'title',
-    );
+    const titleField = desc.notes?.fields.find((f) => f.name === 'title');
     expect(titleField).toMatchObject({
       name: 'title',
       type: 'string',

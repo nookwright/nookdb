@@ -11,7 +11,7 @@ function fieldsOf(coll: Parameters<typeof toDescriptor>[0][string]): unknown[] {
 }
 
 function docOf<C extends { readonly $type: unknown }>(_c: C): C['$type'] {
-  return undefined as never;
+  return undefined;
 }
 
 /** Output type as stored: dates as strings, optional keys without `| undefined`. */

@@ -108,7 +108,7 @@ describe('user-defined migrations', () => {
           {
             version: 1,
             // `legacy` is not part of the v2 document type, hence the cast.
-            up: async (tx) => tx.users.update({}, { $unset: { legacy: true } } as never),
+            up: async (tx) => tx.users.update({}, { $unset: { legacy: true } }),
           },
         ],
       });
@@ -250,7 +250,7 @@ describe('user-defined migrations', () => {
     try {
       const err: unknown = await open(path, {
         schema,
-        migrations: migrations as readonly Migration<Schema>[],
+        migrations: migrations,
       }).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(NookMigrationError);
       expect((err as Error).message).toMatch(message);

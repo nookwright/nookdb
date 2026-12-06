@@ -91,7 +91,15 @@ describe('CLI: collections with timestamps', () => {
       ]),
     );
     const r = await cli([
-      'import', src, file, '--collection', 'posts', '--schema', SCHEMA, '--mode', 'upsert',
+      'import',
+      src,
+      file,
+      '--collection',
+      'posts',
+      '--schema',
+      SCHEMA,
+      '--mode',
+      'upsert',
     ]);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toBe('imported 3 documents into posts (1 inserted, 2 replaced)\n');

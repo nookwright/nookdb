@@ -194,12 +194,11 @@ type ElementOf<A> = A extends readonly (infer E)[] ? E : never;
  */
 export interface UpdateOperators<T> {
   $set?: Partial<T>;
-  $unset?: { [K in OptionalKeysOf<T>]?: true };
-  $inc?: { [K in KeysMatching<T, number>]?: number };
+  $unset?: Partial<Record<OptionalKeysOf<T>, true>>;
+  $inc?: Partial<Record<KeysMatching<T, number>, number>>;
   $push?: {
     [K in KeysMatching<T, readonly unknown[]>]?:
-      | ElementOf<NonNullable<T[K]>>
-      | { $each: ElementOf<NonNullable<T[K]>>[] };
+      ElementOf<NonNullable<T[K]>> | { $each: ElementOf<NonNullable<T[K]>>[] };
   };
   $pull?: { [K in KeysMatching<T, readonly unknown[]>]?: ElementOf<NonNullable<T[K]>> };
 }
@@ -217,8 +216,8 @@ export type UpdatePatch<T> = {
  * or a plain patch ({@link UpdatePatch}), never both in one object.
  */
 export type UpdateOps<T> =
-  | (UpdateOperators<T> & { [K in Exclude<keyof T, UpdateOperator>]?: never })
-  | (UpdatePatch<T> & { [K in UpdateOperator]?: never });
+  | (UpdateOperators<T> & Partial<Record<Exclude<keyof T, UpdateOperator>, never>>)
+  | (UpdatePatch<T> & Partial<Record<UpdateOperator, never>>);
 
 /** What `upsert` did: inserted a new document or replaced an existing one. */
 export type UpsertResult = 'inserted' | 'replaced';
@@ -352,7 +351,10 @@ export interface CollectionBuilderLike<TDoc> {
   /** Compile-time inferred document type (`DocOf<TFields>`). */
   readonly $type: TDoc;
   /** Runtime field-builder map (consumed by `applyDefaults`). */
-  readonly _fields: Record<string, { readonly _state: { readonly type: string; readonly defaultVal?: unknown } }>;
+  readonly _fields: Record<
+    string,
+    { readonly _state: { readonly type: string; readonly defaultVal?: unknown } }
+  >;
 }
 
 /**
@@ -378,8 +380,10 @@ export type InsertDoc<TDoc> = Partial<TDoc>;
  * type `include` adds for each; it is empty for a collection without
  * references.
  */
-export interface Collection<TDoc, TRel = Record<never, never>>
-  extends CollectionAttachmentMethods<TDoc> {
+export interface Collection<
+  TDoc,
+  TRel = Record<never, never>,
+> extends CollectionAttachmentMethods<TDoc> {
   /**
    * Validates (server-side) and stores one document, after filling the
    * `s.id()` field (UUID v7) and any `.default(...)` fields client-side.
@@ -587,9 +591,7 @@ export function prepareBatch(
   const idField = idFieldOf(builder);
   const filled = (docs as readonly unknown[]).map((d, i) => {
     if (typeof d !== 'object' || d === null || Array.isArray(d)) {
-      throw withDocumentIndex(
-        new NookInvalidArgError(`document ${String(i)}: expected an object`),
-      );
+      throw withDocumentIndex(new NookInvalidArgError(`document ${String(i)}: expected an object`));
     }
     return applyDefaults(builder, d as Record<string, unknown>);
   });
@@ -614,7 +616,7 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
     ...attachmentMethods<TDoc>(native, collName, builder),
 
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
-      const filled = applyDefaults(builder, doc as Record<string, unknown>);
+      const filled = applyDefaults(builder, doc);
       try {
         await native.insert(collName, JSON.stringify(filled));
       } catch (err) {
@@ -726,7 +728,7 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
     },
 
     async upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult> {
-      const filled = applyDefaults(builder, doc as Record<string, unknown>);
+      const filled = applyDefaults(builder, doc);
       try {
         return (await native.upsert(collName, JSON.stringify(filled))) as UpsertResult;
       } catch (err) {
@@ -849,6 +851,7 @@ type AssertTrue<T extends true> = T;
 // generics is caught at `tsc --noEmit` time. `_dxProbe` is intentionally
 // unused at runtime: module-private, unreferenced, never exported — a
 // tree-shaker drops it with zero behavior impact.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
 declare const _dxProbe: {
   users: ReturnType<
     typeof makeCollection<{

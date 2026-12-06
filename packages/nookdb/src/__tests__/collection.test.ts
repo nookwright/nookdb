@@ -13,19 +13,19 @@ import { LiveQuery } from '../live.js';
  */
 function makeNativeStub() {
   return {
-    insert: vi.fn<[string, string], Promise<void>>().mockResolvedValue(undefined),
-    find: vi.fn<[string, string], Promise<string>>().mockResolvedValue('[]'),
-    findOne: vi.fn<[string, string], Promise<string | null>>().mockResolvedValue(null),
-    count: vi.fn<[string, string], Promise<number>>().mockResolvedValue(0),
-    deleteMany: vi.fn<[string, string], Promise<number>>().mockResolvedValue(0),
-    close: vi.fn<[], void>(),
+    insert: vi.fn<(a: string, b: string) => Promise<void>>().mockResolvedValue(undefined),
+    find: vi.fn<(a: string, b: string) => Promise<string>>().mockResolvedValue('[]'),
+    findOne: vi.fn<(a: string, b: string) => Promise<string | null>>().mockResolvedValue(null),
+    count: vi.fn<(a: string, b: string) => Promise<number>>().mockResolvedValue(0),
+    deleteMany: vi.fn<(a: string, b: string) => Promise<number>>().mockResolvedValue(0),
+    close: vi.fn<() => void>(),
     live: vi.fn((_c: string, _f: string, _onEmit: (env: string) => void) =>
       Promise.resolve({
         subscriptionId: 's1',
         initialJson: JSON.stringify({ ok: true, value: [] }),
       }),
     ),
-    liveCancel: vi.fn<[string], void>(),
+    liveCancel: vi.fn<(a: string) => void>(),
   };
 }
 

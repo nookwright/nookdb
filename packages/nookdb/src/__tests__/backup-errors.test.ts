@@ -6,8 +6,12 @@ import { open, s, NookCorruptionError, NookStorageError } from '../index.js';
 
 describe('backup/restore error mapping', () => {
   let dir: string;
-  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'nook-bkerr-')); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'nook-bkerr-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('throws NookCorruptionError on invalid backup magic', async () => {
     const bad = join(dir, 'bad.nbkp');

@@ -4,50 +4,52 @@
  * Anything beyond accent stays in Starlight's default theme to avoid
  * regressing docs readability. */
 
-:root, :root[data-theme='dark'] {
-  --sl-color-accent:      #F2EFEA;
-  --sl-color-accent-high: #FFFFFF;
-  --sl-color-accent-low:  rgba(242, 239, 234, 0.12);
-  --sl-color-text-accent: #F2EFEA;
+:root,
+:root[data-theme='dark'] {
+  --sl-color-accent: #f2efea;
+  --sl-color-accent-high: #ffffff;
+  --sl-color-accent-low: rgba(242, 239, 234, 0.12);
+  --sl-color-text-accent: #f2efea;
 }
 
 /* Bridge the docs background tone with the landing's warm near-black. */
 :root[data-theme='dark'] {
-  --sl-color-bg: #0B0A09;
+  --sl-color-bg: #0b0a09;
 }
 
 /* ── Tokens for components embedded in docs pages (ArchitectureDiagramInline
  *    on the architecture overview). Kept minimal: only what those
  *    components actually reach for. */
-:root, :root[data-theme='dark'] {
+:root,
+:root[data-theme='dark'] {
   /* Surfaces */
-  --bg-elevated:        #1F1F24;
-  --bg-code:            #0E0E12;
+  --bg-elevated: #1f1f24;
+  --bg-code: #0e0e12;
 
   /* Text */
-  --text-primary:       #F2EFEA;
-  --text-secondary:     rgba(242, 239, 234, 0.65);
-  --text-muted:         #8E8A82;
+  --text-primary: #f2efea;
+  --text-secondary: rgba(242, 239, 234, 0.65);
+  --text-muted: #8e8a82;
 
   /* Accent (monochrome cream) + mint flow accent */
-  --accent:             #F2EFEA;
-  --accent-hover:       #FFFFFF;
-  --accent-subtle:      rgba(242, 239, 234, 0.12);
-  --mint:               #A8C97F;
+  --accent: #f2efea;
+  --accent-hover: #ffffff;
+  --accent-subtle: rgba(242, 239, 234, 0.12);
+  --mint: #a8c97f;
 
   /* Borders + lamp glow */
-  --border-default:     rgba(255, 255, 255, 0.13);
-  --lamp-glow-color:    #F2EFEA;
+  --border-default: rgba(255, 255, 255, 0.13);
+  --lamp-glow-color: #f2efea;
 
   /* Type + motion */
-  --font-mono:          'Geist Mono', ui-monospace, 'Cascadia Mono', monospace;
-  --motion-dur:         320ms;
-  --dur-fast:           150ms;
-  --ease-out:           cubic-bezier(0.16, 1, 0.3, 1);
+  --font-mono: 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace;
+  --motion-dur: 320ms;
+  --dur-fast: 150ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Radii */
-  --r-sm:               4px;
-  --s-4:                16px;
-  --s-6:                24px;
-  --s-8:                32px;
+  --r-sm: 4px;
+  --s-4: 16px;
+  --s-6: 24px;
+  --s-8: 32px;
 }

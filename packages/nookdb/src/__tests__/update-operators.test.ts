@@ -35,23 +35,51 @@ async function withDb(
 describe('update operators', () => {
   it('applies $set, $unset, $inc, $push and $pull to every match', async () => {
     await withDb(async (db) => {
-      await db.users.insert({ id: 'a', email: 'a@x', role: 'user', age: 1, tags: ['t', 'u'], nick: null });
+      await db.users.insert({
+        id: 'a',
+        email: 'a@x',
+        role: 'user',
+        age: 1,
+        tags: ['t', 'u'],
+        nick: null,
+      });
       await db.users.insert({ id: 'b', email: 'b@x', role: 'user', nick: 'bee' });
       await db.users.insert({ id: 'c', email: 'c@x', role: 'admin', nick: null });
 
       expect(
         await db.users.update({ role: 'user' }, { $inc: { age: 5 }, $push: { tags: 'new' } }),
       ).toBe(2);
-      expect(await db.users.update({ id: 'a' }, { $pull: { tags: 't' }, $unset: { age: true } })).toBe(1);
-      expect(await db.users.update({ id: 'b' }, { $set: { nick: null }, $push: { tags: { $each: ['p', 'q'] } } })).toBe(1);
+      expect(
+        await db.users.update({ id: 'a' }, { $pull: { tags: 't' }, $unset: { age: true } }),
+      ).toBe(1);
+      expect(
+        await db.users.update(
+          { id: 'b' },
+          { $set: { nick: null }, $push: { tags: { $each: ['p', 'q'] } } },
+        ),
+      ).toBe(1);
 
       expect(await db.users.findOne({ id: 'a' })).toEqual({
-        id: 'a', email: 'a@x', role: 'user', tags: ['u', 'new'], nick: null,
+        id: 'a',
+        email: 'a@x',
+        role: 'user',
+        tags: ['u', 'new'],
+        nick: null,
       });
       expect(await db.users.findOne({ id: 'b' })).toEqual({
-        id: 'b', email: 'b@x', role: 'user', age: 5, tags: ['new', 'p', 'q'], nick: null,
+        id: 'b',
+        email: 'b@x',
+        role: 'user',
+        age: 5,
+        tags: ['new', 'p', 'q'],
+        nick: null,
       });
-      expect(await db.users.findOne({ id: 'c' })).toEqual({ id: 'c', email: 'c@x', role: 'admin', nick: null });
+      expect(await db.users.findOne({ id: 'c' })).toEqual({
+        id: 'c',
+        email: 'c@x',
+        role: 'admin',
+        nick: null,
+      });
     });
   });
 
@@ -59,7 +87,12 @@ describe('update operators', () => {
     await withDb(async (db) => {
       await db.users.insert({ id: 'a', email: 'a@x', role: 'user', age: 3, nick: null });
       expect(await db.users.update({ id: 'a' }, { role: 'admin', age: undefined })).toBe(1);
-      expect(await db.users.findOne({ id: 'a' })).toEqual({ id: 'a', email: 'a@x', role: 'admin', nick: null });
+      expect(await db.users.findOne({ id: 'a' })).toEqual({
+        id: 'a',
+        email: 'a@x',
+        role: 'admin',
+        nick: null,
+      });
     });
   });
 
@@ -88,7 +121,9 @@ describe('update operators', () => {
       await expect(db.users.update({ role: 'user' }, { email: 'same@x' })).rejects.toBeInstanceOf(
         NookConflictError,
       );
-      await expect(db.users.update({ id: 'a' }, { id: 'zzz' })).rejects.toBeInstanceOf(NookSchemaError);
+      await expect(db.users.update({ id: 'a' }, { id: 'zzz' })).rejects.toBeInstanceOf(
+        NookSchemaError,
+      );
       expect(await db.users.find()).toEqual(before);
     });
   });
@@ -142,8 +177,9 @@ describe('update operators', () => {
     expectTypeOf<{ $set: { role: 'admin' }; age: number }>().not.toMatchTypeOf<UpdateOps<User>>();
     expectTypeOf<{ email: undefined }>().not.toMatchTypeOf<UpdateOps<User>>();
 
-    expectTypeOf<Awaited<ReturnType<typeof open<typeof schema>>>['users']['upsert']>()
-      .returns.resolves.toEqualTypeOf<UpsertResult>();
+    expectTypeOf<
+      Awaited<ReturnType<typeof open<typeof schema>>>['users']['upsert']
+    >().returns.resolves.toEqualTypeOf<UpsertResult>();
   });
 });
 
@@ -160,10 +196,12 @@ describe('serializeUpdate', () => {
 describe('upsert', () => {
   it('inserts when the id is new and replaces the whole document otherwise', async () => {
     await withDb(async (db) => {
-      expect(await db.users.upsert({ id: 'a', email: 'a@x', role: 'user', age: 1, nick: null })).toBe(
-        'inserted',
+      expect(
+        await db.users.upsert({ id: 'a', email: 'a@x', role: 'user', age: 1, nick: null }),
+      ).toBe('inserted');
+      expect(await db.users.upsert({ id: 'a', email: 'b@x', role: 'admin', nick: 'n' })).toBe(
+        'replaced',
       );
-      expect(await db.users.upsert({ id: 'a', email: 'b@x', role: 'admin', nick: 'n' })).toBe('replaced');
       expect(await db.users.find()).toEqual([{ id: 'a', email: 'b@x', role: 'admin', nick: 'n' }]);
       expect(await db.users.find({ email: 'a@x' })).toEqual([]);
       // Without an id, a fresh one is generated: always an insert.
@@ -176,12 +214,12 @@ describe('upsert', () => {
     await withDb(async (db) => {
       await db.users.insert({ id: 'a', email: 'a@x', role: 'user', nick: null });
       await db.users.insert({ id: 'b', email: 'b@x', role: 'user', nick: null });
-      await expect(db.users.upsert({ id: 'a', email: 'nope', role: 'user', nick: null })).rejects.toBeInstanceOf(
-        NookSchemaError,
-      );
-      await expect(db.users.upsert({ id: 'a', email: 'b@x', role: 'user', nick: null })).rejects.toBeInstanceOf(
-        NookConflictError,
-      );
+      await expect(
+        db.users.upsert({ id: 'a', email: 'nope', role: 'user', nick: null }),
+      ).rejects.toBeInstanceOf(NookSchemaError);
+      await expect(
+        db.users.upsert({ id: 'a', email: 'b@x', role: 'user', nick: null }),
+      ).rejects.toBeInstanceOf(NookConflictError);
       expect((await db.users.findOne({ id: 'a' }))?.email).toBe('a@x');
     });
   });
@@ -193,7 +231,13 @@ describe('update and upsert inside a transaction', () => {
       const result = await db.transaction(async (tx) => {
         await tx.users.insert({ id: 'a', email: 'a@x', role: 'user', age: 1, nick: null });
         const updated = await tx.users.update({ role: 'user' }, { $inc: { age: 1 } });
-        const upserted = await tx.users.upsert({ id: 'a', email: 'a@x', role: 'admin', age: 9, nick: null });
+        const upserted = await tx.users.upsert({
+          id: 'a',
+          email: 'a@x',
+          role: 'admin',
+          age: 9,
+          nick: null,
+        });
         const fresh = await tx.users.upsert({ id: 'b', email: 'b@x', role: 'user', nick: null });
         const seen = await tx.users.findOne({ id: 'a' });
         return { updated, upserted, fresh, seen };
@@ -216,7 +260,9 @@ describe('update and upsert inside a transaction', () => {
           throw new Error('abort');
         }),
       ).rejects.toThrow('abort');
-      expect(await db.users.find()).toEqual([{ id: 'a', email: 'a@x', role: 'user', age: 1, nick: null }]);
+      expect(await db.users.find()).toEqual([
+        { id: 'a', email: 'a@x', role: 'user', age: 1, nick: null },
+      ]);
     });
   });
 

@@ -40,7 +40,11 @@ describe('query options serialization', () => {
     const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.findOne({}, { sort: { n: 'asc' } });
     await c.count({}, { limit: 10 });
-    expect(native.findOne).toHaveBeenCalledWith('u', '{}', JSON.stringify({ sort: [['n', 'asc']] }));
+    expect(native.findOne).toHaveBeenCalledWith(
+      'u',
+      '{}',
+      JSON.stringify({ sort: [['n', 'asc']] }),
+    );
     expect(native.count).toHaveBeenCalledWith('u', '{}', JSON.stringify({ limit: 10 }));
   });
 
@@ -61,11 +65,24 @@ describe('query options serialization', () => {
   it('array sort form preserves priority order verbatim', async () => {
     const native = stubNative();
     const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
-    await c.find({}, { sort: [['status', 'asc'], ['updatedAt', 'desc']] });
+    await c.find(
+      {},
+      {
+        sort: [
+          ['status', 'asc'],
+          ['updatedAt', 'desc'],
+        ],
+      },
+    );
     expect(native.find).toHaveBeenCalledWith(
       'u',
       '{}',
-      JSON.stringify({ sort: [['status', 'asc'], ['updatedAt', 'desc']] }),
+      JSON.stringify({
+        sort: [
+          ['status', 'asc'],
+          ['updatedAt', 'desc'],
+        ],
+      }),
     );
   });
 
@@ -73,11 +90,24 @@ describe('query options serialization', () => {
     const native = stubNative();
     const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     // Object form would let JS hoist "2" ahead of "rank"; the array form must not.
-    await c.find({}, { sort: [['rank', 'asc'], ['2', 'desc']] });
+    await c.find(
+      {},
+      {
+        sort: [
+          ['rank', 'asc'],
+          ['2', 'desc'],
+        ],
+      },
+    );
     expect(native.find).toHaveBeenCalledWith(
       'u',
       '{}',
-      JSON.stringify({ sort: [['rank', 'asc'], ['2', 'desc']] }),
+      JSON.stringify({
+        sort: [
+          ['rank', 'asc'],
+          ['2', 'desc'],
+        ],
+      }),
     );
   });
 
@@ -94,6 +124,10 @@ describe('query options serialization', () => {
     const native = stubNative();
     const c = makeCollection<{ id: string; n: number }>(native, 'u', builder);
     await c.find({}, { sort: { '2024': 'asc' } });
-    expect(native.find).toHaveBeenCalledWith('u', '{}', JSON.stringify({ sort: [['2024', 'asc']] }));
+    expect(native.find).toHaveBeenCalledWith(
+      'u',
+      '{}',
+      JSON.stringify({ sort: [['2024', 'asc']] }),
+    );
   });
 });

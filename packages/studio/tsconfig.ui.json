@@ -10,7 +10,9 @@
     "declaration": false,
     "declarationMap": false,
     "sourceMap": false,
-    "types": []
+    "types": [],
+    // Vite bundles the CSS and font imports in main.tsx; TypeScript has no types for them.
+    "noUncheckedSideEffectImports": false
   },
   "include": ["src/ui/**/*", "src/source/**/*.ts", "src/electron/preload.ts"],
   "exclude": ["src/**/__tests__/**", "dist", "node_modules"]

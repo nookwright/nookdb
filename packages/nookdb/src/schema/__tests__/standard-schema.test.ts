@@ -211,10 +211,12 @@ describe('field ~standard', () => {
     expectTypeOf<
       StandardSchemaV1.InferOutput<ReturnType<typeof s.string>>
     >().toEqualTypeOf<string>();
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
     const f = s.number().nullable().optional();
     expectTypeOf<StandardSchemaV1.InferOutput<typeof f>>().toEqualTypeOf<
       number | null | undefined
     >();
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
     const e = s.enum(['a', 'b']);
     expectTypeOf<StandardSchemaV1.InferOutput<typeof e>>().toEqualTypeOf<'a' | 'b'>();
   });

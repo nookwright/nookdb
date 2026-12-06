@@ -24,12 +24,15 @@ type ParsedDescriptor = Record<string, DescriptorCollection>;
 describe('s.* DSL', () => {
   it('builds a JSON descriptor for a collection', () => {
     const schema = {
-      users: s.collection({
-        id: s.id(),
-        email: s.string().email(),
-        role: s.enum(['admin', 'user']),
-        age: s.number().int().min(0).optional(),
-      }).uniqueIndex('email').index('role'),
+      users: s
+        .collection({
+          id: s.id(),
+          email: s.string().email(),
+          role: s.enum(['admin', 'user']),
+          age: s.number().int().min(0).optional(),
+        })
+        .uniqueIndex('email')
+        .index('role'),
     };
     const d = JSON.parse(toDescriptor(schema)) as ParsedDescriptor;
     expect(d['users']?.idField).toBe('id');
@@ -75,6 +78,7 @@ describe('s.* DSL', () => {
     expectTypeOf<User>().not.toEqualTypeOf<Record<string, unknown>>();
 
     // `.nullable()` ⇒ value type `T | null`; `.optional()` ⇒ optional key.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in type assertions
     const nullableSchema = {
       notes: s.collection({
         id: s.id(),
@@ -90,8 +94,6 @@ describe('s.* DSL', () => {
     }>();
 
     // Runtime assertion so the test is not type-only at runtime.
-    expect(JSON.parse(toDescriptor(schema)) as Record<string, unknown>).toHaveProperty(
-      'users',
-    );
+    expect(JSON.parse(toDescriptor(schema)) as Record<string, unknown>).toHaveProperty('users');
   });
 });

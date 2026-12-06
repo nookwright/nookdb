@@ -98,7 +98,7 @@ impl std::fmt::Debug for EncryptionKey {
 
 /// Fills `buf` from the OS CSPRNG.
 pub fn fill_random(buf: &mut [u8]) -> Result<(), NookError> {
-    getrandom::getrandom(buf).map_err(|e| NookError::Encryption {
+    getrandom::fill(buf).map_err(|e| NookError::Encryption {
         msg: format!("the operating system's random number generator failed: {e}"),
     })
 }

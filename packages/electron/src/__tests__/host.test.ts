@@ -207,9 +207,7 @@ describe('Host — subscription lifecycle', () => {
         filterJson: JSON.stringify({ role: 'admin' }),
       });
       await waitForResponse(t, 's1');
-      const ack = t.sent.find(
-        (e) => e.type === 'response' && (e as { id: string }).id === 's1',
-      );
+      const ack = t.sent.find((e) => e.type === 'response' && (e as { id: string }).id === 's1');
       expect(ack).toBeDefined();
       expect((ack as { ok: boolean }).ok).toBe(true);
 

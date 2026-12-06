@@ -72,7 +72,7 @@ function adoptPort(port: PortMainLike): { port: ElectronMessagePortMain; drop: (
   const adapter = {
     on(event: 'message' | 'close', listener: ((e: { data: unknown }) => void) | (() => void)) {
       if (event === 'close') closeListeners.push(listener as () => void);
-      else port.on('message', listener as (e: { data: unknown }) => void);
+      else port.on('message', listener);
       return adapter;
     },
     postMessage: (value: unknown) => {
@@ -84,7 +84,7 @@ function adoptPort(port: PortMainLike): { port: ElectronMessagePortMain; drop: (
     close: () => {
       port.close();
     },
-  } as ElectronMessagePortMain;
+  };
   const drop = (): void => {
     if (closed) return;
     try {

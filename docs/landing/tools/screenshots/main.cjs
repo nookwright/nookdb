@@ -12,30 +12,48 @@ const PRELOAD = process.env.NOOK_PRELOAD || path.join(EX, 'dist-electron', 'prel
 
 async function main() {
   await app.whenReady();
-  const { openHost, allowCollections } = await import(pathToFileURL(path.join(REPO, 'packages', 'electron', 'dist', 'main', 'index.js')).href);
-  const { s } = await import(pathToFileURL(path.join(REPO, 'packages', 'nookdb', 'dist', 'index.js')).href);
+  const { openHost, allowCollections } = await import(
+    pathToFileURL(path.join(REPO, 'packages', 'electron', 'dist', 'main', 'index.js')).href
+  );
+  const { s } = await import(
+    pathToFileURL(path.join(REPO, 'packages', 'nookdb', 'dist', 'index.js')).href
+  );
   const schema = {
-    todos: s.collection({
-      id: s.id(),
-      title: s.string(),
-      done: s.boolean().default(false),
-      createdAt: s.date().default(() => new Date()),
-    }).index('done'),
+    todos: s
+      .collection({
+        id: s.id(),
+        title: s.string(),
+        done: s.boolean().default(false),
+        createdAt: s.date().default(() => new Date()),
+      })
+      .index('done'),
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'nook-shot-'));
-  const host = await openHost(path.join(dir, 'app.db'), { schema, authorizer: allowCollections(['todos']) });
+  const host = await openHost(path.join(dir, 'app.db'), {
+    schema,
+    authorizer: allowCollections(['todos']),
+  });
 
   async function open(x) {
     const win = new BrowserWindow({
-      width: 1136, height: Number(process.env.NOOK_H || 700), x: 20, y: 20, useContentSize: true,
+      width: 1136,
+      height: Number(process.env.NOOK_H || 700),
+      x: 20,
+      y: 20,
+      useContentSize: true,
       webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false },
     });
     host.attach(win);
     win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(2));
-    await win.loadFile(process.env.NOOK_INDEX, { query: { lang: process.env.NOOK_LANG || 'en', w: String(x) } });
+    await win.loadFile(process.env.NOOK_INDEX, {
+      query: { lang: process.env.NOOK_LANG || 'en', w: String(x) },
+    });
   }
   await open(1);
   await open(2);
 }
-main().catch((e) => { console.error('MAIN FAILED', e); app.exit(1); });
+main().catch((e) => {
+  console.error('MAIN FAILED', e);
+  app.exit(1);
+});
 app.on('window-all-closed', () => app.quit());

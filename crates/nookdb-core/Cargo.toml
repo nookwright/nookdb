@@ -16,7 +16,7 @@ name = "nookdb_core"
 path = "src/lib.rs"
 
 [dependencies]
-thiserror = "1"
+thiserror = "2"
 crc32fast = "1"
 redb = "2"
 regex = { version = "1", default-features = false, features = ["std", "perf-dfa", "unicode-perl"] }
@@ -37,7 +37,7 @@ polyval = { version = "0.6", default-features = false, features = ["zeroize"] }
 hmac = "0.12"
 hkdf = "0.12"
 zeroize = "1"
-getrandom = "0.2"
+getrandom = "0.4"
 # Full-text search tokenizer: UAX #29 word boundaries, and NFKD to fold accents.
 unicode-segmentation = "1"
 unicode-normalization = "0.1"
@@ -52,7 +52,7 @@ fuzzing = ["dep:arbitrary"]
 [dev-dependencies]
 tempfile = "3"
 proptest = "1"
-serial_test = "3"
+serial_test = "4"
 # Self-reference so the test targets build the library with its fuzz harnesses.
 nookdb-core = { path = ".", features = ["fuzzing"] }
 

@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-| Version | Supported                                   |
-| ------- | ------------------------------------------- |
-| 2.x     | Yes (current): all security fixes            |
+| Version | Supported                                          |
+| ------- | -------------------------------------------------- |
+| 2.x     | Yes (current): all security fixes                  |
 | 1.x     | Critical fixes only, best effort, until 2027-06-30 |
-| < 1.0   | No (pre-release; please upgrade)            |
+| < 1.0   | No (pre-release; please upgrade)                   |
 
 ## Reporting a vulnerability
 
@@ -33,7 +33,7 @@ Out of scope:
 
 ## Threat model
 
-nookdb is an embedded database. Everything below assumes the process that opens the database (the Electron main or utility process, the Tauri core, a Node script) is trusted. What nookdb defends against is untrusted *input* reaching it.
+nookdb is an embedded database. Everything below assumes the process that opens the database (the Electron main or utility process, the Tauri core, a Node script) is trusted. What nookdb defends against is untrusted _input_ reaching it.
 
 ### Renderer and webview bridges (`@nookdb/electron`, `@nookdb/tauri`)
 
@@ -52,7 +52,7 @@ What the authorizer does **not** do:
 
 ### Files (`.db`, `.nbkp` backups, imports)
 
-A database or backup file may come from an attacker (a shared file, a restored backup, a download). Opening, verifying or restoring a hostile file must fail with `NookCorruptionError` (or another typed error), not crash the process or allocate without bound. Restoring an *unencrypted* backup writes whatever it contains: only encrypted backups are authenticated.
+A database or backup file may come from an attacker (a shared file, a restored backup, a download). Opening, verifying or restoring a hostile file must fail with `NookCorruptionError` (or another typed error), not crash the process or allocate without bound. Restoring an _unencrypted_ backup writes whatever it contains: only encrypted backups are authenticated.
 
 ### Encryption at rest
 

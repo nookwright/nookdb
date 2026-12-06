@@ -1,26 +1,34 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import sitemap from '@astrojs/sitemap';
 
 // One build serves the whole site. The landing page is plain HTML in public/
 // (index.html, tr/index.html, site.css, site.js, img/, llms.txt; see
 // landing/README.md) and is copied to / and /tr/ as it is. Starlight renders the
 // docs at /quick-start/ and below, and its site title links back to / .
+const site = 'https://nookdb.pages.dev';
+
 export default defineConfig({
-  site: 'https://nookdb.pages.dev',
+  site,
   integrations: [
+    // Starlight adds a sitemap of its own pages unless one is configured here.
+    // This one also lists the static landing pages in public/, which Astro
+    // copies as they are and so never sees as routes.
+    sitemap({ customPages: [`${site}/`, `${site}/tr/`] }),
     starlight({
       title: 'nookdb',
       description: 'Schema-first, reactive, local-first database for Electron and Tauri apps.',
       logo: { src: './src/assets/logo.png' },
       head: [
-        { tag: 'meta', attrs: { property: 'og:image', content: 'https://nookdb.pages.dev/img/og.png' } },
+        {
+          tag: 'meta',
+          attrs: { property: 'og:image', content: 'https://nookdb.pages.dev/img/og.png' },
+        },
         { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
         { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
       ],
-      social: {
-        github: 'https://github.com/nookwright/nookdb',
-      },
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/nookwright/nookdb' }],
       sidebar: [
         {
           label: 'Start',
@@ -42,9 +50,7 @@ export default defineConfig({
         },
         {
           label: 'Querying',
-          items: [
-            { label: 'Queries, updates, transactions', link: '/guides/queries/' },
-          ],
+          items: [{ label: 'Queries, updates, transactions', link: '/guides/queries/' }],
         },
         {
           label: 'Reactivity',

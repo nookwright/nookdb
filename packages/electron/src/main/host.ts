@@ -145,8 +145,8 @@ function deleteCascades(schema: SchemaShape): Map<string, string[]> {
   for (const [collection, builder] of Object.entries(schema)) {
     const fields = (builder as { _fields?: Record<string, unknown> })._fields ?? {};
     for (const field of Object.values(fields)) {
-      const ref = (field as { _state?: { ref?: { collection: string; onDelete?: string } } })
-        ._state?.ref;
+      const ref = (field as { _state?: { ref?: { collection: string; onDelete?: string } } })._state
+        ?.ref;
       if (ref === undefined) continue;
       const onDelete = ref.onDelete ?? 'restrict';
       if (onDelete === 'restrict') continue;
@@ -259,7 +259,10 @@ interface CollectionHandle {
   ): Promise<unknown>;
   openAttachmentStream(id: string, field: string): Promise<AttachmentStreamHandle | null>;
   /** Inside a transaction only (transaction collections have no stream). */
-  getAttachment(id: string, field: string): Promise<{ meta: AttachmentMetaLike; data: Uint8Array } | null>;
+  getAttachment(
+    id: string,
+    field: string,
+  ): Promise<{ meta: AttachmentMetaLike; data: Uint8Array } | null>;
   removeAttachment(id: string, field: string): Promise<boolean>;
 }
 
@@ -376,7 +379,7 @@ export class Host<TSchema extends SchemaShape> {
       helloSeen: false,
       closed: false,
       unwatchHistory: undefined,
-      txs: new PortTransactions(this.#db as never, this.#txLimits),
+      txs: new PortTransactions(this.#db, this.#txLimits),
       uploads: new Map(),
     };
     this.#ports.add(state);
@@ -552,11 +555,7 @@ export class Host<TSchema extends SchemaShape> {
    * @throws {NookInvalidArgError} for a collection the schema does not declare.
    * @throws {NookTransactionError} when `txId` is not open on this port.
    */
-  #collectionFor(
-    state: PortState,
-    collection: string,
-    txId: string | undefined,
-  ): CollectionHandle {
+  #collectionFor(state: PortState, collection: string, txId: string | undefined): CollectionHandle {
     const coll = this.#getCollection(collection);
     if (txId === undefined) return coll;
     return state.txs.collection(txId, collection) as CollectionHandle;
@@ -567,9 +566,10 @@ export class Host<TSchema extends SchemaShape> {
     const builder = this.#schema[collection] as
       | { _fields: Record<string, { _state: { type: string; maxSize?: number } } | undefined> }
       | undefined;
-    const st = builder !== undefined && Object.hasOwn(builder._fields, field)
-      ? builder._fields[field]?._state
-      : undefined;
+    const st =
+      builder !== undefined && Object.hasOwn(builder._fields, field)
+        ? builder._fields[field]?._state
+        : undefined;
     if (st?.type !== 'attachment') {
       throw new NookInvalidArgError(
         `collection ${JSON.stringify(collection)} has no attachment field ${JSON.stringify(field)}`,
@@ -650,7 +650,9 @@ export class Host<TSchema extends SchemaShape> {
     state.uploads.delete(uploadId);
     try {
       if (upload === undefined) {
-        throw new NookInvalidArgError(`no attachment upload ${JSON.stringify(uploadId)} in progress`);
+        throw new NookInvalidArgError(
+          `no attachment upload ${JSON.stringify(uploadId)} in progress`,
+        );
       }
       if (upload.error !== undefined) throw new NookInvalidArgError(upload.error);
       if (upload.received !== upload.size) {
@@ -773,7 +775,10 @@ export class Host<TSchema extends SchemaShape> {
           if (state.closed) return;
           const end = Math.min(at + DOWNLOAD_CHUNK, data.byteLength);
           // An exact copy: `data` may be a view into a larger buffer.
-          const part = data.buffer.slice(data.byteOffset + at, data.byteOffset + end) as ArrayBuffer;
+          const part = data.buffer.slice(
+            data.byteOffset + at,
+            data.byteOffset + end,
+          ) as ArrayBuffer;
           state.transport.postMessage({ type: 'attachment-data', id: req.id, data: part });
         }
       }
@@ -870,7 +875,7 @@ export class Host<TSchema extends SchemaShape> {
         return db.changeLog.read({
           since: read?.since ?? 0,
           limit: read?.limit ?? 100,
-          collections: collections as (keyof TSchema & string)[],
+          collections: collections,
         });
       case 'undo':
       case 'redo':

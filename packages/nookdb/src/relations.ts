@@ -45,9 +45,7 @@ export type RelationsOf<TSchema, K extends keyof TSchema> = TSchema[K] extends {
  * when the relation is named like its field). `TDoc` itself when nothing is
  * included.
  */
-export type WithIncluded<TDoc, TRel, I extends readonly PropertyKey[]> = [I[number]] extends [
-  never,
-]
+export type WithIncluded<TDoc, TRel, I extends readonly PropertyKey[]> = [I[number]] extends [never]
   ? TDoc
   : Simplify<Omit<TDoc, I[number]> & { [K in I[number] & keyof TRel]: TRel[K] }>;
 

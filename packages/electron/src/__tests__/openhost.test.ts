@@ -33,7 +33,7 @@ class FakePort implements ElectronMessagePortMain {
   on(event: 'message', listener: (e: { data: unknown }) => void): this;
   on(event: 'close', listener: () => void): this;
   on(event: 'message' | 'close', listener: ((e: { data: unknown }) => void) | (() => void)): this {
-    if (event === 'message') this.#onMessage = listener as (e: { data: unknown }) => void;
+    if (event === 'message') this.#onMessage = listener;
     else this.#onClose = listener as () => void;
     return this;
   }

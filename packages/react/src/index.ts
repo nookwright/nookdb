@@ -31,10 +31,7 @@ function sameDeps(a: DependencyList, b: DependencyList): boolean {
  * catch it. The error belongs to the deps it happened under: once the deps
  * change, the hook stops throwing it and follows the new query.
  */
-export function useLive<T, V = T[]>(
-  factory: () => LiveQuery<T, V>,
-  deps: DependencyList = [],
-): V {
+export function useLive<T, V = T[]>(factory: () => LiveQuery<T, V>, deps: DependencyList = []): V {
   // The query itself is created in the effect; the first render only needs
   // its placeholder, which `livePlaceholder` reads without registering.
   const [snapshot, setSnapshot] = useState<V>(() => livePlaceholder(factory));

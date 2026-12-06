@@ -48,9 +48,10 @@ describe('CLI descriptions name every command', () => {
     [
       'the CLI guide front matter and intro',
       (): string =>
-        readFileSync(join(pkgDir, '..', '..', 'docs/src/content/docs/guides/cli.mdx'), 'utf8').split(
-          '## ',
-        )[0] ?? '',
+        readFileSync(
+          join(pkgDir, '..', '..', 'docs/src/content/docs/guides/cli.mdx'),
+          'utf8',
+        ).split('## ')[0] ?? '',
     ],
   ])('%s', (_where, text) => {
     const t = text();

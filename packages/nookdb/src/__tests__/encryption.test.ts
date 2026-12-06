@@ -49,10 +49,9 @@ describe('encryption at rest', () => {
     await db.notes.insert({ id: 'n1', title: 'hello world', body: MARKER, tag: 'x', at: 2 });
     await db.notes.insert({ id: 'n2', title: 'other', body: 'b', tag: 'y', at: 1 });
     expect(await db.notes.find({ tag: 'x' })).toHaveLength(1);
-    expect((await db.notes.find({ at: { $gte: 1 } }, { sort: { at: 'asc' } })).map((n) => n.id)).toEqual([
-      'n2',
-      'n1',
-    ]);
+    expect(
+      (await db.notes.find({ at: { $gte: 1 } }, { sort: { at: 'asc' } })).map((n) => n.id),
+    ).toEqual(['n2', 'n1']);
     expect((await db.notes.search('hello')).map((h) => h.doc.id)).toEqual(['n1']);
     db.close();
 
@@ -135,10 +134,17 @@ describe('encryption at rest', () => {
 
   it('range queries on an encrypted field still return the right documents', async () => {
     const db = await open(':memory:', { schema, encryption: { key: randomBytes(32) } });
-    for (const [id, tag] of [['a', 'apple'], ['b', 'banana'], ['c', 'avocado']] as const) {
+    for (const [id, tag] of [
+      ['a', 'apple'],
+      ['b', 'banana'],
+      ['c', 'avocado'],
+    ] as const) {
       await db.notes.insert({ id, title: id, body: id, tag, at: 0 });
     }
-    expect((await db.notes.find({ tag: { $startsWith: 'a' } })).map((n) => n.id)).toEqual(['a', 'c']);
+    expect((await db.notes.find({ tag: { $startsWith: 'a' } })).map((n) => n.id)).toEqual([
+      'a',
+      'c',
+    ]);
     expect((await db.notes.explain({ tag: 'apple' })).kind).toBe('eq');
     db.close();
   });

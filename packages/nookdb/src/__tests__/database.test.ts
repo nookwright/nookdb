@@ -2,12 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  open,
-  Database,
-  NookClosedError,
-  NookInvalidArgError,
-} from '../index.js';
+import { open, Database, NookClosedError, NookInvalidArgError } from '../index.js';
 
 describe('Database (bytes API end-to-end)', () => {
   let dir: string;
@@ -143,9 +138,9 @@ describe('Database (bytes API end-to-end)', () => {
   it('collection name with null byte throws NookInvalidArgError', async () => {
     const db = await open(':memory:');
     try {
-      await expect(
-        db.put('bad\0name', Buffer.from('k'), Buffer.from('v')),
-      ).rejects.toBeInstanceOf(NookInvalidArgError);
+      await expect(db.put('bad\0name', Buffer.from('k'), Buffer.from('v'))).rejects.toBeInstanceOf(
+        NookInvalidArgError,
+      );
     } finally {
       db.close();
     }

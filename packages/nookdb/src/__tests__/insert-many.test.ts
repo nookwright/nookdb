@@ -129,7 +129,10 @@ describe('tx.collection.insertMany', () => {
     await db.transaction(async (tx) => {
       await tx.users.insert({ id: 'a', email: 'a@x.io' });
       const err: unknown = await tx.users
-        .insertMany([{ id: 'b', email: 'b@x.io' }, { id: 'a', email: 'c@x.io' }])
+        .insertMany([
+          { id: 'b', email: 'b@x.io' },
+          { id: 'a', email: 'c@x.io' },
+        ])
         .catch((e: unknown) => e);
       expect(err).toBeInstanceOf(NookConflictError);
       expect((err as NookError).index).toBe(1);

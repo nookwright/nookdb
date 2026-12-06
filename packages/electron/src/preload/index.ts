@@ -36,6 +36,7 @@ function ipcFromRequire(): IpcRendererLike | undefined {
   if (typeof require !== 'function') return undefined;
   let mod: unknown;
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- a sandboxed preload has require() but no import
     mod = require('electron');
   } catch {
     return undefined;
@@ -48,7 +49,7 @@ export function exposeNookBridge(ipcRenderer?: IpcRendererLike, win: PortWindow 
   const ipc = ipcRenderer ?? ipcFromRequire();
   if (ipc === undefined) {
     throw new Error(
-      "[invalid_arg] exposeNookBridge: ipcRenderer is not available. Call it from an Electron preload as exposeNookBridge(ipcRenderer), passing the ipcRenderer of the electron module",
+      '[invalid_arg] exposeNookBridge: ipcRenderer is not available. Call it from an Electron preload as exposeNookBridge(ipcRenderer), passing the ipcRenderer of the electron module',
     );
   }
 

@@ -9,13 +9,11 @@ import {
   toDescriptor,
   type Collection,
   type Database,
-  type Filter,
   type QueryOptions,
   type SchemaDatabase,
   type SchemaShape,
   type SortKey,
   type TxCollection,
-  type UpdateOps,
 } from 'nookdb';
 import { MAX_RESULTS_LIMIT } from './args.js';
 import { isLockedError, toolError, toolJson, type ToolResult } from './errors.js';
@@ -146,8 +144,8 @@ function typedBackend(db: SchemaDatabase<SchemaShape>, schema: SchemaShape): Bac
     collectionNames: () => Promise.resolve(Object.keys(schema).sort()),
     countAll: (name) => coll(name).count(),
     find: (name, { filter, sort, limit, offset }) =>
-      coll(name).find(filter as Filter<unknown>, { sort, limit, offset }),
-    count: (name, filter) => coll(name).count(filter as Filter<unknown>),
+      coll(name).find(filter, { sort, limit, offset }),
+    count: (name, filter) => coll(name).count(filter),
     close: () => db.close(),
   };
 }
@@ -582,7 +580,7 @@ function registerTypedTools(
         const options: QueryOptions = { sort: toSortKeys(sort) };
         if (limit !== undefined) options.limit = limit;
         if (offset !== undefined) options.offset = offset;
-        const plan = await coll(collection).explain((filter ?? {}) as Filter<unknown>, options);
+        const plan = await coll(collection).explain(filter ?? {}, options);
         return { collection, plan };
       }),
   );
@@ -723,10 +721,7 @@ function registerTypedTools(
             'refusing to update every document without a filter; pass a filter, or all: true to update the whole collection',
           );
         }
-        const matched = await coll(collection).update(
-          (filter ?? {}) as Filter<unknown>,
-          update as UpdateOps<unknown>,
-        );
+        const matched = await coll(collection).update(filter ?? {}, update);
         return { collection, matched };
       }),
   );
@@ -749,7 +744,7 @@ function registerTypedTools(
             'refusing to delete every document without a filter; pass a filter, or all: true to empty the whole collection',
           );
         }
-        const deleted = await coll(collection).delete((filter ?? {}) as Filter<unknown>);
+        const deleted = await coll(collection).delete(filter ?? {});
         return { collection, deleted };
       }),
   );

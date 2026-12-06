@@ -434,6 +434,7 @@ class Importer {
         const t = tx as unknown as Record<string, TxColl>;
         await this.stage(t, records);
         await this.collection(t).count();
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- sentinel that rolls the probe back
         throw PROBE_ROLLBACK;
       });
     } catch (err) {

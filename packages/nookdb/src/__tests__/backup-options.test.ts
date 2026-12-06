@@ -6,8 +6,12 @@ import { open, s, NookConflictError } from '../index.js';
 
 describe('RestoreOptions defaults and flags', () => {
   let dir: string;
-  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'nook-bkopts-')); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'nook-bkopts-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('throws NookConflictError when target DB is non-empty and allowOverwrite is false (default)', async () => {
     const schema = { users: s.collection({ id: s.id(), email: s.string().email() }) };
@@ -35,7 +39,7 @@ describe('RestoreOptions defaults and flags', () => {
     await dbB.restore(join(dir, 'snap.nbkp'), { allowOverwrite: true });
 
     const all = await dbB.users.find();
-    expect(all.map(u => u.id).sort()).toEqual(['a']);
+    expect(all.map((u) => u.id).sort()).toEqual(['a']);
     dbB.close();
   });
 });

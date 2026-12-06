@@ -146,9 +146,17 @@ describe('CLI: encryption keys', () => {
   it('imports into an encrypted database', async () => {
     const file = join(dir, 'in.json');
     await writeFile(file, JSON.stringify([user(2)]));
-    const r = await cli(
-      ['import', dbPath, file, '--collection', 'users', '--schema', USERS_SCHEMA, '--key-file', keyFile],
-    );
+    const r = await cli([
+      'import',
+      dbPath,
+      file,
+      '--collection',
+      'users',
+      '--schema',
+      USERS_SCHEMA,
+      '--key-file',
+      keyFile,
+    ]);
     expect(r.code, r.err).toBe(0);
     const out = await cli(['inspect', dbPath, '--key-file', keyFile]);
     expect(out.out).toMatch(/users\s+2 entries/);

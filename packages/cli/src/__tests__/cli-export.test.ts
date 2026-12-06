@@ -31,7 +31,17 @@ describe('CLI: export', () => {
     const docs = JSON.parse(r.out) as Doc[];
     expect(docs).toEqual([user(1), user(2, { lastSeen: '2024-05-01T10:00:00.000Z' })]);
     expect(Object.keys(docs[0] ?? {})).toEqual([
-      'id', 'name', 'email', 'age', 'score', 'active', 'role', 'joined', 'nick', 'tags', 'ratings',
+      'id',
+      'name',
+      'email',
+      'age',
+      'score',
+      'active',
+      'role',
+      'joined',
+      'nick',
+      'tags',
+      'ratings',
     ]);
     expect(r.out).toMatch(/^\[\n {2}\{\n {4}"id": "u1",/);
   });
@@ -46,7 +56,14 @@ describe('CLI: export', () => {
   it('writes one compact document per line with --format jsonl', async () => {
     await seed([user(1), user(2)]);
     const r = await cli([
-      'export', dbPath, '--collection', 'users', '--schema', USERS_SCHEMA, '--format', 'jsonl',
+      'export',
+      dbPath,
+      '--collection',
+      'users',
+      '--schema',
+      USERS_SCHEMA,
+      '--format',
+      'jsonl',
     ]);
     expect(r.code).toBe(0);
     const lines = r.out.split('\n');
@@ -56,22 +73,54 @@ describe('CLI: export', () => {
 
   it('writes CSV with a header in schema order and typed cells', async () => {
     await seed([
-      user(1, { name: 'Smith, "Al"', nick: '', tags: ['x,y', 'q"'], lastSeen: '2024-02-02T00:00:00.000Z' }),
+      user(1, {
+        name: 'Smith, "Al"',
+        nick: '',
+        tags: ['x,y', 'q"'],
+        lastSeen: '2024-02-02T00:00:00.000Z',
+      }),
       user(2, { name: 'two\nlines', age: undefined, score: null }),
     ]);
     const r = await cli([
-      'export', dbPath, '--collection', 'users', '--schema', USERS_SCHEMA, '--format', 'csv',
+      'export',
+      dbPath,
+      '--collection',
+      'users',
+      '--schema',
+      USERS_SCHEMA,
+      '--format',
+      'csv',
     ]);
     expect(r.code).toBe(0);
     const rows = parseCsv(r.out);
     expect(rows[0]?.cells.map((c) => c.value)).toEqual([
-      'id', 'name', 'email', 'age', 'score', 'active', 'role', 'joined', 'lastSeen', 'nick',
-      'tags', 'ratings',
+      'id',
+      'name',
+      'email',
+      'age',
+      'score',
+      'active',
+      'role',
+      'joined',
+      'lastSeen',
+      'nick',
+      'tags',
+      'ratings',
     ]);
     const first = rows[1]?.cells ?? [];
     expect(first.map((c) => c.value)).toEqual([
-      'u1', 'Smith, "Al"', 'user1@example.com', '21', '1.5', 'false', 'user',
-      '2024-01-02T00:00:00.000Z', '2024-02-02T00:00:00.000Z', '', '["x,y","q\\""]', '[1,1.5]',
+      'u1',
+      'Smith, "Al"',
+      'user1@example.com',
+      '21',
+      '1.5',
+      'false',
+      'user',
+      '2024-01-02T00:00:00.000Z',
+      '2024-02-02T00:00:00.000Z',
+      '',
+      '["x,y","q\\""]',
+      '[1,1.5]',
     ]);
     // An empty string is quoted; a null or missing value is an empty unquoted cell.
     expect(first[9]).toEqual({ value: '', quoted: true });
@@ -87,7 +136,14 @@ describe('CLI: export', () => {
     await seed([user(1), user(2), user(3)]);
     const out = join(dir, 'users.csv');
     const r = await cli([
-      'export', dbPath, '--collection', 'users', '--schema', USERS_SCHEMA, '--out', out,
+      'export',
+      dbPath,
+      '--collection',
+      'users',
+      '--schema',
+      USERS_SCHEMA,
+      '--out',
+      out,
     ]);
     expect(r.code).toBe(0);
     expect(r.out).toBe(`exported 3 documents from users to ${out}\n`);
@@ -98,19 +154,36 @@ describe('CLI: export', () => {
     await seed([user(1)]);
     const out = join(dir, 'users.jsonl');
     const r = await cli([
-      'export', dbPath, '--collection', 'users', '--schema', USERS_SCHEMA, '--out', out, '--json',
+      'export',
+      dbPath,
+      '--collection',
+      'users',
+      '--schema',
+      USERS_SCHEMA,
+      '--out',
+      out,
+      '--json',
     ]);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out)).toEqual({
-      collection: 'users', format: 'jsonl', out, exported: 1,
+      collection: 'users',
+      format: 'jsonl',
+      out,
+      exported: 1,
     });
   });
 
   it('applies --filter', async () => {
     await seed([user(1), user(2), user(3), user(4)]);
     const r = await cli([
-      'export', dbPath, '--collection', 'users', '--schema', USERS_SCHEMA,
-      '--filter', '{"active":true,"age":{"$gte":24}}',
+      'export',
+      dbPath,
+      '--collection',
+      'users',
+      '--schema',
+      USERS_SCHEMA,
+      '--filter',
+      '{"active":true,"age":{"$gte":24}}',
     ]);
     expect(r.code).toBe(0);
     expect((JSON.parse(r.out) as Doc[]).map((d) => d.id)).toEqual(['u4']);
@@ -119,7 +192,14 @@ describe('CLI: export', () => {
   it('rejects a --filter that is not a JSON object', async () => {
     await seed([user(1)]);
     const r = await cli([
-      'export', dbPath, '--collection', 'users', '--schema', USERS_SCHEMA, '--filter', '{nope',
+      'export',
+      dbPath,
+      '--collection',
+      'users',
+      '--schema',
+      USERS_SCHEMA,
+      '--filter',
+      '{nope',
     ]);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/--filter.*JSON/);

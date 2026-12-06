@@ -28,7 +28,11 @@ host.attach(win); // once per window; reloads get a fresh port on their own
 
 ```ts
 const { port1, port2 } = new MessageChannelMain();
-host.connectPort(port1, { frameUrl: win.webContents.getURL(), origin: null, webContentsId: win.webContents.id });
+host.connectPort(port1, {
+  frameUrl: win.webContents.getURL(),
+  origin: null,
+  webContentsId: win.webContents.id,
+});
 win.webContents.postMessage('nook:port', null, [port2]);
 ```
 

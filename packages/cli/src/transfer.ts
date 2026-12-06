@@ -43,8 +43,7 @@ interface FieldStateView {
 interface CollectionView {
   readonly _fields: Record<string, { readonly _state: FieldStateView }>;
   readonly _indexes?: readonly (
-    | { field: string; unique: boolean }
-    | { fields: string[]; unique: boolean }
+    { field: string; unique: boolean } | { fields: string[]; unique: boolean }
   )[];
   /** Set by `.timestamps()`: the fields the database fills in. */
   readonly _timestamps?: { createdAt: string | null; updatedAt: string | null };

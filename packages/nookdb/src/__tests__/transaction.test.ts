@@ -8,11 +8,13 @@ import { s } from '../schema/s.js';
 import { NookConflictError, NookTransactionError } from '../errors.js';
 
 const schema = {
-  users: s.collection({
-    id: s.id(),
-    email: s.string().email(),
-    age: s.number().int().min(0).optional(),
-  }).uniqueIndex('email'),
+  users: s
+    .collection({
+      id: s.id(),
+      email: s.string().email(),
+      age: s.number().int().min(0).optional(),
+    })
+    .uniqueIndex('email'),
 };
 
 // Returns both the .db file path AND the parent tmp dir, so cleanup uses
@@ -245,7 +247,10 @@ describe('db.transaction', () => {
         const t0 = performance.now();
         await db.transaction(async (tx) => {
           for (let i = 0; i < n; i++) {
-            await tx.users.insert({ id: `${prefix}${String(i)}`, email: `${prefix}${String(i)}@b.c` });
+            await tx.users.insert({
+              id: `${prefix}${String(i)}`,
+              email: `${prefix}${String(i)}@b.c`,
+            });
           }
           for (let i = 0; i < n; i++) {
             await tx.users.update({ id: `${prefix}${String(i)}` }, { age: i });

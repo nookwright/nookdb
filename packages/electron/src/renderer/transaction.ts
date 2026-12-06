@@ -11,12 +11,7 @@
  */
 
 import { NookTransactionError } from 'nookdb/schema';
-import type {
-  RelationsOf,
-  SchemaShape,
-  TransactionOptions,
-  TxCollection,
-} from 'nookdb/schema';
+import type { RelationsOf, SchemaShape, TransactionOptions, TxCollection } from 'nookdb/schema';
 import type { RpcDispatcher } from '../shared/rpc.js';
 import type { RemoteAttachmentMethods } from './proxy.js';
 import { mapBridgeError } from '../shared/errors.js';

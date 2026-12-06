@@ -56,7 +56,7 @@ function fieldBuilder(raw: RawField): AnyBuilder {
       const options: Record<string, string> = {};
       if (raw.ref.onDelete !== undefined) options.onDelete = raw.ref.onDelete;
       if (raw.ref.as !== undefined) options.as = raw.ref.as;
-      b = s.ref(raw.ref.collection, options as never);
+      b = s.ref(raw.ref.collection, options);
       break;
     }
     case 'attachment':

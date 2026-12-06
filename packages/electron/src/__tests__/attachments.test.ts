@@ -165,7 +165,13 @@ describe('attachments over the bridge', () => {
       expect(put).toEqual({
         collection: 'notes',
         kind: 'putAttachment',
-        attachment: { docId: 'n', field: 'photo', size: data.length, mime: 'image/png', name: 'big.png' },
+        attachment: {
+          docId: 'n',
+          field: 'photo',
+          size: data.length,
+          mime: 'image/png',
+          name: 'big.png',
+        },
       });
       const get = seen.find((o) => o.kind === 'getAttachment');
       expect(get?.attachment).toEqual({
@@ -355,7 +361,13 @@ describe('attachments inside a renderer transaction', () => {
   });
 
   it('validates the txId of attachment envelopes', () => {
-    const get = { type: 'attachment-get', id: 'g', collection: 'notes', docId: 'n', field: 'photo' };
+    const get = {
+      type: 'attachment-get',
+      id: 'g',
+      collection: 'notes',
+      docId: 'n',
+      field: 'photo',
+    };
     expect(parseRequest({ ...get, txId: 't1' })).toMatchObject({
       kind: 'attachment-get',
       txId: 't1',
@@ -409,7 +421,11 @@ describe('host upload checks', () => {
     };
     const { toDescriptor } = await import('nookdb');
     const { canonicalize } = await import('../shared/canonical.js');
-    post({ type: 'hello', clientId: 'c', descriptor: canonicalize(JSON.parse(toDescriptor(schema))) });
+    post({
+      type: 'hello',
+      clientId: 'c',
+      descriptor: canonicalize(JSON.parse(toDescriptor(schema))),
+    });
     await vi.waitFor(() => expect(inbox.some((e) => e.type === 'hello-ack')).toBe(true));
     return {
       post,

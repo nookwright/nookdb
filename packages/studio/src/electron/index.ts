@@ -95,7 +95,7 @@ function loadElectron(): ElectronModule {
   if (e?.BrowserWindow === undefined || e.ipcMain === undefined || e.app === undefined) {
     throw new Error('[invalid_arg] openStudio: call it from the Electron main process');
   }
-  return e as ElectronModule;
+  return e;
 }
 
 function registerIpc(ipcMain: IpcMain): void {

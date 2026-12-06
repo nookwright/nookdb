@@ -35,11 +35,7 @@ export type AttachmentField<TDoc> = {
  * Streams are read into memory, up to the size limit, before the write.
  */
 export type AttachmentData =
-  | Uint8Array
-  | ArrayBuffer
-  | Blob
-  | ReadableStream<Uint8Array>
-  | AsyncIterable<Uint8Array | string>;
+  Uint8Array | ArrayBuffer | Blob | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array | string>;
 
 /** Options of `putAttachment`. */
 export interface PutAttachmentOptions {
@@ -332,9 +328,7 @@ export function attachmentMethods<TDoc>(
       assertId(id);
       const p = await prepareAttachment(native, builder, collection, field, data, options);
       return parseMeta(
-        await call(() =>
-          native.putAttachment(collection, id, field, p.bytes, p.name, p.mime),
-        ),
+        await call(() => native.putAttachment(collection, id, field, p.bytes, p.name, p.mime)),
       );
     },
     async getAttachment(id, field) {

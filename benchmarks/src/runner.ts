@@ -26,7 +26,10 @@ interface SuiteResult {
 function parseSeeds(): readonly number[] {
   const raw = process.env.NOOK_BENCH_SEEDS;
   if (!raw) return [1_000] as const;
-  return raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
+  return raw
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
 }
 
 const SUITES: Record<string, (seed: number) => Promise<SuiteResult>> = {
@@ -46,9 +49,13 @@ const SUITES: Record<string, (seed: number) => Promise<SuiteResult>> = {
 function parseCases(): string[] | undefined {
   const raw = process.env.NOOK_BENCH_CASES;
   if (!raw) return undefined;
-  const cases = raw.split(',').map((c) => c.trim()).filter((c) => c.length > 0);
+  const cases = raw
+    .split(',')
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
   for (const c of cases) {
-    if (!(c in SUITES)) throw new Error(`unknown benchmark case '${c}' (cases: ${Object.keys(SUITES).join(', ')})`);
+    if (!(c in SUITES))
+      throw new Error(`unknown benchmark case '${c}' (cases: ${Object.keys(SUITES).join(', ')})`);
   }
   return cases;
 }
@@ -79,7 +86,9 @@ async function main() {
   for (const s of results) {
     console.log(`\n## ${s.case} (seed=${s.seed})`);
     for (const r of s.rows) {
-      console.log(`  ${r.name.padEnd(28)} ${r.hz.toFixed(1).padStart(10)} hz   ${r.meanMs.toFixed(3).padStart(8)} ms/op   n=${r.samples}`);
+      console.log(
+        `  ${r.name.padEnd(28)} ${r.hz.toFixed(1).padStart(10)} hz   ${r.meanMs.toFixed(3).padStart(8)} ms/op   n=${r.samples}`,
+      );
     }
   }
 }

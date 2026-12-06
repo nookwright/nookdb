@@ -26,13 +26,13 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
   const dir = mkdtempSync(join(tmpdir(), 'nook-bench-find-'));
 
   const nookSchema = {
-    users: s
-      .collection({ id: s.id(), email: s.string(), role: s.string() })
-      .index('role'),
+    users: s.collection({ id: s.id(), email: s.string(), role: s.string() }).index('role'),
   };
   const nook = await open(join(dir, 'nook.db'), { schema: nookSchema });
   const sqlite = new Database(join(dir, 'sqlite.db'));
-  sqlite.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, role TEXT); CREATE INDEX idx_role ON users(role);');
+  sqlite.exec(
+    'CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, role TEXT); CREATE INDEX idx_role ON users(role);',
+  );
   const sqliteInsert = sqlite.prepare('INSERT INTO users (id, email, role) VALUES (?, ?, ?)');
 
   for (let i = 0; i < seed; i++) {
@@ -48,12 +48,24 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
 
   const bench = new Bench({ time: 1500 });
   bench
-    .add('nookdb · find by id',              async () => { await nook.users.find({ id: targetId }); })
-    .add('better-sqlite3 · find by id',      () => { sqliteByPk.get(targetId); })
-    .add('nookdb · find by indexed role',    async () => { await nook.users.find({ role: 'admin' }); })
-    .add('better-sqlite3 · by indexed role', () => { sqliteByRole.all('admin'); })
-    .add('nookdb · full scan',               async () => { await nook.users.find(); })
-    .add('better-sqlite3 · full scan',       () => { sqliteScan.all(); });
+    .add('nookdb · find by id', async () => {
+      await nook.users.find({ id: targetId });
+    })
+    .add('better-sqlite3 · find by id', () => {
+      sqliteByPk.get(targetId);
+    })
+    .add('nookdb · find by indexed role', async () => {
+      await nook.users.find({ role: 'admin' });
+    })
+    .add('better-sqlite3 · by indexed role', () => {
+      sqliteByRole.all('admin');
+    })
+    .add('nookdb · full scan', async () => {
+      await nook.users.find();
+    })
+    .add('better-sqlite3 · full scan', () => {
+      sqliteScan.all();
+    });
 
   await bench.run();
 

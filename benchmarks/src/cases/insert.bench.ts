@@ -47,7 +47,11 @@ export async function runInsertSuite(seed: number): Promise<SuiteResult> {
   let counter = 0;
   const nextRow = () => {
     counter += 1;
-    return { id: `u${counter}`, email: `u${counter}@example.com`, role: counter % 2 === 0 ? 'admin' : 'user' };
+    return {
+      id: `u${counter}`,
+      email: `u${counter}@example.com`,
+      role: counter % 2 === 0 ? 'admin' : 'user',
+    };
   };
 
   const bench = new Bench({ time: 1500 });

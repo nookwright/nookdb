@@ -79,6 +79,7 @@ export function Value({
       </a>
     );
   }
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- enum values are strings
   if (field?.type === 'enum') return <span class="v-enum">{String(value)}</span>;
   if (field?.type === 'attachment' && typeof value === 'object' && !Array.isArray(value)) {
     // The document holds the file's metadata; the content stays in the database.
@@ -97,6 +98,7 @@ export function Value({
     return <span title={value}>{shortDate(value)}</span>;
   if (typeof value === 'object')
     return <span title={JSON.stringify(value)}>{preview(value, 60)}</span>;
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- objects are handled above
   const text = String(value);
   return <span title={text.length > 40 ? text : undefined}>{text}</span>;
 }

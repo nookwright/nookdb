@@ -58,7 +58,7 @@ class FakePort implements ElectronMessagePortMain, PortMainLike {
   on(event: 'message', listener: (e: { data: unknown }) => void): this;
   on(event: 'close', listener: () => void): this;
   on(event: 'message' | 'close', listener: ((e: { data: unknown }) => void) | (() => void)): this {
-    if (event === 'message') this.#message.push(listener as (e: { data: unknown }) => void);
+    if (event === 'message') this.#message.push(listener);
     else this.#close.push(listener as () => void);
     return this;
   }

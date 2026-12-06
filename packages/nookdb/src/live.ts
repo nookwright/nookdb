@@ -268,7 +268,7 @@ export class LiveQuery<T, V = T[]> {
       end: () => {
         ended = true;
         if (pending) {
-          pending({ value: undefined as unknown as V, done: true });
+          pending({ value: undefined, done: true });
           pending = undefined;
           pendingReject = undefined;
         }
@@ -280,6 +280,7 @@ export class LiveQuery<T, V = T[]> {
       next: () =>
         new Promise<IteratorResult<V>>((resolve, reject) => {
           if (failWith !== undefined) {
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the failure as the stream raised it
             reject(failWith);
             return;
           }
@@ -288,7 +289,7 @@ export class LiveQuery<T, V = T[]> {
             return;
           }
           if (ended) {
-            resolve({ value: undefined as unknown as V, done: true });
+            resolve({ value: undefined, done: true });
             return;
           }
           pending = resolve;

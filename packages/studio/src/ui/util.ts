@@ -123,9 +123,7 @@ interface Standard {
 function pathText(path: readonly unknown[] | undefined): string {
   if (path === undefined || path.length === 0) return '(document)';
   return path
-    .map((seg) =>
-      typeof seg === 'object' && seg !== null && 'key' in seg ? (seg as { key: unknown }).key : seg,
-    )
+    .map((seg) => (typeof seg === 'object' && seg !== null && 'key' in seg ? seg.key : seg))
     .map((k) => (typeof k === 'number' ? `[${String(k)}]` : String(k)))
     .join('.')
     .replace(/\.\[/g, '[');

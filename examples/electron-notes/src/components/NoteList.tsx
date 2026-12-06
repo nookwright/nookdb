@@ -1,6 +1,10 @@
 import React from 'react';
 
-interface Note { id: string; title: string; updatedAt: string }
+interface Note {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
 
 export function NoteList(props: {
   notes: Note[];
@@ -29,7 +33,9 @@ export function NoteList(props: {
         {notes.map((n) => (
           <li
             key={n.id}
-            onClick={() => { onSelect(n.id); }}
+            onClick={() => {
+              onSelect(n.id);
+            }}
             style={{
               padding: '8px 12px',
               cursor: 'pointer',
@@ -38,7 +44,9 @@ export function NoteList(props: {
             }}
           >
             <div style={{ fontWeight: 500 }}>{n.title.length > 0 ? n.title : '(untitled)'}</div>
-            <div style={{ fontSize: 11, color: '#888' }}>{new Date(n.updatedAt).toLocaleString()}</div>
+            <div style={{ fontSize: 11, color: '#888' }}>
+              {new Date(n.updatedAt).toLocaleString()}
+            </div>
           </li>
         ))}
       </ul>

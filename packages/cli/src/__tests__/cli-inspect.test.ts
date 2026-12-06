@@ -14,20 +14,26 @@ async function collect(stream: NodeJS.ReadableStream): Promise<string> {
 
 describe('CLI: inspect', () => {
   let dir: string;
-  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'nook-cli-ins-')); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'nook-cli-ins-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
   it('prints path, size, migration ledger summary, and collections', async () => {
     const dbPath = join(dir, 'app.db');
     const db = await open(dbPath);
     await db.put('users', Buffer.from('alice'), Buffer.from('a'));
-    await db.put('users', Buffer.from('bob'),   Buffer.from('b'));
-    await db.put('posts', Buffer.from('p1'),    Buffer.from('h'));
+    await db.put('users', Buffer.from('bob'), Buffer.from('b'));
+    await db.put('posts', Buffer.from('p1'), Buffer.from('h'));
     db.close();
 
-    const stdout = new PassThrough(); const stderr = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
     const code = await run(['inspect', dbPath], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
     const out = await collect(stdout);
     expect(out).toMatch(/Path:/);
@@ -39,18 +45,23 @@ describe('CLI: inspect', () => {
   });
 
   it('non-existent DB → exit 1', async () => {
-    const stdout = new PassThrough(); const stderr = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
     const code = await run(['inspect', join(dir, 'absent.db')], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(1);
   });
 
   it('empty DB still prints the structure', async () => {
     const dbPath = join(dir, 'empty.db');
-    const db = await open(dbPath); db.close();
-    const stdout = new PassThrough(); const stderr = new PassThrough();
+    const db = await open(dbPath);
+    db.close();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
     const code = await run(['inspect', dbPath], { stdout, stderr });
-    stdout.end(); stderr.end();
+    stdout.end();
+    stderr.end();
     expect(code).toBe(0);
     const out = await collect(stdout);
     expect(out).toMatch(/Collections:/);

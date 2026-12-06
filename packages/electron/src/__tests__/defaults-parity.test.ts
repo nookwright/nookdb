@@ -135,10 +135,7 @@ describe('renderer writes fill schema defaults like main-process writes', () => 
       const r = (await main.notes.findOne({ id: 'given' })) as Record<string, unknown>;
       const m = (await main.notes.findOne({ id: 'm' })) as Record<string, unknown>;
       expect(withoutVolatile(r)).toEqual(withoutVolatile(m));
-      const generated = (await main.notes.findOne({ id: ids[0]! })) as Record<
-        string,
-        unknown
-      >;
+      const generated = (await main.notes.findOne({ id: ids[0]! })) as Record<string, unknown>;
       expect(generated).toMatchObject({ title: 'a', done: false, tags: [], kind: 'a' });
     });
   });

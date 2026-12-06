@@ -21,7 +21,7 @@ class FakePort implements ElectronMessagePortMain {
   on(event: 'message', listener: (e: { data: unknown }) => void): this;
   on(event: 'close', listener: () => void): this;
   on(event: 'message' | 'close', listener: ((e: { data: unknown }) => void) | (() => void)): this {
-    if (event === 'message') this.#onMessage = listener as (e: { data: unknown }) => void;
+    if (event === 'message') this.#onMessage = listener;
     return this;
   }
   postMessage(value: unknown): void {
@@ -77,7 +77,13 @@ describe("openHost(':memory:')", () => {
   it('gives every host its own database', async () => {
     const a = await memoryHost();
     const b = await memoryHost();
-    a.send({ type: 'query', id: 'i', collection: 'todos', op: 'insert', argsJson: '{"title":"a"}' });
+    a.send({
+      type: 'query',
+      id: 'i',
+      collection: 'todos',
+      op: 'insert',
+      argsJson: '{"title":"a"}',
+    });
     await vi.waitFor(() => expect(a.responseFor('i')).toMatchObject({ ok: true }));
     b.send({ type: 'query', id: 'c', collection: 'todos', op: 'count', argsJson: '{}' });
     await vi.waitFor(() => expect(b.responseFor('c')).toMatchObject({ ok: true, value: 0 }));
