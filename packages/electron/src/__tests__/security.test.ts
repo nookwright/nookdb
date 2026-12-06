@@ -4,7 +4,7 @@
  * compromised page can reach, and what it can make the main process hold.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { open, s, toDescriptor, type SchemaShape } from 'nookdb';
+import { open, s, toDescriptor, type SchemaDatabase, type SchemaShape } from 'nookdb';
 import { Host, type HostOptions, type ServerTransport, type SenderInfo } from '../main/host.js';
 import {
   allowCollections,
@@ -54,7 +54,7 @@ async function connect<T extends SchemaShape>(
   schema: T,
   authorizer: Authorizer,
   options?: HostOptions,
-): Promise<{ db: Awaited<ReturnType<typeof open<T>>>; t: MemoryServer }> {
+): Promise<{ db: SchemaDatabase<T>; t: MemoryServer }> {
   const db = await open(':memory:', { schema });
   const host = new Host(db, schema, authorizer, undefined, options);
   cleanups.push(async () => {
