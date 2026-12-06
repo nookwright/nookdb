@@ -68,6 +68,12 @@ export interface OpenHostOptions<TSchema extends SchemaShape> {
    * one window may have open at once (`maxOpen`, 16 by default).
    */
   transactions?: HostTransactionOptions;
+  /**
+   * The largest attachment, in bytes, as for `open(path, { schema,
+   * maxAttachmentSize })` (default 64 MiB). A renderer upload declaring
+   * more is refused before any content is sent.
+   */
+  maxAttachmentSize?: number;
 }
 
 export interface HostHandle {
@@ -214,6 +220,9 @@ export async function openHost<TSchema extends SchemaShape>(
     ...(options.migrations === undefined ? {} : { migrations: options.migrations }),
     ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
     ...(options.undo === undefined ? {} : { undo: options.undo }),
+    ...(options.maxAttachmentSize === undefined
+      ? {}
+      : { maxAttachmentSize: options.maxAttachmentSize }),
   });
   let authorizer = options.authorizer;
   if (authorizer === undefined) {
@@ -233,7 +242,12 @@ export async function openHost<TSchema extends SchemaShape>(
     options.schema,
     authorizer,
     { undoCollections },
-    options.transactions,
+    {
+      ...(options.transactions === undefined ? {} : { transactions: options.transactions }),
+      ...(options.maxAttachmentSize === undefined
+        ? {}
+        : { maxAttachmentSize: options.maxAttachmentSize }),
+    },
   );
   const attached = new Set<() => void>();
   const connect = (port: ElectronMessagePortMain, sender: SenderInfo): (() => void) => {
@@ -276,7 +290,7 @@ export async function openHost<TSchema extends SchemaShape>(
 // Re-exports for @nookdb/electron/main consumers.
 export { Host };
 export type { ServerTransport };
-export type { HostHistoryOptions } from './host.js';
+export type { HostHistoryOptions, HostOptions } from './host.js';
 export type { HostTransactionOptions };
 export { DEFAULT_MAX_OPEN_TRANSACTIONS, DEFAULT_TRANSACTION_TIMEOUT_MS };
 export type { SenderInfo, Authorizer, BridgeOp, BridgeOpKind };

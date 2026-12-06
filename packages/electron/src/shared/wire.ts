@@ -45,7 +45,28 @@ export type BridgeOpKind =
   | 'undo'
   | 'redo'
   | 'clearUndo'
-  | 'watchHistory';
+  | 'watchHistory'
+  | AttachmentOpKind;
+
+/** The attachment operations a renderer can request. */
+export type AttachmentOpKind = 'putAttachment' | 'getAttachment' | 'removeAttachment';
+
+/**
+ * The attachment an attachment operation is about, as the authorizer sees
+ * it: the document and field, and for a put the file the renderer
+ * declared (its byte size, MIME type and name) or for a get the stored
+ * file's metadata. A remove carries only `docId` and `field`.
+ */
+export interface BridgeAttachment {
+  docId: string;
+  field: string;
+  /** Content length in bytes (`putAttachment`, `getAttachment`). */
+  size?: number;
+  /** The MIME type (`putAttachment` when given, `getAttachment`). */
+  mime?: string;
+  /** The file name (`putAttachment` when given, `getAttachment`). */
+  name?: string;
+}
 
 /** One relation a read includes, resolved by the host from the schema. */
 export interface IncludedRelation {
@@ -98,6 +119,12 @@ export interface IncludedRelation {
  * `liveAggregate()` and `'search'` for `liveSearch()` (with `search`, like
  * a `search`). An `aggregate` op and an `'aggregate'` subscription carry
  * the aggregation (everything but its filter) in `aggregate`.
+ * Attachment operations (`putAttachment`, `getAttachment`,
+ * `removeAttachment`) carry `attachment` (see {@link BridgeAttachment}):
+ * a put is authorized once, before any content is sent, with the declared
+ * size and MIME type; a get after the metadata is read and before any
+ * content is sent. Inside a renderer transaction they carry `txId` like
+ * every other operation.
  * A renderer `update(filter, ops)`, `upsert(doc)` and `insertMany(docs)`
  * each reach the host as one operation and run atomically in the main
  * process: an authorizer sees a whole `insertMany` batch at once and
@@ -157,6 +184,8 @@ export interface BridgeOp {
    * visible only if the transaction commits. Absent outside a transaction.
    */
   txId?: string;
+  /** The attachment of an attachment operation. Absent for every other kind. */
+  attachment?: BridgeAttachment;
 }
 
 /** The full-text part of a `search` operation. */
@@ -240,10 +269,63 @@ export type Envelope =
       envelope: string;
     }
   /** Host to renderer: the host is closing this connection. */
-  | { type: 'bye'; reason: string };
+  | { type: 'bye'; reason: string }
+  /**
+   * Renderer to host: starts an attachment upload of `size` bytes.
+   * Answered (after authorization) with `{ uploadId }`.
+   */
+  | {
+      type: 'attachment-put';
+      id: string;
+      collection: string;
+      docId: string;
+      field: string;
+      size: number;
+      name?: string | undefined;
+      mime?: string | undefined;
+      /** The transaction the put runs in (from a `tx` `begin`); absent outside one. */
+      txId?: string | undefined;
+    }
+  /** Renderer to host: the next part of an upload, transferred. No answer. */
+  | { type: 'attachment-chunk'; uploadId: string; data: ArrayBuffer }
+  /** Renderer to host: all parts were sent. Answered with the stored metadata. */
+  | { type: 'attachment-put-end'; id: string; uploadId: string }
+  /** Renderer to host: drop an upload. No answer. */
+  | { type: 'attachment-put-abort'; uploadId: string }
+  /**
+   * Renderer to host: read an attachment. Answered with `attachment-data`
+   * envelopes carrying the content in order, then the response (the
+   * metadata, or `null` when there is no attachment).
+   */
+  | {
+      type: 'attachment-get';
+      id: string;
+      collection: string;
+      docId: string;
+      field: string;
+      /** The transaction the read runs in; absent outside one. */
+      txId?: string | undefined;
+    }
+  /** Host to renderer: one part of an `attachment-get`'s content. */
+  | { type: 'attachment-data'; id: string; data: ArrayBuffer }
+  /** Renderer to host: clear an attachment. Answered with a boolean. */
+  | {
+      type: 'attachment-remove';
+      id: string;
+      collection: string;
+      docId: string;
+      field: string;
+      /** The transaction the remove runs in; absent outside one. */
+      txId?: string | undefined;
+    };
 
 export interface Transport {
-  postMessage(env: Envelope): void;
+  /**
+   * Posts `env`. `transfer` lists the `ArrayBuffer`s `env` carries that may
+   * be moved rather than copied (attachment uploads); a transport that
+   * cannot transfer ignores it and the buffers are copied.
+   */
+  postMessage(env: Envelope, transfer?: ArrayBuffer[]): void;
   onmessage(handler: (env: Envelope) => void): void;
   onclose(handler: () => void): void;
   close(): void;

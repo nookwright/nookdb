@@ -80,6 +80,19 @@ export function Value({
     );
   }
   if (field?.type === 'enum') return <span class="v-enum">{String(value)}</span>;
+  if (field?.type === 'attachment' && typeof value === 'object' && !Array.isArray(value)) {
+    // The document holds the file's metadata; the content stays in the database.
+    const meta = value as { name?: unknown; mime?: unknown; size?: unknown };
+    const name = typeof meta.name === 'string' && meta.name !== '' ? meta.name : '(unnamed)';
+    const size = typeof meta.size === 'number' ? `${String(meta.size)} B` : '';
+    return (
+      <span class="v-attachment" title={JSON.stringify(value)}>
+        {[name, typeof meta.mime === 'string' ? meta.mime : '', size]
+          .filter((p) => p !== '')
+          .join(' · ')}
+      </span>
+    );
+  }
   if (field?.type === 'date' && typeof value === 'string')
     return <span title={value}>{shortDate(value)}</span>;
   if (typeof value === 'object')

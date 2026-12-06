@@ -4,6 +4,7 @@
 //! this crate has no NAPI dependencies and can be unit-tested without
 //! Node.
 
+pub mod attachments;
 pub mod backup;
 pub mod changelog;
 pub(crate) mod codec;
@@ -62,3 +63,6 @@ pub use backup::{
 /// Change log and undo/redo. See [`changelog`] and [`undo`].
 pub use changelog::{ChangeLogOptions, LogEntry, LogOp, LogPage};
 pub use undo::{UndoOptions, UndoOutcome, UndoState};
+
+/// File attachments. See [`attachments`].
+pub use attachments::{AttachmentInput, AttachmentMeta, StoredContent};

@@ -115,6 +115,19 @@ impl Stacks {
         self.scope.as_ref().map_or(true, |s| s.contains(collection))
     }
 
+    /// `true` when a document image of a step on either stack contains
+    /// `needle` (used to keep attachment content an undo or redo could
+    /// bring back; see [`crate::attachments`]).
+    pub(crate) fn mentions(&self, needle: &[u8]) -> bool {
+        let contains = |hay: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+        self.undo.iter().chain(self.redo.iter()).any(|step| {
+            step.changes.iter().any(|d| {
+                d.before.as_deref().is_some_and(contains)
+                    || d.after.as_deref().is_some_and(contains)
+            })
+        })
+    }
+
     fn top(&self, mode: WriteMode) -> Option<&Step> {
         match mode {
             WriteMode::Undo => self.undo.back(),
@@ -241,6 +254,7 @@ fn apply_step(
     schema: &SchemaIr,
     step: &Step,
     mode: WriteMode,
+    mark: crate::attachments::Mark,
     blocked: &mut Option<Blocked>,
 ) -> Result<(), NookError> {
     let undo = mode == WriteMode::Undo;
@@ -278,6 +292,7 @@ fn apply_step(
             for idx in &ir.indexes {
                 delete_doc_entry(tx, &d.collection, idx, &doc, &d.id)?;
             }
+            crate::attachments::release_doc(tx, ir, &doc, mark)?;
             tx.delete(&d.collection, &d.id)?;
         }
     }
@@ -295,6 +310,13 @@ fn apply_step(
                 );
                 return Err(block(blocked, d, reason));
             }
+        }
+        match crate::attachments::acquire_doc(tx, ir, &doc) {
+            Err(e) if e.kind() == crate::error::NookErrorKind::InvalidArg => {
+                let reason = "its attachment content is no longer stored".to_string();
+                return Err(block(blocked, d, reason));
+            }
+            other => other?,
         }
         tx.put(&d.collection, &d.id, bytes)?;
         for idx in &ir.indexes {
@@ -382,7 +404,7 @@ impl Database {
             let Some(step) = stacks.and_then(|s| s.top(mode)) else {
                 return Ok(None);
             };
-            apply_step(tx, schema, step, mode, &mut blocked)?;
+            apply_step(tx, schema, step, mode, self.attachment_mark(), &mut blocked)?;
             let collections: BTreeSet<&str> =
                 step.changes.iter().map(|d| d.collection.as_str()).collect();
             Ok(Some(collections.into_iter().map(str::to_string).collect()))

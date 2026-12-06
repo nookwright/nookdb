@@ -272,6 +272,58 @@ describe('openUtilityHost (in-process fakes)', () => {
     db.close();
   });
 
+  it('moves attachments over the routed port, in and out of transactions', async () => {
+    const fileSchema = {
+      files: s.collection({ id: s.id(), name: s.string(), file: s.attachment().optional() }),
+    };
+    const seen: BridgeOp[] = [];
+    const authorizer: Authorizer = {
+      authorize: (_who, op) => {
+        seen.push(op);
+        return true;
+      },
+    };
+    const { host } = await startHost(
+      { [MODULE]: { schema: fileSchema } },
+      { authorizer, maxAttachmentSize: 1024 },
+    );
+    const { port1, port2 } = channel();
+    host.connectPort(port1, sender);
+    const db = await connectNook({ schema: fileSchema, transport: rendererTransport(port2) });
+    await db.files.insert({ id: 'f', name: 'readme' });
+
+    const data = new Uint8Array([1, 2, 3, 4, 5]);
+    const meta = await db.files.putAttachment('f', 'file', data, { name: 'a.bin' });
+    expect(meta).toMatchObject({ name: 'a.bin', size: 5 });
+    const got = await db.files.getAttachment('f', 'file');
+    expect(got?.meta).toEqual(meta);
+    expect([...got!.data]).toEqual([...data]);
+
+    // The utility process enforces its maxAttachmentSize before any content moves.
+    await expect(db.files.putAttachment('f', 'file', new Uint8Array(1025))).rejects.toThrow(
+      /attachment too large/,
+    );
+
+    await db.transaction(async (tx) => {
+      await tx.files.putAttachment('f', 'file', new Uint8Array([9]), { name: 'b.bin' });
+      expect((await tx.files.getAttachment('f', 'file'))?.meta.name).toBe('b.bin');
+    });
+    expect((await db.files.getAttachment('f', 'file'))?.meta.name).toBe('b.bin');
+    expect(await db.files.removeAttachment('f', 'file')).toBe(true);
+
+    // The main-process authorizer saw every attachment op, with txId inside the transaction.
+    const attachmentOps = seen.filter((op) => op.kind.endsWith('Attachment'));
+    expect(attachmentOps.map((op) => [op.kind, op.txId !== undefined])).toEqual([
+      ['putAttachment', false],
+      ['getAttachment', false],
+      ['putAttachment', true],
+      ['getAttachment', true],
+      ['getAttachment', false],
+      ['removeAttachment', false],
+    ]);
+    db.close();
+  });
+
   it('reads the schema and authorizer from a default export too', async () => {
     const { host } = await startHost({
       [MODULE]: { default: { schema, authorizer: allowCollections(['todos']) } },
@@ -363,6 +415,9 @@ describe('openUtilityHost (in-process fakes)', () => {
     ).rejects.toBeInstanceOf(NookInvalidArgError);
     await expect(
       createUtilityHost(':memory:', { module: MODULE, transactions: { maxOpen: 0 } }, h.deps),
+    ).rejects.toBeInstanceOf(NookInvalidArgError);
+    await expect(
+      createUtilityHost(':memory:', { module: MODULE, maxAttachmentSize: -1 }, h.deps),
     ).rejects.toBeInstanceOf(NookInvalidArgError);
     expect(h.processes).toHaveLength(0);
   });

@@ -34,6 +34,23 @@ describe('schemaFromDescriptor', () => {
     expect(toDescriptor(rebuilt as never)).toBe(descriptor);
   });
 
+  it('rebuilds attachment fields with their size limit and accepted types', () => {
+    const files = {
+      files: s.collection({
+        id: s.id(),
+        photo: s.attachment().accept(['image/*']).maxSize(1024).nullable().optional(),
+        doc: s.attachment().optional(),
+      }),
+    };
+    const descriptor = toDescriptor(files);
+    const rebuilt = schemaFromDescriptor(parseDescriptor(descriptor));
+    expect(toDescriptor(rebuilt as never)).toBe(descriptor);
+    const info = describeCollection('files', parseDescriptor(descriptor).files!);
+    const photo = info.fields.find((f) => f.name === 'photo');
+    expect(photo).toMatchObject({ type: 'attachment', optional: true, nullable: true });
+    expect(photo?.constraints).toEqual(['max 1024 bytes', 'accept image/*']);
+  });
+
   it('gives working Standard Schema validators', async () => {
     const rebuilt = schemaFromDescriptor(
       parseDescriptor(toDescriptor(schema)),

@@ -46,6 +46,14 @@ export interface SenderInfo {
  * renderer as a failed call. Cancelling a subscription is not authorized
  * (a renderer may always drop its own subscription).
  *
+ * Attachment operations arrive as `putAttachment`, `getAttachment` and
+ * `removeAttachment` with the document id and field in `attachment`. A
+ * put is authorized once, before any content is sent, with the size, MIME
+ * type and name the renderer declared (the host then checks that exactly
+ * that many bytes arrive, and the database checks the field's `maxSize`
+ * and `accept`); a get is authorized with the stored file's size, MIME
+ * type and name, before any content is sent back.
+ *
  * Database-level operations (`changes`, `undo`, `redo`, `clearUndo`,
  * `watchHistory`) arrive with `collection: '*'` and the collections they
  * reach in `collections` (see {@link BridgeOp}).

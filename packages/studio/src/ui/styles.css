@@ -673,6 +673,9 @@ table.grid {
 .v-arr {
   color: var(--ink-2);
 }
+.v-attachment {
+  color: var(--ink-2);
+}
 .v-arr b {
   font-weight: 500;
   color: var(--ink-3);

@@ -35,6 +35,9 @@ pub struct ReadTx {
     /// `None` when the full-text search table has never been written to.
     /// Same snapshot and ownership as `index_table`.
     search_table: Option<redb::ReadOnlyTable<&'static [u8], &'static [u8]>>,
+    /// `None` when the attachment table has never been written to. Same
+    /// snapshot and ownership as `index_table`.
+    attach_table: Option<redb::ReadOnlyTable<&'static [u8], &'static [u8]>>,
 }
 
 impl ReadTx {
@@ -54,10 +57,16 @@ impl ReadTx {
             Err(redb::TableError::TableDoesNotExist(_)) => None,
             Err(e) => return Err(map_redb_table_error(e)),
         };
+        let attach_table = match txn.open_table(crate::attachments::ATTACHMENTS) {
+            Ok(t) => Some(t),
+            Err(redb::TableError::TableDoesNotExist(_)) => None,
+            Err(e) => return Err(map_redb_table_error(e)),
+        };
         Ok(Self {
             table,
             index_table,
             search_table,
+            attach_table,
         })
     }
 
@@ -202,6 +211,8 @@ pub(crate) enum TableSel {
     Index,
     /// The full-text search table (see [`crate::search`]).
     Search,
+    /// The attachment content table (see [`crate::attachments`]).
+    Attach,
 }
 
 impl ReadTx {
@@ -213,7 +224,32 @@ impl ReadTx {
             TableSel::Entries => self.table.as_ref(),
             TableSel::Index => self.index_table.as_ref(),
             TableSel::Search => self.search_table.as_ref(),
+            TableSel::Attach => self.attach_table.as_ref(),
         }
+    }
+
+    /// The value under the raw attachment-table key `k`, or `None`.
+    pub(crate) fn attach_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        self.raw_get(TableSel::Attach, k)
+    }
+
+    /// Every raw attachment-table `(key, value)` pair in `[lo, hi)`.
+    pub(crate) fn attach_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        self.raw_range(TableSel::Attach, lo, hi)
+    }
+
+    /// Every raw attachment-table `(key, value)` pair, in key order. Used by
+    /// `crate::backup::write_backup`.
+    pub(crate) fn attach_all(&self) -> Result<Vec<Entry>, NookError> {
+        let Some(t) = self.attach_table.as_ref() else {
+            return Ok(vec![]);
+        };
+        let mut out = Vec::new();
+        for r in t.iter().map_err(map_redb_storage_error)? {
+            let (k, v) = r.map_err(map_redb_storage_error)?;
+            out.push((k.value().to_vec(), v.value().to_vec()));
+        }
+        Ok(out)
     }
 
     /// The value under the raw search-table key `k`, or `None`.
@@ -286,6 +322,8 @@ pub(crate) struct OverlayData {
     index: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     /// Buffered search-table writes, same encoding as `entries`.
     search: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Buffered attachment-table writes, same encoding as `entries`.
+    attach: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     /// What each write of the current [`Overlay::apply`] call replaced in
     /// the buffer, in write order, so a failing call can be undone.
     undo: Vec<Undo>,
@@ -311,6 +349,7 @@ impl OverlayData {
             TableSel::Entries => &self.entries,
             TableSel::Index => &self.index,
             TableSel::Search => &self.search,
+            TableSel::Attach => &self.attach,
         }
     }
 
@@ -319,6 +358,7 @@ impl OverlayData {
             TableSel::Entries => &mut self.entries,
             TableSel::Index => &mut self.index,
             TableSel::Search => &mut self.search,
+            TableSel::Attach => &mut self.attach,
         }
     }
 
@@ -446,6 +486,7 @@ impl Overlay {
                 entries: BTreeMap::new(),
                 index: BTreeMap::new(),
                 search: BTreeMap::new(),
+                attach: BTreeMap::new(),
                 undo: Vec::new(),
             },
             touched: Vec::new(),
@@ -507,6 +548,8 @@ enum Store<'tx> {
         index_table: Table<'tx, &'static [u8], &'static [u8]>,
         /// Full-text search table, from the same write transaction.
         search_table: Table<'tx, &'static [u8], &'static [u8]>,
+        /// Attachment content table, from the same write transaction.
+        attach_table: Table<'tx, &'static [u8], &'static [u8]>,
     },
     /// Writes buffered in memory over a snapshot (see [`Overlay`]).
     Overlay(&'tx mut OverlayData),
@@ -541,11 +584,15 @@ impl<'tx> WriteTx<'tx> {
         let search_table = txn
             .open_table(crate::search::SEARCH_ENTRIES)
             .map_err(map_redb_table_error)?;
+        let attach_table = txn
+            .open_table(crate::attachments::ATTACHMENTS)
+            .map_err(map_redb_table_error)?;
         Ok(Self {
             store: Store::Redb {
                 table,
                 index_table,
                 search_table,
+                attach_table,
             },
             touched: Vec::new(),
             rewrote: false,
@@ -562,10 +609,12 @@ impl<'tx> WriteTx<'tx> {
                 table,
                 index_table,
                 search_table,
+                attach_table,
             } => Some(match sel {
                 TableSel::Entries => table,
                 TableSel::Index => index_table,
                 TableSel::Search => search_table,
+                TableSel::Attach => attach_table,
             }),
             Store::Overlay(_) => None,
         }
@@ -577,11 +626,13 @@ impl<'tx> WriteTx<'tx> {
                 table,
                 index_table,
                 search_table,
+                attach_table,
             } => {
                 let t = match sel {
                     TableSel::Entries => table,
                     TableSel::Index => index_table,
                     TableSel::Search => search_table,
+                    TableSel::Attach => attach_table,
                 };
                 let guard = t.get(k).map_err(map_redb_storage_error)?;
                 Ok(guard.map(|v| v.value().to_vec()))
@@ -628,6 +679,7 @@ impl<'tx> WriteTx<'tx> {
                 table,
                 index_table,
                 search_table,
+                attach_table,
             } => {
                 if lo >= hi {
                     return Ok(vec![]);
@@ -636,6 +688,7 @@ impl<'tx> WriteTx<'tx> {
                     TableSel::Entries => table,
                     TableSel::Index => index_table,
                     TableSel::Search => search_table,
+                    TableSel::Attach => attach_table,
                 };
                 collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
             }
@@ -649,6 +702,7 @@ impl<'tx> WriteTx<'tx> {
                 table,
                 index_table,
                 search_table,
+                attach_table,
             } => {
                 if lo >= hi {
                     return Ok(0);
@@ -657,6 +711,7 @@ impl<'tx> WriteTx<'tx> {
                     TableSel::Entries => table,
                     TableSel::Index => index_table,
                     TableSel::Search => search_table,
+                    TableSel::Attach => attach_table,
                 };
                 let mut n = 0;
                 for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
@@ -676,6 +731,7 @@ impl<'tx> WriteTx<'tx> {
             table,
             index_table,
             search_table,
+            attach_table,
         } = &mut self.store
         else {
             return Err(not_in_overlay("committing an overlay"));
@@ -684,6 +740,7 @@ impl<'tx> WriteTx<'tx> {
             (table, data.entries),
             (index_table, data.index),
             (search_table, data.search),
+            (attach_table, data.attach),
         ] {
             for (k, v) in writes {
                 match v {
@@ -862,8 +919,8 @@ impl<'tx> WriteTx<'tx> {
         Ok(iter.next().is_some())
     }
 
-    /// Removes every row from the `entries` table, the index table and the
-    /// search table.
+    /// Removes every row from the `entries` table, the index table, the
+    /// search table and the attachment table.
     ///
     /// Used by backup restore when `allow_overwrite=true`. Every collection
     /// that held a document is recorded as reset, so observers see the
@@ -893,7 +950,43 @@ impl<'tx> WriteTx<'tx> {
             self.record_reset(c);
         }
         self.clear_index_table()?;
-        self.clear_search_table()
+        self.clear_search_table()?;
+        self.clear_attachment_table()
+    }
+
+    /// Removes every row from the attachment table: content, reference
+    /// counts and orphan markers.
+    pub(crate) fn clear_attachment_table(&mut self) -> Result<(), NookError> {
+        let Store::Redb { attach_table, .. } = &mut self.store else {
+            return Err(not_in_overlay("clearing the attachment table"));
+        };
+        attach_table
+            .retain(|_, _| false)
+            .map_err(map_redb_storage_error)?;
+        Ok(())
+    }
+
+    /// The value under the raw attachment-table key `k` in the uncommitted
+    /// state of this transaction, or `None`.
+    pub(crate) fn attach_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+        self.raw_get(TableSel::Attach, k)
+    }
+
+    /// Inserts or overwrites a raw attachment-table pair.
+    pub(crate) fn attach_put(&mut self, k: &[u8], v: &[u8]) -> Result<(), NookError> {
+        self.raw_insert(TableSel::Attach, k, v)
+    }
+
+    /// Removes a raw attachment-table key; a missing key is not an error.
+    pub(crate) fn attach_delete(&mut self, k: &[u8]) -> Result<(), NookError> {
+        self.raw_remove(TableSel::Attach, k)?;
+        Ok(())
+    }
+
+    /// Every raw attachment-table `(key, value)` pair in `[lo, hi)`, in the
+    /// uncommitted state of this transaction.
+    pub(crate) fn attach_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        self.raw_range(TableSel::Attach, lo, hi)
     }
 
     /// Removes every row from the full-text search table, postings and

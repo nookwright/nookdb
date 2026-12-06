@@ -4,6 +4,16 @@
 //! restore replays into a single redb write transaction. The Rust core
 //! is schema-agnostic — the schema hash, when known to the caller, is
 //! recorded in the backup header.
+//!
+//! # Format
+//!
+//! `header | entry frames | sentinel | [attachment frames | sentinel] | crc32`
+//!
+//! Version 1 has no attachment section. Version 2 adds it: the rows of the
+//! attachment table (content chunks and their bookkeeping, see
+//! [`crate::attachments`]) as frames of the same `key | value` shape. A
+//! database that holds no attachment is still written as version 1, so
+//! such backups stay readable by older releases; both versions restore.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -17,6 +27,8 @@ use crate::error::NookError;
 
 const MAGIC: &[u8; 8] = b"NOOKBKUP";
 const FORMAT_VER: u16 = 1;
+/// The format version with an attachment section.
+const FORMAT_VER_ATTACHMENTS: u16 = 2;
 
 /// The redb major.minor marker recorded in the header. Informational; the
 /// logical backup format does not depend on redb internals.
@@ -71,7 +83,7 @@ impl BackupHeader {
         let mut fv = [0u8; 2];
         read_exact_or_truncated(r, &mut fv)?;
         let format_ver = u16::from_be_bytes(fv);
-        if format_ver != FORMAT_VER {
+        if format_ver != FORMAT_VER && format_ver != FORMAT_VER_ATTACHMENTS {
             return Err(NookError::Corruption {
                 msg: format!("unsupported backup format version {format_ver}"),
             });
@@ -334,14 +346,18 @@ pub fn write_backup<W: std::io::Write>(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    // trait method lookup requires explicit closure
-    let entries = db.read(|tx| tx.list_entries_raw())?;
+    // One snapshot for documents and attachment content alike.
+    let (entries, attachment_rows) =
+        db.read(|tx| Ok((tx.list_entries_raw()?, crate::attachments::all_rows(tx)?)))?;
 
     let mut counting = CountingWriter { inner: w, count: 0 };
     let mut crc = CrcWriter::new(&mut counting);
     let header = BackupHeader {
-        format_ver: FORMAT_VER,
+        format_ver: if attachment_rows.is_empty() {
+            FORMAT_VER
+        } else {
+            FORMAT_VER_ATTACHMENTS
+        },
         created_ms,
         schema_hash,
         redb_marker: REDB_MARKER,
@@ -352,6 +368,12 @@ pub fn write_backup<W: std::io::Write>(
         write_entry(&mut crc, k, v).map_err(NookError::from)?;
     }
     write_sentinel(&mut crc).map_err(NookError::from)?;
+    if !attachment_rows.is_empty() {
+        for (k, v) in &attachment_rows {
+            write_entry(&mut crc, k, v).map_err(NookError::from)?;
+        }
+        write_sentinel(&mut crc).map_err(NookError::from)?;
+    }
     crc.finish().map_err(NookError::from)?;
 
     Ok(BackupStats {
@@ -424,6 +446,15 @@ pub fn read_backup<R: std::io::Read>(
             ReadEntry::Entry { key, value } => entries.push((key, value)),
         }
     }
+    let mut attachment_rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    if header.format_ver == FORMAT_VER_ATTACHMENTS {
+        loop {
+            match read_entry(&mut crc)? {
+                ReadEntry::Sentinel => break,
+                ReadEntry::Entry { key, value } => attachment_rows.push((key, value)),
+            }
+        }
+    }
     crc.finish_and_verify()?;
 
     db.write(|tx| {
@@ -439,6 +470,11 @@ pub fn read_backup<R: std::io::Read>(
             // are indexed; drop them so the next `sync_indexes` rebuilds.
             tx.clear_index_table()?;
             tx.clear_search_table()?;
+            // Content left behind by documents removed earlier.
+            tx.clear_attachment_table()?;
+        }
+        for (k, v) in &attachment_rows {
+            tx.attach_put(k, v)?;
         }
         let mut restored: BTreeSet<&str> = BTreeSet::new();
         for (k, v) in &entries {
@@ -620,11 +656,11 @@ mod tests {
         let mut buf = Vec::new();
         sample().write_to(&mut buf).unwrap();
         buf[8] = 0; // high byte
-        buf[9] = 2; // low byte → format_ver=2 (BE)
+        buf[9] = 3; // low byte → format_ver=3 (BE), not a known version
         let err = BackupHeader::read_from(&mut buf.as_slice()).unwrap_err();
         match err {
             crate::error::NookError::Corruption { msg } => assert!(
-                msg.contains("unsupported backup format version 2"),
+                msg.contains("unsupported backup format version 3"),
                 "msg={msg}"
             ),
             other => panic!("expected Corruption, got {other:?}"),

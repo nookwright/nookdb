@@ -48,6 +48,20 @@ test('utility host: the todo flow runs in a separate process', async () => {
     expect(await win.evaluate(() => window.__app.db.undo())).toBe(true);
     expect(await win.evaluate(() => window.__app.db.todos.count())).toBe(3);
 
+    // Attachments travel over the routed port, straight to the utility process.
+    const att = await win.evaluate(async () => {
+      const db = window.__app.db;
+      const meta = await db.todos.putAttachment('b', 'file', new Uint8Array([1, 2, 3]), {
+        name: 'note.txt',
+        mime: 'text/plain',
+      });
+      const got = await db.todos.getAttachment('b', 'file');
+      return { meta, data: [...got.data], doc: await db.todos.findOne({ id: 'b' }) };
+    });
+    expect(att.meta).toMatchObject({ name: 'note.txt', mime: 'text/plain', size: 3 });
+    expect(att.data).toEqual([1, 2, 3]);
+    expect(att.doc.file).toEqual(att.meta);
+
     // close() shuts the process down cleanly and disconnects the page.
     const afterClose = await app.evaluate(async () => {
       const host = (globalThis as unknown as MainGlobals).__nookHost as unknown as {

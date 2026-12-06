@@ -124,6 +124,7 @@ fn check_value(f: &FieldIr, v: &Value, path: &str) -> Result<(), NookError> {
                 return Err(bad(format!("field {path:?} must be an ISO date string")));
             }
         }
+        FieldType::Attachment => crate::attachments::check_meta_value(f, v, path)?,
         FieldType::Array(_) => {
             let arr = v
                 .as_array()

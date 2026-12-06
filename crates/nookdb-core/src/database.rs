@@ -38,6 +38,8 @@ pub struct Database {
     pub(crate) log: crate::changelog::LogState,
     /// Undo and redo stacks (see [`crate::undo`]).
     pub(crate) undo: crate::undo::UndoHistory,
+    /// Attachment limits and bookkeeping (see [`crate::attachments`]).
+    pub(crate) attachments: crate::attachments::Settings,
 }
 
 /// What a write transaction is, for the undo stacks.
@@ -121,6 +123,7 @@ impl Database {
             commit_seq: AtomicU64::new(0),
             log: crate::changelog::LogState::default(),
             undo: crate::undo::UndoHistory::default(),
+            attachments: crate::attachments::Settings::default(),
         }
     }
 
@@ -211,7 +214,9 @@ impl Database {
         let (result, touched) = {
             let mut tx = WriteTx::new(&txn)?;
             let scope = stacks.as_deref().and_then(Option::as_ref);
-            let r = f(&mut tx, scope);
+            let r = f(&mut tx, scope).and_then(|value| {
+                crate::attachments::before_commit(&mut tx, self, scope).map(|()| value)
+            });
             let t = tx.take_touched();
             let r = match r {
                 Ok(value) if !t.is_empty() => self
@@ -327,6 +332,14 @@ impl Database {
             });
         }
         result
+    }
+}
+
+impl Database {
+    /// The number of commits this handle has made. Content released during
+    /// a write is marked with it (see [`crate::attachments`]).
+    pub(crate) fn commit_generation(&self) -> u64 {
+        self.commit_seq.load(Ordering::SeqCst)
     }
 }
 

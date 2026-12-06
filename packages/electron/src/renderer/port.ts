@@ -52,6 +52,9 @@ function wrapPort(port: MessagePort): Transport {
   port.addEventListener('close', fireClose);
   port.start();
   return {
+    // `transfer` is not passed on: a message whose transfer list holds an
+    // ArrayBuffer never reaches Electron's MessagePortMain. Attachment
+    // parts are structured-cloned instead (one binary copy, no encoding).
     postMessage: (env) => {
       if (!closed) port.postMessage(env);
     },

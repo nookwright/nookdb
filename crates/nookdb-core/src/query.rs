@@ -72,6 +72,11 @@ impl QueryOptions {
                         msg: format!("cannot sort on array field {field:?}"),
                     })
                 }
+                Some(FieldType::Attachment) => {
+                    return Err(crate::error::NookError::Schema {
+                        msg: format!("cannot sort on attachment field {field:?}"),
+                    })
+                }
                 Some(_) => {}
             }
         }

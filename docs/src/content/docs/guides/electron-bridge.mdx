@@ -111,7 +111,7 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 ```
 
 - `sender` is `{ frameUrl, origin, webContentsId }` for the window. `attach` fills it in from the page URL; with `connectPort` it is the object you passed.
-- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, include?, search?, liveKind?, aggregate?, txId? }`, already parsed: `filter`, `doc`, `docs`, `update`, `options`, `search` and `aggregate` are plain objects (`docs` an array of them), never JSON strings.
+- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, include?, search?, liveKind?, aggregate?, attachment?, txId? }`, already parsed: `filter`, `doc`, `docs`, `update`, `options`, `search` and `aggregate` are plain objects (`docs` an array of them), never JSON strings.
 
 | `kind`       | `filter` | `doc` | `docs` | `update` | `options` (sort / limit / offset) |
 | ------------ | -------- | ----- | ------ | -------- | --------------------------------- |
@@ -126,6 +126,8 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 | `update`     | yes      |       |        | yes      |                                   |
 | `search`     | yes      |       |        |          | limit / offset, when passed       |
 | `subscribe`  | yes      |       |        |          | when the renderer passed any      |
+
+Attachment operations (`putAttachment`, `getAttachment`, `removeAttachment`) carry `attachment` instead; see [Attachments](#attachments).
 
 A renderer's `insertMany(docs)` arrives as one `{ kind: 'insertMany', docs }` op carrying every document of the batch, as the renderer sent them (before defaults are filled in). Allowing it allows the whole batch; refusing it refuses the whole batch. To check documents one by one, loop over `op.docs` in your authorizer.
 
@@ -169,6 +171,31 @@ const acl: Authorizer = {
 };
 ```
 
+### Attachments
+
+A renderer's `putAttachment`, `getAttachment` and `removeAttachment` are authorized as ops of the same names, with `op.attachment`:
+
+| `kind`             | `attachment`                                                               | Asked                                   |
+| ------------------ | -------------------------------------------------------------------------- | --------------------------------------- |
+| `putAttachment`    | `{ docId, field, size, mime?, name? }` as the renderer declared them        | once, before any content is sent        |
+| `getAttachment`    | `{ docId, field, size, mime, name }` of the stored file (`{ docId, field }` when there is none) | before any content is sent back |
+| `removeAttachment` | `{ docId, field }`                                                         | before the file is removed              |
+
+So an authorizer can refuse an upload by its size or type without receiving it:
+
+```ts
+const acl: Authorizer = {
+  authorize(_sender, op) {
+    if (op.kind === 'putAttachment') {
+      return op.attachment!.size! <= 5 * 1024 * 1024 && op.attachment!.mime?.startsWith('image/') === true;
+    }
+    return op.collection === 'notes';
+  },
+};
+```
+
+Inside a renderer transaction these ops carry `op.txId` like every other operation. The host checks that an upload sends exactly the bytes it declared, refuses one larger than the database's `maxAttachmentSize` (pass the same `maxAttachmentSize` to `openHost` as to `open`) or the field's `maxSize` before any content is sent, and drops unfinished uploads when the window goes away. A window may have four uploads in progress at once.
+
 ### Change log and undo
 
 When the host is opened with `changeLog` and `undo` (see [Change log and undo](/guides/change-log-undo/#in-an-electron-renderer)), the renderer's `changes()`, `changeLog`, `undo()`, `redo()`, `clearUndo()` and `onUndoChange()` are authorized too. These are database-level operations: they arrive with `collection: '*'` and list the collections they reach in `op.collections`.
@@ -202,7 +229,7 @@ await db.transaction(async (tx) => {
 });
 ```
 
-- **`tx.<collection>`** has `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete` and `search`. Reads see the transaction's own writes; nobody else sees them before the commit.
+- **`tx.<collection>`** has `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete` and `search`, and the renderer's [attachment methods](#attachments-1) `putAttachment`, `getAttachment` and `removeAttachment`. Reads see the transaction's own writes, attachment content included; nobody else sees them before the commit, and a rolled-back put stores nothing.
 - **Everything commits together** when the callback resolves, and `transaction` resolves with the callback's result. **When the callback throws**, the transaction is rolled back and `transaction` rejects with the callback's error. As in the main process, a commit fails (and writes nothing) if another writer's commit made one of the transaction's operations fail in the meantime, such as a unique value taken while it was open.
 - **Undo and the change log:** one renderer transaction is one undo step, and `{ undoable: false }` keeps it out of the history, as in the main process. Its changes are recorded in the change log as one commit.
 - **Transactions do not nest.** A `db.transaction` started inside the callback is a separate transaction.
@@ -270,7 +297,7 @@ const host = await openUtilityHost(join(app.getPath('userData'), 'app.db'), {
 host.attach(win);
 ```
 
-The module exports `schema` (required), and optionally `authorizer` and `migrations`, as named exports or on its default export. The other options (`changeLog`, `undo`, `transactions`) are plain data and are passed to `openUtilityHost`. It resolves once the database is open, and rejects with the error the utility process hit, such as `NookMigrationError`. The handle has `attach(win)`, `connectPort(port, sender)` and `close()`, as with `openHost`, plus `pid` and `onExit(listener)`. The main process only hands each window's port over once; after that the renderer talks to the utility process directly. Preload and renderer code do not change.
+The module exports `schema` (required), and optionally `authorizer` and `migrations`, as named exports or on its default export. The other options (`changeLog`, `undo`, `transactions`, `maxAttachmentSize`) are plain data and are passed to `openUtilityHost`. It resolves once the database is open, and rejects with the error the utility process hit, such as `NookMigrationError`. The handle has `attach(win)`, `connectPort(port, sender)` and `close()`, as with `openHost`, plus `pid` and `onExit(listener)`. The main process only hands each window's port over once; after that the renderer talks to the utility process directly. Preload and renderer code do not change.
 
 ### The authorizer
 
@@ -311,6 +338,24 @@ Without `restart`, the host stays down: windows that connect get a port that clo
 - **Every renderer call has a timeout**, 30 seconds by default. A call the host does not answer in time rejects with `NookTimeoutError` (from `@nookdb/electron/renderer`). Change it with `connectNook({ schema, timeoutMs })`; `0` waits forever.
 - **When the host goes away** (`host.close()`, the window is detached, the main process ends the port, or the utility process exits), pending calls reject with `NookClosedError`, live queries call their `onError` with it, and later calls reject with it at once.
 
+## Attachments
+
+A renderer puts and reads [attachments](/guides/attachments/) like the main process does:
+
+```ts
+const file = input.files[0]; // a File from <input type="file">
+const meta = await db.notes.putAttachment(noteId, 'photo', file); // name and type from the File
+const got = await db.notes.getAttachment(noteId, 'photo');         // { meta, data: Uint8Array } | null
+img.src = URL.createObjectURL(new Blob([got.data], { type: got.meta.mime }));
+await db.notes.removeAttachment(noteId, 'photo');
+```
+
+- `putAttachment` takes a `Uint8Array`, an `ArrayBuffer` or a `Blob` / `File`. A `File` is read one 1 MiB part at a time.
+- The content travels as binary `ArrayBuffer` messages of 1 MiB, never as base64 or JSON. Electron's main-process port cannot receive transferred `ArrayBuffer`s, so each part is copied once on the way.
+- `getAttachment` returns the content as a `Uint8Array`. `openAttachmentStream` is main-process only.
+- Inside a renderer `db.transaction(cb)`, `tx.<collection>.putAttachment`, `getAttachment` and `removeAttachment` run in the transaction: the put or remove is written only if it commits. A transaction's upload must finish before the transaction ends.
+- With `openUtilityHost`, uploads and downloads go straight to the utility process over the window's port; pass `maxAttachmentSize` to `openUtilityHost`.
+
 ## What about live() across windows?
 
 Yes — open the same app in two windows and writes from one render live updates in the other. The Host fans out commit notifications to every connected renderer that has an active live subscription matching the changed document. See the `electron-notes` example for a runnable demo.
@@ -321,6 +366,7 @@ The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`
 
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.** Pass `migrations` to `openHost` to run them in the main process.
 - **`explain()`, `explainAggregate()` and `explainSearch()` are not on the renderer handle.** Call them in the main process.
+- **`openAttachmentStream()` is not on the renderer handle.** `getAttachment` reads the whole file.
 
 Two limits on the main-process side belong here too:
 

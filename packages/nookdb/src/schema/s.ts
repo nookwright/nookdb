@@ -18,6 +18,7 @@
  * collection's literal field map.
  */
 
+import type { AttachmentMeta } from '../attachments.js';
 import { NookSchemaError } from '../errors.js';
 import { fromSchema } from './from.js';
 import type { FromOptions, FromSchema, FromSchemaInput } from './from.js';
@@ -40,6 +41,8 @@ interface RawField {
   items?: RawField;
   searchable?: true;
   ref?: RawRef;
+  maxSize?: number;
+  accept?: string[];
 }
 
 /** Target of a `ref` field (mirror of `RawRef` in ir.rs). */
@@ -89,6 +92,10 @@ interface FieldState {
   itemBuilder?: FieldBuilder<unknown, boolean, boolean>;
   /** Target of an `s.ref(...)` field. */
   ref?: RawRef;
+  /** Largest content of an `s.attachment()` field, in bytes. */
+  maxSize?: number;
+  /** MIME patterns an `s.attachment()` field accepts. */
+  accept?: string[];
 }
 
 // ── Shared chainable builder methods ─────────────────────────────────────────
@@ -305,6 +312,65 @@ class RefBuilder<
 
   override default(val: unknown): RefBuilder<TTarget, Opt, Null, TAs> {
     return new RefBuilder<TTarget, Opt, Null, TAs>({ ...this._state, defaultVal: val });
+  }
+}
+
+/** `type/subtype`, `type/*` or `*\/*` (mirror of `is_mime_pattern` in the core). */
+const MIME_PATTERN = /^(\*\/\*|[A-Za-z0-9!#$&^_.+-]+\/(\*|[A-Za-z0-9!#$&^_.+-]+))$/;
+
+/**
+ * A file attachment: the document holds its metadata
+ * ({@link AttachmentMeta}), the content is stored separately and written
+ * with `collection.putAttachment(...)`. The field must be `.optional()` or
+ * `.nullable()`, since a document exists before its attachment is put.
+ *
+ * `.optional()` / `.nullable()` keep the builder, so `.maxSize()` and
+ * `.accept()` can come before or after them.
+ */
+class AttachmentBuilder<Opt extends boolean = false, Null extends boolean = false> extends FieldBuilder<
+  AttachmentMeta,
+  Opt,
+  Null
+> {
+  constructor(state: FieldState = { type: 'attachment' }) {
+    super(state);
+  }
+
+  /**
+   * The largest content this field accepts, in bytes. The database-wide
+   * limit (`open(..., { maxAttachmentSize })`, 64 MiB by default) applies
+   * too; the smaller one wins.
+   */
+  maxSize(bytes: number): AttachmentBuilder<Opt, Null> {
+    if (!Number.isSafeInteger(bytes) || bytes < 0) {
+      throw new NookSchemaError(
+        `s.attachment().maxSize(bytes): bytes must be a non-negative integer, got ${String(bytes)}`,
+      );
+    }
+    return new AttachmentBuilder<Opt, Null>({ ...this._state, maxSize: bytes });
+  }
+
+  /**
+   * The MIME types this field accepts: `'image/png'`, `'image/*'` or
+   * `'*\/*'`. A put with another type fails with `NookInvalidArgError`.
+   */
+  accept(patterns: readonly string[]): AttachmentBuilder<Opt, Null> {
+    for (const p of patterns) {
+      if (typeof p !== 'string' || !MIME_PATTERN.test(p)) {
+        throw new NookSchemaError(
+          `s.attachment().accept(...): invalid MIME pattern ${JSON.stringify(p)} (expected type/subtype, type/* or */*)`,
+        );
+      }
+    }
+    return new AttachmentBuilder<Opt, Null>({ ...this._state, accept: [...patterns] });
+  }
+
+  override optional(): AttachmentBuilder<true, Null> {
+    return new AttachmentBuilder<true, Null>({ ...this._state, optional: true });
+  }
+
+  override nullable(): AttachmentBuilder<Opt, true> {
+    return new AttachmentBuilder<Opt, true>({ ...this._state, nullable: true });
   }
 }
 
@@ -669,6 +735,18 @@ export const s = {
   },
 
   /**
+   * A file attachment field. The document stores the file's metadata
+   * (`{ id, name, mime, size, sha256 }`); the content is stored once per
+   * distinct file and written with `collection.putAttachment(id, field,
+   * data)`. Must be `.optional()` or `.nullable()`; limit it with
+   * `.maxSize(bytes)` and `.accept(['image/*'])`. Attachment fields cannot
+   * be indexed, searched, sorted on or used as array items.
+   */
+  attachment(): AttachmentBuilder {
+    return new AttachmentBuilder();
+  },
+
+  /**
    * Preserves the *literal* `fields` object as `TFields` (generic is inferred
    * from the exact argument — never widened to `Fields`), so the resulting
    * `CollectionBuilder<{ id: …, email: … }>` keeps every field's concrete
@@ -700,7 +778,7 @@ export const s = {
   },
 } as const;
 
-export type { CollectionBuilder, FieldBuilder, RefBuilder };
+export type { AttachmentBuilder, CollectionBuilder, FieldBuilder, RefBuilder };
 
 // ── toDescriptor ─────────────────────────────────────────────────────────────
 
@@ -730,6 +808,8 @@ function emitFieldDescriptor(
     raw.items = emitFieldDescriptor('__item__', st.itemBuilder);
   }
   if (st.ref !== undefined) raw.ref = { ...st.ref };
+  if (st.maxSize !== undefined) raw.maxSize = st.maxSize;
+  if (st.accept !== undefined && st.accept.length > 0) raw.accept = [...st.accept];
   return raw;
 }
 
@@ -861,5 +941,22 @@ type _DateInferenceGuard = AssertTrue<
   Equals<
     (typeof _liveDates)['events']['$type'],
     { id: string; at: string; days: string[]; endsAt?: string | null }
+  >
+>;
+
+// `s.attachment()` infers the stored metadata, optional/nullable as declared.
+const _liveAttachments = {
+  notes: s.collection({
+    id: s.id(),
+    photo: s.attachment().accept(['image/*']).nullable().optional(),
+    doc: s.attachment().optional().maxSize(1024),
+  }),
+};
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type _AttachmentInferenceGuard = AssertTrue<
+  Equals<
+    (typeof _liveAttachments)['notes']['$type'],
+    { id: string; photo?: AttachmentMeta | null; doc?: AttachmentMeta }
   >
 >;

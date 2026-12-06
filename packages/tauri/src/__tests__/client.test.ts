@@ -289,6 +289,27 @@ describe('transactions', () => {
   });
 });
 
+describe('attachments', () => {
+  it('are refused with a clear error, without calling the plugin', async () => {
+    const files = {
+      files: s.collection({ id: s.id(), file: s.attachment().optional() }),
+    };
+    const p = plugin({ begin_tx: () => 13, rollback_tx: () => null });
+    const db = await connectNook({ schema: files });
+    const unsupported = /attachments are not supported with @nookdb\/tauri yet/;
+    await expect(db.files.putAttachment('f', 'file', new Uint8Array([1]))).rejects.toThrow(
+      unsupported,
+    );
+    await expect(db.files.getAttachment('f', 'file')).rejects.toBeInstanceOf(NookError);
+    await expect(db.files.openAttachmentStream('f', 'file')).rejects.toThrow(unsupported);
+    await expect(db.files.removeAttachment('f', 'file')).rejects.toThrow(unsupported);
+    await expect(
+      db.transaction((tx) => tx.files.putAttachment('f', 'file', new Uint8Array([1]))),
+    ).rejects.toThrow(unsupported);
+    expect(p.names().slice(2)).toEqual(['begin_tx', 'rollback_tx']);
+  });
+});
+
 describe('undo and the change log', () => {
   it('keeps canUndo current from commit pings and undo results', async () => {
     let commits: unknown;

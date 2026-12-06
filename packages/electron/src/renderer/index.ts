@@ -13,8 +13,15 @@ import type { Envelope, Transport } from '../shared/wire.js';
 export { NookForbiddenError, NookTimeoutError } from '../shared/errors.js';
 export { NookChangeLogTrimmedError, NookUndoConflictError } from 'nookdb/schema';
 export type { Transport } from '../shared/wire.js';
-export type { RemoteCollection, RemoteDatabase } from './proxy.js';
-export type { RemoteTransaction } from './transaction.js';
+export type {
+  RemoteAttachmentData,
+  RemoteAttachmentMethods,
+  RemoteCollection,
+  RemoteDatabase,
+  RemoteStoredAttachment,
+} from './proxy.js';
+export type { AttachmentMeta } from 'nookdb/schema';
+export type { RemoteTransaction, RemoteTxCollection, RemoteTxProxy } from './transaction.js';
 export { DEFAULT_RPC_TIMEOUT_MS };
 
 export interface ConnectNookOptions<TSchema extends SchemaShape> {

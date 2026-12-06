@@ -18,10 +18,12 @@ use crate::storage::{Entry, ReadTx, WriteTx};
 use crate::timestamps::Clock;
 
 mod aggregate;
+mod attachments;
 mod refs;
 mod replace;
 mod search;
 pub use aggregate::{AggregateExplain, AggregateSpec};
+pub use attachments::AttachmentInfo;
 pub use replace::UpsertOutcome;
 pub use search::SearchResult;
 
@@ -769,6 +771,7 @@ impl<'a> Collection<'a> {
                 delete_doc_entry(tx, &self.name, idx, d, &id)?;
             }
             crate::search::unindex_doc(tx, &self.name, self.ir, d, &id)?;
+            crate::attachments::release_doc(tx, self.ir, d, self.db.attachment_mark())?;
             if tx.delete(&self.name, &id)? {
                 removed += 1;
             }
@@ -907,6 +910,7 @@ impl<'a> Collection<'a> {
             put_doc_entry(tx, &self.name, idx, doc, id)?;
         }
         crate::search::index_doc(tx, &self.name, self.ir, doc, id)?;
+        crate::attachments::acquire_doc(tx, self.ir, doc)?;
         Ok(())
     }
 

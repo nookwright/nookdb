@@ -24,6 +24,20 @@ declare global {
       countSnaps(): number[];
       liveErrors(): string[];
       liveDispose(): void;
+      attachmentRoundTrip(
+        id: string,
+        size: number,
+      ): Promise<{
+        ok: boolean;
+        name?: string;
+        message?: string;
+        putMs?: number;
+        getMs?: number;
+        size?: number;
+        same?: boolean;
+        docMeta?: boolean;
+      }>;
+      attachmentPut(id: string, size: number): Promise<{ ok: boolean; name?: string; message?: string }>;
       disconnect(): void;
     };
     __nookLoadError?: string;
@@ -266,6 +280,46 @@ test('when the host closes, the renderer sees NookClosedError', async () => {
       .toEqual(['NookClosedError']);
     const find = await win.evaluate(() => window.__nook.findResult());
     expect(find).toMatchObject({ ok: false, name: 'NookClosedError' });
+  } finally {
+    await app.close();
+  }
+});
+
+// ─── Attachments: transferred ArrayBuffers both ways, authorizer refusal ─────
+
+test('a renderer puts and gets attachments over the bridge', async () => {
+  const app = await launch('happy');
+  try {
+    const win = await app.firstWindow();
+    await waitForNook(win);
+    expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
+
+    const small = await win.evaluate(() => window.__nook.attachmentRoundTrip('f1', 5 * 1024 * 1024 + 3));
+    expect(small).toMatchObject({ ok: true, size: 5 * 1024 * 1024 + 3, same: true, docMeta: true });
+
+    const MiB50 = 50 * 1024 * 1024;
+    const big = await win.evaluate((n) => window.__nook.attachmentRoundTrip('f2', n), MiB50);
+    expect(big).toMatchObject({ ok: true, size: MiB50, same: true });
+    const mbps = (ms: number): string => ((50 / ms) * 1000).toFixed(1);
+    console.log(
+      `bridge 50 MiB: put ${big.putMs!.toFixed(0)} ms (${mbps(big.putMs!)} MiB/s), ` +
+        `get ${big.getMs!.toFixed(0)} ms (${mbps(big.getMs!)} MiB/s)`,
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test('the authorizer refuses an attachment upload by its declared size', async () => {
+  const app = await launch('deny');
+  try {
+    const win = await app.firstWindow();
+    await waitForNook(win);
+    expect((await win.evaluate(() => window.__nook.connect())).ok).toBe(true);
+    const refused = await win.evaluate(() => window.__nook.attachmentPut('f', 2 * 1024 * 1024));
+    expect(refused).toMatchObject({ ok: false, name: 'NookForbiddenError' });
+    const allowed = await win.evaluate(() => window.__nook.attachmentPut('g', 1024));
+    expect(allowed).toEqual({ ok: true });
   } finally {
     await app.close();
   }

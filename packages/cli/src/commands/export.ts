@@ -215,6 +215,11 @@ export function registerExportCommand(program: Command, ctx: ExportCmdCtx): void
     .option('--schema <module>', 'schema module; enables --filter and orders fields as declared')
     .option('--filter <json>', 'only export documents matching this filter (needs --schema)')
     .option('--json', 'print the summary as JSON (with --out)', false)
+    .addHelpText(
+      'after',
+      '\nAttachment fields are exported as their metadata ({ id, name, mime, size, sha256 }),\n' +
+        'not their content. Use `nookdb backup` / `nookdb restore` to move files.',
+    )
     .action(async (db: string, opts: ExportOpts) => {
       if (opts.filter !== undefined && opts.schema === undefined) {
         throw new Error('[invalid_arg] --filter needs --schema <module>');

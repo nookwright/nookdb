@@ -15,6 +15,10 @@ export interface RawField {
   items?: RawField;
   searchable?: boolean;
   ref?: { collection: string; onDelete?: string; as?: string };
+  /** Largest content of an attachment field, in bytes. */
+  maxSize?: number;
+  /** MIME patterns an attachment field accepts. */
+  accept?: string[];
 }
 
 /** An index of the schema descriptor. */
@@ -69,6 +73,8 @@ function constraintsOf(f: RawField): string[] {
   if (f.min !== undefined) out.push(`min ${String(f.min)}${unit}`);
   if (f.max !== undefined) out.push(`max ${String(f.max)}${unit}`);
   if (f.regex !== undefined) out.push(`/${f.regex}/`);
+  if (f.maxSize !== undefined) out.push(`max ${String(f.maxSize)} bytes`);
+  if (f.accept !== undefined && f.accept.length > 0) out.push(`accept ${f.accept.join(', ')}`);
   return out;
 }
 

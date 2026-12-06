@@ -70,6 +70,9 @@ import type {
   ChangesOptions, ChangeStream, UndoState, UndoSource, TransactionOptions,
   StandardSchemaV1,           // the Standard Schema interface collections and fields implement
   FromOptions,                // s.from(schema, { id })
+  AttachmentMeta,             // what an s.attachment() field holds
+  AttachmentField,            // the attachment field names of a document type
+  AttachmentData, PutAttachmentOptions, StoredAttachment, AttachmentStream,
 } from 'nookdb';
 ```
 
@@ -99,6 +102,8 @@ Opens the database file at `path`, creating it and any missing parent directorie
 const db = await open('./app.db', { schema });        // a file
 const scratch = await open(':memory:', { schema });   // in memory, e.g. in tests
 ```
+
+`options.maxAttachmentSize` sets the largest [attachment](/guides/attachments/) the handle accepts, in bytes (default 64 MiB).
 
 In Rust, `nookdb_core::Database::open_in_memory()` opens the same kind of database, and `Database::is_in_memory()` tells the two apart.
 
@@ -206,7 +211,18 @@ interface Collection<Doc, Rel> {
   liveCount(filter?: Filter<Doc>): LiveQuery<Doc, number>;
   liveAggregate<S extends AggregateSpec<Doc>>(spec: S): LiveQuery<Doc, AggregateRow<Doc, S>[]>;
   liveSearch(query: string, options?: SearchOptions<Doc>): LiveQuery<Doc, SearchHit<Doc>[]>;
+  // attachments (s.attachment() fields); content and document in one transaction
+  putAttachment(id: string, field: AttachmentField<Doc>, data: AttachmentData,
+                options?: { name?: string; mime?: string }): Promise<AttachmentMeta>;
+  getAttachment(id: string, field: AttachmentField<Doc>): Promise<{ meta: AttachmentMeta; data: Buffer } | null>;
+  openAttachmentStream(id: string, field: AttachmentField<Doc>):
+    Promise<{ meta: AttachmentMeta; stream: ReadableStream<Uint8Array> } | null>;
+  removeAttachment(id: string, field: AttachmentField<Doc>): Promise<boolean>;
 }
+
+interface AttachmentMeta { id: string; name: string; mime: string; size: number; sha256: string }
+// Buffer | Uint8Array | ArrayBuffer | Blob | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array | string>
+type AttachmentData = /* … */;
 
 interface AggregateSpec<Doc> {
   filter?: Filter<Doc>;
@@ -292,6 +308,8 @@ s.collection(fields).timestamps(options?: {
 });
 ```
 
+`putAttachment`, `getAttachment` and `removeAttachment` are also on `tx.<collection>` inside `db.transaction`. Files larger than the field's `.maxSize()` or the `maxAttachmentSize` open option (64 MiB by default) are refused with `NookInvalidArgError`. See [Attachments](/guides/attachments/).
+
 `insertMany` writes every document or none, in one durable commit. When it rejects, the error's `index` property is the position of the first failing document. See [Insert many](/guides/queries/#insert-many).
 
 `Filter`, `FieldOperators`, `QueryPlan`, `AggregateSpec`, `AggregateRow`, `AggregatePlan`, `NumberField`, `OrderableField` and `GroupableField` are exported type names (`Filter` and `AggregateSpec` are simplified above). Aggregations are described in [Queries: Aggregations](/guides/queries/#aggregations). The operators, the sort rules, indexes and `explain` are in the [Queries guide](/guides/queries/).
@@ -325,6 +343,7 @@ const host = await openHost(path, {
   authorizer?,                     // Authorizer; without one every renderer op is refused
   migrations?, changeLog?, undo?,  // as for open()
   transactions?: { timeoutMs?, maxOpen? }, // renderer transactions: 30 000 ms, 16 per window
+  maxAttachmentSize?,              // as for open(); larger renderer uploads are refused up front
 });
 host.attach(win);                  // → detach()
 host.connectPort(port, sender);
@@ -335,7 +354,7 @@ import { openUtilityHost } from '@nookdb/electron/utility';
 const host = await openUtilityHost(path, {
   module,                          // absolute path or file: URL; exports schema, authorizer?, migrations?
   authorizer?,                     // runs in the main process instead (one round trip per op)
-  changeLog?, undo?, transactions?,
+  changeLog?, undo?, transactions?, maxAttachmentSize?,
   restart?: boolean | { maxRestarts? }, // true = 3 restarts
 });
 host.attach(win); host.connectPort(port, sender); await host.close();
@@ -351,6 +370,8 @@ import { connectNook, NookForbiddenError, NookTimeoutError } from '@nookdb/elect
 const db = await connectNook({ schema, timeoutMs? }); // RemoteDatabase<typeof schema>
 db.todos.find(filter, options);    // every Collection method except explain*
 await db.transaction(async (tx) => { … }, { undoable? }); // runs on the host, as in main
+await db.notes.putAttachment(id, 'photo', file); // Uint8Array | ArrayBuffer | Blob; also on tx.<collection>
+await db.notes.getAttachment(id, 'photo');       // { meta, data: Uint8Array } | null
 db.changes(); db.changeLog; db.undo(); db.redo(); db.canUndo; db.onUndoChange(fn);
 db.close();                        // = db.disconnect()
 ```

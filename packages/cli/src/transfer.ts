@@ -158,6 +158,20 @@ export function valueForCell(
       }
       return { value: raw };
     }
+    case 'attachment': {
+      // Metadata as exported: a JSON object. Its content must already be
+      // stored in the target database.
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = undefined;
+      }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return { error: `${what}: expected attachment metadata as a JSON object` };
+      }
+      return { value: parsed };
+    }
     case 'array': {
       let parsed: unknown;
       try {

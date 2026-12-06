@@ -65,6 +65,12 @@ export interface OpenSchemaOptions<TSchema extends SchemaShape> {
    * it starts empty on every open, and migrations are never undoable.
    */
   undo?: boolean | UndoOptions<keyof TSchema & string>;
+  /**
+   * The largest attachment this handle accepts, in bytes (default 64 MiB).
+   * An `s.attachment().maxSize(...)` lower than this applies to its field.
+   * A larger put fails with `NookInvalidArgError`.
+   */
+  maxAttachmentSize?: number;
 }
 
 /** Change log retention, for `open(path, { changeLog })`. */
@@ -104,6 +110,18 @@ function changeLogJson(changeLog: OpenSchemaOptions<SchemaShape>['changeLog']): 
       maxAge: positiveInt(changeLog.maxAge, 'changeLog.maxAge'),
     },
   });
+}
+
+/** The options JSON `openWithSchema` takes, or `undefined` for none. */
+function openOptionsJson(options: OpenSchemaOptions<SchemaShape>): string | undefined {
+  const changeLog = changeLogJson(options.changeLog);
+  const max = options.maxAttachmentSize;
+  if (max === undefined) return changeLog;
+  if (typeof max !== 'number' || !Number.isSafeInteger(max) || max < 0) {
+    throw new NookInvalidArgError('maxAttachmentSize must be a non-negative integer');
+  }
+  const json = changeLog === undefined ? {} : (JSON.parse(changeLog) as Record<string, unknown>);
+  return JSON.stringify({ ...json, maxAttachmentSize: max });
 }
 
 /** The JSON `enableUndo` takes, or `undefined` when undo is off. */
@@ -178,7 +196,7 @@ export async function open<TSchema extends SchemaShape>(
   assertCollectionNamesAllowed(options.schema, RESERVED_COLLECTION_NAMES);
   const migrations = options.migrations ?? [];
   validateMigrations(migrations);
-  const openJson = changeLogJson(options.changeLog);
+  const openJson = openOptionsJson(options);
   const enableUndo = undoJson(options.undo, options.schema);
 
   let native: NativeSchemaDatabase;
@@ -301,6 +319,7 @@ export type { LiveIdleValue, LiveKind, LiveNative } from './live.js';
 export { s, toDescriptor } from './schema/s.js';
 export type {
   AnyBuilder,
+  AttachmentBuilder,
   DocOf,
   OnDelete,
   RefOptions,
@@ -316,6 +335,16 @@ export type {
   WithIncluded,
 } from './relations.js';
 export type { FromOptions } from './schema/from.js';
+export type {
+  AttachmentData,
+  AttachmentField,
+  AttachmentMeta,
+  AttachmentMethods,
+  AttachmentStream,
+  CollectionAttachmentMethods,
+  PutAttachmentOptions,
+  StoredAttachment,
+} from './attachments.js';
 export type { StandardSchemaV1 } from './schema/standard-schema.js';
 export {
   NookError,

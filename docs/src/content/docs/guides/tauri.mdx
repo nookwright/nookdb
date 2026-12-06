@@ -265,6 +265,10 @@ Generate `schema.json` at build time with `toDescriptor` from `nookdb/schema`.
 
 Errors are the same `Nook*Error` classes `nookdb` throws (`NookSchemaError`, `NookConflictError`, `NookReferenceError` and the rest), so `instanceof` checks are shared with Node code. `@nookdb/tauri` adds `NookForbiddenError` for a command the capability does not grant or a collection outside the scope. If the plugin is not registered, `connectNook` rejects with a `NookError` that says so.
 
+## Attachments
+
+[`s.attachment()`](/guides/attachments/) fields can be declared and their metadata reads like any other field, but the plugin cannot move file content yet: `putAttachment`, `getAttachment`, `openAttachmentStream` and `removeAttachment` (on a collection or on `tx.<collection>`) reject with a `NookError` without calling the plugin. Store files with the Tauri file system APIs for now, or use attachments from Node or Electron.
+
 ## Differences from Electron
 
 |                         | Electron (`@nookdb/electron`)                                      | Tauri (`@nookdb/tauri`)                                                    |
@@ -277,6 +281,7 @@ Errors are the same `Nook*Error` classes `nookdb` throws (`NookSchemaError`, `No
 | Transport               | `MessageChannel` port through the preload                          | Tauri commands; live queries over `tauri::ipc::Channel`                    |
 | Native addon            | `nookdb`'s Node binding in the main process                        | None: the plugin links the Rust core                                       |
 | Undo history            | In the main process                                                | In the app process, shared by all windows                                  |
+| [Attachments](/guides/attachments/) | `putAttachment`, `getAttachment`, `removeAttachment` from a renderer | Not supported yet: the attachment methods reject with a `NookError`        |
 
 ## Example
 

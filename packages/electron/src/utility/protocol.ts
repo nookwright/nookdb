@@ -16,6 +16,7 @@ export interface UtilityOpenOptions {
   changeLog?: boolean | ChangeLogOptions;
   undo?: boolean | UndoOptions;
   transactions?: HostTransactionOptions;
+  maxAttachmentSize?: number;
 }
 
 /** Main process → utility process. */

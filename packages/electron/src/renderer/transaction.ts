@@ -11,8 +11,14 @@
  */
 
 import { NookTransactionError } from 'nookdb/schema';
-import type { SchemaShape, TransactionOptions, TxProxy } from 'nookdb/schema';
+import type {
+  RelationsOf,
+  SchemaShape,
+  TransactionOptions,
+  TxCollection,
+} from 'nookdb/schema';
 import type { RpcDispatcher } from '../shared/rpc.js';
+import type { RemoteAttachmentMethods } from './proxy.js';
 import { mapBridgeError } from '../shared/errors.js';
 import type { TxAction } from '../shared/wire.js';
 
@@ -22,9 +28,25 @@ export type TxQueriesFor = (
   txId: string,
 ) => Record<string, (...args: never[]) => Promise<unknown>>;
 
+/**
+ * `tx.<collection>` in a renderer transaction: the main-process
+ * {@link TxCollection}, with the renderer's attachment methods (bytes or a
+ * `Blob` in, a `Uint8Array` out), which run inside the transaction.
+ */
+export type RemoteTxCollection<TDoc, TRel = Record<never, never>> = Omit<
+  TxCollection<TDoc, TRel>,
+  'putAttachment' | 'getAttachment' | 'removeAttachment'
+> &
+  RemoteAttachmentMethods<TDoc>;
+
+/** The `tx` a renderer's `db.transaction(cb)` passes to its callback. */
+export type RemoteTxProxy<TSchema extends SchemaShape> = {
+  readonly [K in keyof TSchema]: RemoteTxCollection<TSchema[K]['$type'], RelationsOf<TSchema, K>>;
+};
+
 /** The `transaction` member of a renderer handle. */
 export type RemoteTransaction<TSchema extends SchemaShape> = <T>(
-  cb: (tx: TxProxy<TSchema>) => Promise<T>,
+  cb: (tx: RemoteTxProxy<TSchema>) => Promise<T>,
   options?: TransactionOptions,
 ) => Promise<T>;
 
@@ -44,7 +66,7 @@ function makeRemoteTxProxy<TSchema extends SchemaShape>(
   schema: TSchema,
   txId: string,
   ended: () => boolean,
-): TxProxy<TSchema> {
+): RemoteTxProxy<TSchema> {
   const proxy: Record<string, unknown> = {};
   for (const collName of Object.keys(schema)) {
     const queries = queriesFor(collName, txId) as Record<
@@ -64,7 +86,7 @@ function makeRemoteTxProxy<TSchema extends SchemaShape>(
     }
     proxy[collName] = guarded;
   }
-  return proxy as TxProxy<TSchema>;
+  return proxy as RemoteTxProxy<TSchema>;
 }
 
 /** Builds the renderer's `db.transaction`. */
@@ -74,7 +96,7 @@ export function makeRemoteTransaction<TSchema extends SchemaShape>(
   queriesFor: TxQueriesFor,
 ): RemoteTransaction<TSchema> {
   return async <T>(
-    cb: (tx: TxProxy<TSchema>) => Promise<T>,
+    cb: (tx: RemoteTxProxy<TSchema>) => Promise<T>,
     options?: TransactionOptions,
   ): Promise<T> => {
     const begun = (await step(dispatcher, 'begin', {

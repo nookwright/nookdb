@@ -80,6 +80,30 @@ export type ParsedRequest =
       undoable: boolean;
     }
   | { kind: 'unwatch' }
+  | {
+      kind: 'attachment-put';
+      id: string;
+      collection: string;
+      docId: string;
+      field: string;
+      size: number;
+      name: string | undefined;
+      mime: string | undefined;
+      /** The renderer transaction the put runs in; undefined outside one. */
+      txId?: string | undefined;
+    }
+  | { kind: 'attachment-chunk'; uploadId: string; data: Uint8Array }
+  | { kind: 'attachment-put-end'; id: string; uploadId: string }
+  | { kind: 'attachment-put-abort'; uploadId: string }
+  | {
+      kind: 'attachment-get' | 'attachment-remove';
+      id: string;
+      collection: string;
+      docId: string;
+      field: string;
+      /** The renderer transaction the operation runs in; undefined outside one. */
+      txId?: string | undefined;
+    }
   /** A host-to-renderer envelope type; never sent by a well-behaved renderer. */
   | { kind: 'ignore' }
   | { kind: 'invalid'; type: string | undefined; id: string | undefined; message: string };
@@ -231,6 +255,31 @@ function readArgs(env: Record<string, unknown>): {
 }
 
 /** The `liveKind` of a `subscribe` (absent means `'list'`). */
+function optStr(env: Record<string, unknown>, field: string): string | undefined {
+  return env[field] === undefined ? undefined : str(env, field);
+}
+
+/** The bytes of an `attachment-chunk` (an `ArrayBuffer` or a typed-array view). */
+function chunkData(env: Record<string, unknown>): Uint8Array {
+  const v = env.data;
+  // By tag, not `instanceof`: a buffer deserialized from another context
+  // has that context's `ArrayBuffer` prototype.
+  if (Object.prototype.toString.call(v) === '[object ArrayBuffer]') {
+    return new Uint8Array(v as ArrayBuffer);
+  }
+  if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  throw new Invalid("'data' must be an ArrayBuffer");
+}
+
+/** The `collection` / `docId` / `field` of an attachment request. */
+function attachmentTarget(env: Record<string, unknown>): {
+  collection: string;
+  docId: string;
+  field: string;
+} {
+  return { collection: str(env, 'collection'), docId: str(env, 'docId'), field: str(env, 'field') };
+}
+
 function liveKindOf(env: Record<string, unknown>): LiveKind {
   if (env.liveKind === undefined) return 'list';
   const kind = str(env, 'liveKind');
@@ -256,20 +305,32 @@ function parseTx(raw: Record<string, unknown>): ParsedRequest {
   };
 }
 
+/** Requests that may run inside a renderer transaction (and so carry a `txId`). */
+const TX_KINDS: ReadonlySet<ParsedRequest['kind']> = new Set<ParsedRequest['kind']>([
+  'query',
+  'attachment-put',
+  'attachment-get',
+  'attachment-remove',
+]);
+
 /** Checks and parses one raw value received from a renderer. */
 export function parseRequest(raw: unknown): ParsedRequest {
   const req = parseEnvelope(raw);
-  // A query may run inside a renderer transaction.
-  if (req.kind === 'query' && isRecord(raw) && raw.txId !== undefined) {
+  // A query or attachment operation may run inside a renderer transaction.
+  if (TX_KINDS.has(req.kind) && isRecord(raw) && raw.txId !== undefined) {
+    const r = req as Extract<
+      ParsedRequest,
+      { kind: 'query' | 'attachment-put' | 'attachment-get' | 'attachment-remove' }
+    >;
     if (typeof raw.txId !== 'string') {
       return {
         kind: 'invalid',
-        type: 'query',
-        id: req.id,
-        message: "malformed query envelope: 'txId' must be a string",
+        type: raw.type as string,
+        id: r.id,
+        message: `malformed ${raw.type as string} envelope: 'txId' must be a string`,
       };
     }
-    req.txId = raw.txId;
+    r.txId = raw.txId;
   }
   return req;
 }
@@ -426,11 +487,30 @@ function parseEnvelope(raw: unknown): ParsedRequest {
         return parseTx(raw);
       case 'history-unwatch':
         return { kind: 'unwatch' };
+      case 'attachment-put':
+        return {
+          kind: 'attachment-put',
+          id: str(raw, 'id'),
+          ...attachmentTarget(raw),
+          size: nonNegativeInt(raw.size, 'size'),
+          name: optStr(raw, 'name'),
+          mime: optStr(raw, 'mime'),
+        };
+      case 'attachment-chunk':
+        return { kind: 'attachment-chunk', uploadId: str(raw, 'uploadId'), data: chunkData(raw) };
+      case 'attachment-put-end':
+        return { kind: 'attachment-put-end', id: str(raw, 'id'), uploadId: str(raw, 'uploadId') };
+      case 'attachment-put-abort':
+        return { kind: 'attachment-put-abort', uploadId: str(raw, 'uploadId') };
+      case 'attachment-get':
+      case 'attachment-remove':
+        return { kind: type, id: str(raw, 'id'), ...attachmentTarget(raw) };
       case 'hello-ack':
       case 'response':
       case 'subscribe-emit':
       case 'history-ping':
       case 'bye':
+      case 'attachment-data':
         return { kind: 'ignore' };
       default:
         return { kind: 'invalid', type, id, message: `unknown envelope type '${type}'` };

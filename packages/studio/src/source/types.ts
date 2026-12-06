@@ -51,7 +51,7 @@ export interface AggregateResult {
 /** One field of a collection, from the schema. */
 export interface FieldInfo {
   name: string;
-  /** `id`, `string`, `number`, `boolean`, `date`, `enum`, `array` or `ref`. */
+  /** `id`, `string`, `number`, `boolean`, `date`, `enum`, `array`, `ref` or `attachment`. */
   type: string;
   optional: boolean;
   nullable: boolean;

@@ -65,6 +65,12 @@ See the [CLI guide](/guides/cli/) for full flag reference.
 
 A backup holds the documents, not the [full-text search](/guides/full-text-search/) index. `restore` rebuilds the index from the restored documents and the schema of the database it restores into, so searches work as soon as it returns, and backups from any version restore the same way.
 
+## Attachments
+
+A backup holds the content of every [attachment](/guides/attachments/), and `restore` brings it back with the documents. A database that holds attachments is written in `.nbkp` format version 2 (version 1 plus an attachment section); one without attachments is still written as version 1, which older releases can read. Restore reads both versions, so backups made before attachments existed restore unchanged.
+
+`nookdb export` is different: it writes attachment metadata only. Use backup and restore to move files.
+
 ## File format
 
-The `.nbkp` v1 format is documented in the [reference](/reference/nbkp-format/) — header, length-prefixed entries, sentinel, CRC32 footer. Inspectable by any reader that follows the spec.
+The `.nbkp` format is documented in the [reference](/reference/nbkp-format/) — header, length-prefixed entries, sentinel, CRC32 footer. Inspectable by any reader that follows the spec.

@@ -49,6 +49,8 @@ export interface FieldStateView {
   readonly variants?: readonly string[];
   readonly defaultVal?: unknown;
   readonly itemBuilder?: FieldView;
+  readonly maxSize?: number;
+  readonly accept?: readonly string[];
 }
 
 /** A field builder, seen structurally. */
@@ -225,6 +227,61 @@ function checkNumber(st: FieldStateView, v: unknown, path: Path, issues: Issues)
   }
 }
 
+const ATTACHMENT_KEYS = ['id', 'mime', 'name', 'sha256', 'size'];
+
+/** `true` when `mime` matches one of `accept` (mirror of the core rule). */
+function mimeAccepted(accept: readonly string[], mime: string): boolean {
+  if (accept.length === 0) return true;
+  const essence = (mime.split(';')[0] ?? '').trim().toLowerCase();
+  return accept.some((raw) => {
+    const p = raw.toLowerCase();
+    return p === '*/*' || p === essence || (p.endsWith('/*') && essence.startsWith(p.slice(0, -1)));
+  });
+}
+
+/**
+ * Checks attachment metadata. Whether its content is stored can only be
+ * checked by the database, on write.
+ */
+function checkAttachment(st: FieldStateView, v: unknown, path: Path, issues: Issues): void {
+  const o = v as Record<string, unknown>;
+  const ok =
+    typeof v === 'object' &&
+    v !== null &&
+    !Array.isArray(v) &&
+    Object.keys(o).sort().join(',') === ATTACHMENT_KEYS.join(',') &&
+    typeof o.id === 'string' &&
+    typeof o.name === 'string' &&
+    typeof o.mime === 'string' &&
+    typeof o.size === 'number' &&
+    Number.isSafeInteger(o.size) &&
+    o.size >= 0 &&
+    typeof o.sha256 === 'string' &&
+    /^[0-9a-f]{64}$/.test(o.sha256);
+  if (!ok) {
+    issues.push({
+      message:
+        'Expected attachment metadata { id, name, mime, size, sha256 }; use putAttachment to store a file',
+      path,
+    });
+    return;
+  }
+  const size = o.size as number;
+  const mime = o.mime as string;
+  if (st.maxSize !== undefined && size > st.maxSize) {
+    issues.push({
+      message: `Attachment of ${String(size)} bytes exceeds the maxSize of ${String(st.maxSize)} bytes`,
+      path,
+    });
+  }
+  if (!mimeAccepted(st.accept ?? [], mime)) {
+    issues.push({
+      message: `MIME type ${JSON.stringify(mime)} is not accepted (accepts ${(st.accept ?? []).join(', ')})`,
+      path,
+    });
+  }
+}
+
 /** Checks a non-null value against a field (or array item) descriptor. */
 function checkValue(st: FieldStateView, v: unknown, path: Path, issues: Issues): void {
   switch (st.type) {
@@ -268,6 +325,9 @@ function checkValue(st: FieldStateView, v: unknown, path: Path, issues: Issues):
       });
       return;
     }
+    case 'attachment':
+      checkAttachment(st, v, path, issues);
+      return;
     default:
       issues.push({ message: `Unknown field type "${st.type}" in the schema`, path });
   }

@@ -33,6 +33,7 @@ import {
   type ExactAggregateSpec,
 } from './aggregate.js';
 import { applyDefaults } from './schema/defaults.js';
+import { txAttachmentMethods, type AttachmentMethods } from './attachments.js';
 import {
   assertSearchQuery,
   serializeSearchOptions,
@@ -223,7 +224,8 @@ export type SchemaShape = Record<string, CollectionBuilderLike<unknown>>;
  * called: a failing write rejects at once and leaves the transaction as it
  * was, so the callback may catch the error and go on.
  */
-export interface TxCollection<TDoc, TRel = Record<never, never>> {
+export interface TxCollection<TDoc, TRel = Record<never, never>>
+  extends AttachmentMethods<TDoc> {
   insert(doc: Partial<TDoc>): Promise<void>;
   insertMany(docs: readonly Partial<TDoc>[]): Promise<string[]>;
   find<const I extends readonly IncludeKey<TRel>[]>(
@@ -795,6 +797,7 @@ function makeTxCollection<TDoc>(
   builder: CollectionBuilderLike<TDoc>,
 ): TxCollection<TDoc> {
   const impl = {
+    ...txAttachmentMethods<TDoc>(native, txHandle, collName, builder),
     async insert(doc: Partial<TDoc>): Promise<void> {
       const filled = applyDefaults(builder, doc as Record<string, unknown>);
       try {

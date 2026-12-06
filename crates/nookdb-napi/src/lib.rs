@@ -15,6 +15,9 @@
 
 pub mod backup;
 pub mod database;
+// After `database`: napi registers `#[napi] impl JsDatabase` blocks under
+// the class name declared on the struct only once that module is seen.
+pub mod attachments;
 pub mod error;
 pub mod history;
 pub mod live;

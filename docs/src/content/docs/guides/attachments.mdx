@@ -1,0 +1,131 @@
+---
+title: Attachments
+description: s.attachment() fields for files and images, putAttachment / getAttachment / openAttachmentStream / removeAttachment, size and type limits, transactions, undo, backup and the Electron bridge.
+---
+
+An attachment field holds a file: a photo, a PDF, a voice note. The document stores the file's metadata; the content is stored by the database next to your documents, in the same file and the same transactions.
+
+```ts
+import { open, s } from 'nookdb';
+
+const schema = {
+  notes: s.collection({
+    id: s.id(),
+    title: s.string(),
+    photo: s.attachment().accept(['image/*']).maxSize(10 * 1024 * 1024).nullable().optional(),
+  }),
+};
+
+const db = await open('app.db', { schema });
+
+await db.notes.insert({ id: 'n1', title: 'Holiday' });
+const meta = await db.notes.putAttachment('n1', 'photo', await readFile('beach.jpg'), {
+  name: 'beach.jpg',
+  mime: 'image/jpeg',
+});
+// meta: { id, name: 'beach.jpg', mime: 'image/jpeg', size: 482113, sha256: '…' }
+
+const got = await db.notes.getAttachment('n1', 'photo'); // { meta, data: Buffer } | null
+await db.notes.removeAttachment('n1', 'photo');           // true
+```
+
+## Declaring an attachment field
+
+`s.attachment()` must be `.optional()` or `.nullable()`, because a document exists before its file is put. `open()` rejects the schema with `NookSchemaError` otherwise.
+
+- `.maxSize(bytes)`: the largest file this field accepts.
+- `.accept(patterns)`: the MIME types it accepts: `'image/png'`, `'image/*'` or `'*/*'`.
+
+The field's TypeScript type is `AttachmentMeta`:
+
+```ts
+interface AttachmentMeta {
+  id: string;     // unique per put
+  name: string;   // the name you gave ('' when none)
+  mime: string;   // lower case; 'application/octet-stream' by default
+  size: number;   // bytes
+  sha256: string; // SHA-256 of the content, hex
+}
+```
+
+Attachment fields live at the top level of a document. They cannot be array items, indexed, searched, sorted on or grouped by.
+
+## Putting a file
+
+`putAttachment(id, field, data, { name?, mime? })` stores the file and sets the field in **one transaction**, then returns the metadata the document now holds. `data` may be:
+
+- a `Buffer`, `Uint8Array` or `ArrayBuffer`;
+- a `Blob` or `File` (its name and type are the defaults);
+- a web `ReadableStream`, or any async iterable of chunks, such as `fs.createReadStream(path)`.
+
+A stream is read into memory before the write, and the read stops as soon as it passes the size limit.
+
+Putting a file into a field that already holds one replaces it. The old content is released, and deleted once no document refers to it.
+
+The put fails with:
+
+- `NookInvalidArgError`: no document has that id, the file is too large, or its MIME type is malformed or not accepted by the field.
+- `NookSchemaError`: the field is not an attachment field.
+
+## Reading a file
+
+- `getAttachment(id, field)` returns `{ meta, data: Buffer }`, or `null` when there is no such document or it holds no file there.
+- `openAttachmentStream(id, field)` returns `{ meta, stream }`, where `stream` is a web `ReadableStream` that reads the content from the database one chunk (1 MiB) at a time as you consume it. Use `Readable.fromWeb(stream)` from `node:stream` to get a Node stream.
+
+  If every document holding the content changes while you read, the content can be deleted under the stream; the stream then errors with `NookConflictError`.
+
+## Removing a file
+
+`removeAttachment(id, field)` clears the field (`null` when it is nullable, removed otherwise) and releases the content. It returns `false` when the document held no file there.
+
+Deleting a document releases its files in the same transaction, including documents deleted by a relation's `onDelete: 'cascade'`.
+
+## Storage
+
+- The content is stored in chunks of 1 MiB in its own table of the database file.
+- Content is addressed by its SHA-256, so the same file put twice (in one document or many) is stored once.
+- The database counts how many document fields refer to each content and deletes it when the count reaches zero. Copying a document's metadata to another document (with `insert`, `update` or `upsert`) shares the content too.
+- Metadata whose content is not stored cannot be written: such a write fails with `NookInvalidArgError` ("… is not stored"). The only way to add content is `putAttachment`.
+
+## Size limits
+
+Every database has a limit, 64 MiB by default. Change it when you open the database:
+
+```ts
+const db = await open('app.db', { schema, maxAttachmentSize: 256 * 1024 * 1024 });
+```
+
+A field's `.maxSize()` applies too: the smaller of the two wins. A larger put fails with `NookInvalidArgError: attachment too large: … bytes exceeds the …-byte limit of notes.photo`.
+
+Attachments are read and written whole in memory (except `openAttachmentStream`), so keep the limit at a size your app can hold.
+
+## Transactions
+
+`putAttachment`, `getAttachment` and `removeAttachment` work on `tx.<collection>` inside `db.transaction`. The content is written with the transaction's other writes and rolled back with them. A rolled-back put leaves nothing behind.
+
+```ts
+await db.transaction(async (tx) => {
+  await tx.notes.insert({ id: 'n2', title: 'Scan' });
+  await tx.notes.putAttachment('n2', 'photo', scan, { mime: 'image/png' });
+});
+```
+
+## Live queries, change log and undo
+
+- A put or remove is an update of the document, so live queries over it emit, and the change log records it.
+- The change log records the metadata, never the content.
+- `db.undo()` of a put restores the previous metadata, and with it the previous file. Content an undo or redo step could bring back is kept while that step is in the history. Once the step leaves the history (it is pushed out by `limit`, the history is cleared, or the database is reopened), the content is deleted at the next write.
+- If the content of a step was already deleted, the undo returns a conflict ("its attachment content is no longer stored") instead of restoring metadata without a file.
+
+## Backup, restore and export
+
+- `db.backup()` and `nookdb backup` include the content. See [Backup / restore](/guides/backup-restore/).
+- `nookdb export` writes the metadata only, not the content. Importing such metadata works only into a database that already holds the content (one restored from a backup, for example); otherwise the import fails with "… is not stored". Use backup and restore to move files between databases.
+
+## Electron
+
+A renderer has `putAttachment`, `getAttachment` and `removeAttachment` too, also on `tx.<collection>` inside a renderer's `db.transaction`, and with the database hosted in a utility process (`openUtilityHost`). See [Electron bridge](/guides/electron-bridge/#attachments-1).
+
+## Tauri
+
+`@nookdb/tauri` does not move attachment content yet: its attachment methods reject with a `NookError`. See [Tauri](/guides/tauri/#attachments).

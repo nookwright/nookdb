@@ -11,5 +11,6 @@ export const schema = {
     id: s.id(),
     title: s.string(),
     done: s.boolean().default(false),
+    file: s.attachment().optional(),
   }),
 };

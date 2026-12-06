@@ -131,6 +131,7 @@ const fn type_name(ty: &FieldType) -> &'static str {
         FieldType::Enum => "enum",
         FieldType::Date => "date",
         FieldType::Array(_) => "array",
+        FieldType::Attachment => "attachment",
     }
 }
 
@@ -203,8 +204,11 @@ impl AggregateSpec {
         }
         for f in &self.group_by {
             let ty = field_ty("group by", f)?;
-            if matches!(ty, FieldType::Array(_)) {
-                return Err(schema(format!("cannot group by array field {f:?}")));
+            if matches!(ty, FieldType::Array(_) | FieldType::Attachment) {
+                return Err(schema(format!(
+                    "cannot group by {} field {f:?}",
+                    type_name(ty)
+                )));
             }
         }
         for (op, fields) in [("sum", &self.sum), ("avg", &self.avg)] {
@@ -221,7 +225,10 @@ impl AggregateSpec {
         for (op, fields) in [("min", &self.min), ("max", &self.max)] {
             for f in fields {
                 let ty = field_ty(op, f)?;
-                if matches!(ty, FieldType::Bool | FieldType::Array(_)) {
+                if matches!(
+                    ty,
+                    FieldType::Bool | FieldType::Array(_) | FieldType::Attachment
+                ) {
                     return Err(schema(format!(
                         "cannot take the {op} of field {f:?}: {op} needs a number, string or \
                          date field, {f:?} is a {} field",

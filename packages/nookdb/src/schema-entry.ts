@@ -14,6 +14,7 @@
 export { s, toDescriptor } from './schema/s.js';
 export type {
   AnyBuilder,
+  AttachmentBuilder,
   DocOf,
   OnDelete,
   RefOptions,
@@ -29,6 +30,16 @@ export type {
   WithIncluded,
 } from './relations.js';
 export type { FromOptions } from './schema/from.js';
+export type {
+  AttachmentData,
+  AttachmentField,
+  AttachmentMeta,
+  AttachmentMethods,
+  AttachmentStream,
+  CollectionAttachmentMethods,
+  PutAttachmentOptions,
+  StoredAttachment,
+} from './attachments.js';
 export type { StandardSchemaV1 } from './schema/standard-schema.js';
 export { assertCollectionNamesAllowed, RESERVED_COLLECTION_NAMES } from './database.js';
 export type {

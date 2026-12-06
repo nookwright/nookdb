@@ -24,6 +24,10 @@ pub enum FieldType {
     /// the item's full descriptor (constraints included) lives in
     /// [`FieldIr::items`].
     Array(Box<Self>),
+    /// File attachment: the document holds its metadata (`{ id, name, mime,
+    /// size, sha256 }`) and the content is stored apart, chunked and
+    /// deduplicated (see [`crate::attachments`]).
+    Attachment,
 }
 
 /// Compiled representation of a single schema field.
@@ -70,6 +74,11 @@ pub struct FieldIr {
     /// another (or the same) collection. A reference field has type
     /// [`FieldType::String`]: it stores the target document's id.
     pub reference: Option<RefIr>,
+    /// Largest content, in bytes, an `Attachment` field accepts.
+    pub max_size: Option<u64>,
+    /// MIME patterns (`image/png`, `image/*`) an `Attachment` field accepts;
+    /// empty accepts any type.
+    pub accept: Vec<String>,
 }
 
 /// What happens to the documents that reference a document when that
@@ -300,6 +309,10 @@ struct RawField {
     /// Target of a `ref` field.
     #[serde(default, rename = "ref")]
     reference: Option<RawRef>,
+    #[serde(default, rename = "maxSize")]
+    max_size: Option<u64>,
+    #[serde(default)]
+    accept: Vec<String>,
 }
 
 /// `{ "collection": name, "onDelete"?: "restrict" | "cascade" | "setNull", "as"?: relation }`.
@@ -349,6 +362,34 @@ struct RawCollection {
 /// timestamps block: only collections with a searchable field feed it,
 /// behind a marker no length prefix can take (`u64::MAX - 2`), so every
 /// other digest is unchanged.
+/// Feeds what only some fields carry: a reference target and the upload
+/// rules of an attachment field. Only such fields feed anything here, so
+/// the digests of schemas without references or attachments are unchanged.
+fn feed_field_extras(h: &mut sha2::Sha256, f: &FieldIr) {
+    if let Some(r) = &f.reference {
+        feed_reference(h, r);
+    }
+    if f.ty == FieldType::Attachment {
+        feed_attachment(h, f);
+    }
+}
+
+/// Feeds the upload rules of an attachment field into the schema hash.
+fn feed_attachment(h: &mut sha2::Sha256, f: &FieldIr) {
+    use sha2::Digest;
+    let len = |n: usize| u64::try_from(n).expect("schema component length fits in u64");
+    h.update([0x40u8]);
+    h.update([u8::from(f.max_size.is_some())]);
+    if let Some(m) = f.max_size {
+        h.update(m.to_le_bytes());
+    }
+    h.update(len(f.accept.len()).to_le_bytes());
+    for a in &f.accept {
+        h.update(len(a.len()).to_le_bytes());
+        h.update(a.as_bytes());
+    }
+}
+
 fn feed_searchable(h: &mut sha2::Sha256, c: &CollectionIr) {
     use sha2::Digest;
     let searchable: Vec<&str> = c.searchable_fields().collect();
@@ -406,6 +447,7 @@ impl SchemaIr {
             }
             let fields = Self::compile_fields(&cname, &rc.fields)?;
             Self::check_searchable(&cname, &fields)?;
+            Self::check_attachments(&cname, &fields)?;
             Self::validate_id_field(&cname, &rc.id_field, &fields)?;
             let indexes = Self::compile_indexes(&cname, &rc.indexes, &fields)?;
             let timestamps = Self::compile_timestamps(&cname, rc.timestamps, &fields)?;
@@ -484,6 +526,7 @@ impl SchemaIr {
                 FieldType::Bool => h.update([0x04u8]),
                 FieldType::Date => h.update([0x05u8]),
                 FieldType::Enum => h.update([0x06u8]),
+                FieldType::Attachment => h.update([0x07u8]),
                 FieldType::Array(inner) => {
                     h.update([0x10u8]);
                     feed_field_type(h, inner);
@@ -552,11 +595,7 @@ impl SchemaIr {
                 if let Some(items) = &f.items {
                     feed_items(&mut h, items);
                 }
-                // Only reference fields feed this block, so the digests of
-                // schemas without references are unchanged.
-                if let Some(r) = &f.reference {
-                    feed_reference(&mut h, r);
-                }
+                feed_field_extras(&mut h, f);
             }
 
             let indexes_len =
@@ -653,6 +692,8 @@ impl SchemaIr {
             items,
             searchable: f.searchable,
             reference,
+            max_size: f.max_size,
+            accept: f.accept.clone(),
         })
     }
 
@@ -694,6 +735,7 @@ impl SchemaIr {
             "boolean" => Ok(FieldType::Bool),
             "enum" => Ok(FieldType::Enum),
             "date" => Ok(FieldType::Date),
+            "attachment" => Ok(FieldType::Attachment),
             // A reference stores the target document's id, a string.
             "ref" => {
                 if raw.reference.is_none() {
@@ -722,6 +764,14 @@ impl SchemaIr {
                     });
                 }
                 let inner = Self::parse_field_type_recursive(items, cname)?;
+                if inner == FieldType::Attachment {
+                    return Err(NookError::Schema {
+                        msg: format!(
+                            "array field {:?} in collection {cname:?}: attachments cannot be array items",
+                            raw.name,
+                        ),
+                    });
+                }
                 Ok(FieldType::Array(Box::new(inner)))
             }
             other => Err(NookError::Schema {
@@ -850,6 +900,37 @@ impl SchemaIr {
         Ok(())
     }
 
+    /// Checks attachment fields: optional or nullable (a document exists
+    /// before its attachment is put), and `maxSize` / `accept` only on
+    /// attachment fields, with well-formed MIME patterns.
+    fn check_attachments(cname: &str, fields: &[FieldIr]) -> Result<(), NookError> {
+        let bad = |msg: String| NookError::Schema { msg };
+        for f in fields {
+            let name = &f.name;
+            if f.ty != FieldType::Attachment {
+                if f.max_size.is_some() || !f.accept.is_empty() {
+                    return Err(bad(format!(
+                        "field {name:?} in collection {cname:?}: maxSize and accept apply to attachment fields only"
+                    )));
+                }
+                continue;
+            }
+            if !f.optional && !f.nullable {
+                return Err(bad(format!(
+                    "attachment field {name:?} in collection {cname:?} must be optional or nullable: a document is inserted before its attachment is put"
+                )));
+            }
+            for pattern in &f.accept {
+                if !crate::attachments::is_mime_pattern(pattern) {
+                    return Err(bad(format!(
+                        "attachment field {name:?} in collection {cname:?} has an invalid accept pattern {pattern:?} (expected \"type/subtype\" or \"type/*\")"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Rejects an index component that is unknown, optional, nullable or an
     /// array.
     fn check_indexable(cname: &str, name: &str, fields: &[FieldIr]) -> Result<(), NookError> {
@@ -863,6 +944,11 @@ impl SchemaIr {
                 msg: format!(
                     "index requires a required, non-null field; {name:?} is optional/nullable"
                 ),
+            });
+        }
+        if fld.ty == FieldType::Attachment {
+            return Err(NookError::Schema {
+                msg: format!("cannot index attachment field {name:?} in collection {cname:?}"),
             });
         }
         if matches!(fld.ty, FieldType::Array(_)) {

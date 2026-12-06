@@ -66,6 +66,12 @@ export interface OpenUtilityHostOptions {
   /** Limits on renderer transactions, as for `openHost`. */
   transactions?: HostTransactionOptions;
   /**
+   * The largest attachment, in bytes, as for `openHost` (default 64 MiB).
+   * Renderer uploads go straight to the utility process, which refuses one
+   * declaring more before any content is sent.
+   */
+  maxAttachmentSize?: number;
+  /**
    * Starts a new utility process when it exits unexpectedly. `true` allows
    * {@link DEFAULT_MAX_RESTARTS} restarts; `{ maxRestarts }` sets the number.
    * Off by default. Renderers connected to the process that exited see
@@ -229,11 +235,21 @@ export async function createUtilityHost(
   const moduleUrl = moduleUrlOf(options.module);
   const maxRestarts = maxRestartsOf(options.restart);
   if (options.transactions !== undefined) resolveTransactionOptions(options.transactions);
+  const { maxAttachmentSize } = options;
+  if (
+    maxAttachmentSize !== undefined &&
+    (typeof maxAttachmentSize !== 'number' ||
+      !Number.isSafeInteger(maxAttachmentSize) ||
+      maxAttachmentSize < 0)
+  ) {
+    throw new NookInvalidArgError('maxAttachmentSize must be a non-negative integer');
+  }
   const mainAuthorizer = options.authorizer;
   const openOptions: UtilityOpenOptions = {
     ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
     ...(options.undo === undefined ? {} : { undo: options.undo }),
     ...(options.transactions === undefined ? {} : { transactions: options.transactions }),
+    ...(maxAttachmentSize === undefined ? {} : { maxAttachmentSize }),
   };
   const init: ToUtility = {
     type: 'nook:init',

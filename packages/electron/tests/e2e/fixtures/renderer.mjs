@@ -91,6 +91,42 @@ window.__nook = {
     countLq?.dispose();
     countLq = null;
   },
+  /**
+   * Puts `size` bytes as an attachment from this page, reads it back, and
+   * reports the timings and whether the bytes match.
+   */
+  async attachmentRoundTrip(id, size) {
+    try {
+      const data = new Uint8Array(size);
+      for (let i = 0; i < size; i++) data[i] = (i * 31 + 7) & 0xff;
+      await db.files.insert({ id });
+      let t = performance.now();
+      const meta = await db.files.putAttachment(id, 'blob', data, {
+        name: 'data.bin',
+        mime: 'application/octet-stream',
+      });
+      const putMs = performance.now() - t;
+      t = performance.now();
+      const got = await db.files.getAttachment(id, 'blob');
+      const getMs = performance.now() - t;
+      let same = got.data.byteLength === size;
+      for (let i = 0; same && i < size; i++) same = got.data[i] === data[i];
+      const doc = await db.files.findOne({ id });
+      return { ok: true, putMs, getMs, size: meta.size, same, docMeta: doc.blob.sha256 === meta.sha256 };
+    } catch (err) {
+      return describe(err);
+    }
+  },
+  /** A put of `size` bytes that is expected to fail. */
+  async attachmentPut(id, size) {
+    try {
+      await db.files.upsert({ id });
+      await db.files.putAttachment(id, 'blob', new Uint8Array(size));
+      return { ok: true };
+    } catch (err) {
+      return describe(err);
+    }
+  },
   disconnect() {
     db?.disconnect();
     db = null;

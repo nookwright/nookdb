@@ -15,6 +15,8 @@ import {
   withDocumentIndex,
 } from 'nookdb/schema';
 import type {
+  AttachmentField,
+  AttachmentMeta,
   AggregateRow,
   AggregateSpec,
   Collection,
@@ -32,6 +34,7 @@ import type {
   UpsertResult,
 } from 'nookdb/schema';
 
+import { mapBridgeError } from '../shared/errors.js';
 import { rpc } from '../shared/rpc.js';
 import type { QueryOp } from '../shared/wire.js';
 import type { RpcDispatcher } from '../shared/rpc.js';
@@ -45,15 +48,166 @@ function serialize(options?: QueryOptions): string | undefined {
   return options ? JSON.stringify(options) : undefined;
 }
 
+/** The content a renderer's `putAttachment` accepts: bytes or a `Blob` / `File`. */
+export type RemoteAttachmentData = Uint8Array | ArrayBuffer | Blob;
+
+/** An attachment read in a renderer by `getAttachment`. */
+export interface RemoteStoredAttachment {
+  readonly meta: AttachmentMeta;
+  readonly data: Uint8Array;
+}
+
+/**
+ * The attachment methods of a renderer collection. Content travels over
+ * the bridge as transferred `ArrayBuffer`s, 1 MiB at a time, never as
+ * base64 or JSON.
+ */
+export interface RemoteAttachmentMethods<TDoc> {
+  /**
+   * Stores `data` as the attachment `field` of the document `id`, like the
+   * main-process `putAttachment`. A `File` gives the default name and MIME
+   * type. The authorizer sees one `putAttachment` with the declared size,
+   * MIME type and name before any content is sent.
+   */
+  putAttachment(
+    id: string,
+    field: AttachmentField<TDoc>,
+    data: RemoteAttachmentData,
+    options?: { name?: string; mime?: string },
+  ): Promise<AttachmentMeta>;
+  /** The attachment `field` of the document `id` with its content, or `null`. */
+  getAttachment(id: string, field: AttachmentField<TDoc>): Promise<RemoteStoredAttachment | null>;
+  /** Clears the attachment `field` of the document `id`; `false` when there was none. */
+  removeAttachment(id: string, field: AttachmentField<TDoc>): Promise<boolean>;
+}
+
 /**
  * A collection as seen from a renderer: the main-process
- * {@link Collection} without `explain()`, `explainAggregate()` and
- * `explainSearch()`, which run in the main process only.
+ * {@link Collection} without `explain()`, `explainAggregate()`,
+ * `explainSearch()` and `openAttachmentStream()`, which run in the main
+ * process only, and with the renderer's attachment methods (bytes or a
+ * `Blob` in, a `Uint8Array` out).
  */
 export type RemoteCollection<TDoc, TRel = Record<never, never>> = Omit<
   Collection<TDoc, TRel>,
-  'explain' | 'explainAggregate' | 'explainSearch'
->;
+  | 'explain'
+  | 'explainAggregate'
+  | 'explainSearch'
+  | 'openAttachmentStream'
+  | 'putAttachment'
+  | 'getAttachment'
+  | 'removeAttachment'
+> &
+  RemoteAttachmentMethods<TDoc>;
+
+/** Size of the parts an upload is sent in. */
+const UPLOAD_CHUNK = 1024 * 1024;
+
+/** Sends `env` and unwraps the response, throwing the typed error on failure. */
+async function call<T>(
+  dispatcher: RpcDispatcher,
+  env: Parameters<RpcDispatcher['send']>[0],
+  onData?: (data: ArrayBuffer) => void,
+): Promise<T> {
+  const r = await dispatcher.send(env, onData === undefined ? {} : { onData });
+  if (r.ok) return r.value as T;
+  throw mapBridgeError(r.error);
+}
+
+/**
+ * The renderer's attachment methods of the collection `collName`. With
+ * `txId` every request runs inside that renderer transaction (the methods
+ * of `tx.<collection>`): a put or remove is written only if it commits, and
+ * a get sees the transaction's own writes.
+ */
+export function remoteAttachmentMethods<TDoc>(
+  dispatcher: RpcDispatcher,
+  collName: string,
+  txId?: string,
+): RemoteAttachmentMethods<TDoc> {
+  const inTx = txId === undefined ? {} : { txId };
+  return {
+    async putAttachment(id, field, data, options = {}) {
+      let size: number;
+      let part: (start: number, end: number) => Promise<ArrayBuffer>;
+      let name = options.name;
+      let mime = options.mime;
+      if (data instanceof Uint8Array) {
+        size = data.byteLength;
+        // `slice` copies, so transferring the part never detaches `data`.
+        part = (a, b) => Promise.resolve(data.slice(a, b).buffer);
+      } else if (data instanceof ArrayBuffer) {
+        size = data.byteLength;
+        part = (a, b) => Promise.resolve(data.slice(a, b));
+      } else if (typeof Blob !== 'undefined' && data instanceof Blob) {
+        size = data.size;
+        // Read one part at a time: a large file is never held whole.
+        part = (a, b) => data.slice(a, b).arrayBuffer();
+        if (name === undefined && typeof (data as File).name === 'string') {
+          name = (data as File).name;
+        }
+        if (mime === undefined && data.type !== '') mime = data.type;
+      } else {
+        throw mapBridgeError({
+          kind: 'invalid_arg',
+          message: 'putAttachment data must be a Uint8Array, ArrayBuffer or Blob',
+        });
+      }
+      const { uploadId } = await call<{ uploadId: string }>(dispatcher, {
+        type: 'attachment-put',
+        id: '',
+        collection: collName,
+        docId: id,
+        field,
+        size,
+        name,
+        mime,
+        ...inTx,
+      });
+      try {
+        for (let at = 0; at < size; at += UPLOAD_CHUNK) {
+          const buf = await part(at, Math.min(at + UPLOAD_CHUNK, size));
+          dispatcher.post({ type: 'attachment-chunk', uploadId, data: buf }, [buf]);
+        }
+      } catch (err) {
+        dispatcher.post({ type: 'attachment-put-abort', uploadId });
+        throw err;
+      }
+      return call<AttachmentMeta>(dispatcher, { type: 'attachment-put-end', id: '', uploadId });
+    },
+    async getAttachment(id, field) {
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      const meta = await call<AttachmentMeta | null>(
+        dispatcher,
+        { type: 'attachment-get', id: '', collection: collName, docId: id, field, ...inTx },
+        (data) => {
+          parts.push(new Uint8Array(data));
+          size += data.byteLength;
+        },
+      );
+      if (meta === null) return null;
+      if (parts.length === 1 && parts[0] !== undefined) return { meta, data: parts[0] };
+      const data = new Uint8Array(size);
+      let at = 0;
+      for (const p of parts) {
+        data.set(p, at);
+        at += p.byteLength;
+      }
+      return { meta, data };
+    },
+    async removeAttachment(id, field) {
+      return call<boolean>(dispatcher, {
+        type: 'attachment-remove',
+        id: '',
+        collection: collName,
+        docId: id,
+        field,
+        ...inTx,
+      });
+    },
+  };
+}
 
 /**
  * The handle returned by `connectNook` in a renderer: one typed
@@ -130,6 +284,7 @@ export function makeRemoteCollection<TDoc>(
 ): RemoteCollection<TDoc> {
   const impl = {
     ...remoteQueries<TDoc>(dispatcher, collName),
+    ...remoteAttachmentMethods<TDoc>(dispatcher, collName),
     live(filter: Filter<TDoc> = {}, options?: QueryOptions): LiveQuery<TDoc> {
       return new LiveQuery<TDoc>(live, collName, filter, serialize(options));
     },
@@ -260,9 +415,13 @@ export function makeRemoteDatabase<TSchema extends SchemaShape>(
     },
   };
   defineHistoryMembers(handle, history.members);
-  handle.transaction = makeRemoteTransaction(dispatcher, schema, (collName, txId) =>
-    remoteQueries(dispatcher, collName, txId),
-  );
+  handle.transaction = makeRemoteTransaction(dispatcher, schema, (collName, txId) => ({
+    ...remoteQueries(dispatcher, collName, txId),
+    ...(remoteAttachmentMethods(dispatcher, collName, txId) as unknown as Record<
+      string,
+      (...args: never[]) => Promise<unknown>
+    >),
+  }));
   for (const [collName, builder] of Object.entries(schema)) {
     handle[collName] = makeRemoteCollection(dispatcher, live, collName, builder);
   }

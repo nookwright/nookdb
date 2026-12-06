@@ -31,6 +31,7 @@ export default defineConfig({
             { label: 'Queries', link: '/guides/queries/' },
             { label: 'Relations', link: '/guides/relations/' },
             { label: 'Full-text search', link: '/guides/full-text-search/' },
+            { label: 'Attachments', link: '/guides/attachments/' },
             { label: 'Reactive: live()', link: '/guides/reactive-live/' },
             { label: 'Vue: useLive', link: '/guides/vue/' },
             { label: 'Svelte: liveStore', link: '/guides/svelte/' },

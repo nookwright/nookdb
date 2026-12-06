@@ -6,7 +6,7 @@
  */
 
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { NookClosedError, type LiveKind, type UndoState } from 'nookdb/schema';
+import { NookClosedError, NookError, type LiveKind, type UndoState } from 'nookdb/schema';
 import type { NativeSchemaDatabase } from 'nookdb/adapter';
 import { toNookError } from './errors.js';
 
@@ -40,6 +40,15 @@ export async function callPlugin<T>(cmd: string, args: Record<string, unknown> =
     throw toNookError(err);
   }
 }
+
+/** The error every attachment method rejects with over the Tauri plugin. */
+export function attachmentsUnsupported(): NookError {
+  return new NookError(
+    'attachments are not supported with @nookdb/tauri yet: putAttachment, getAttachment, openAttachmentStream and removeAttachment are available with open() and @nookdb/electron',
+  );
+}
+
+const rejectAttachments = (): Promise<never> => Promise.reject(attachmentsUnsupported());
 
 /** The native interface plus what the Tauri client adds. */
 export interface TauriNative extends NativeSchemaDatabase {
@@ -122,6 +131,21 @@ export function tauriNative(connection: number): TauriNative {
     txSearch: (tx, collection, query, optionsJson) =>
       call('tx_search', { tx, collection, query, optionsJson }),
     txRecordMigration: (tx, version) => call('tx_record_migration', { tx, version }),
+
+    // The plugin has no attachment commands yet. `maxAttachmentSize` is
+    // asked first by every put, so throwing there rejects the put before any
+    // content is read.
+    maxAttachmentSize: () => {
+      throw attachmentsUnsupported();
+    },
+    putAttachment: rejectAttachments,
+    getAttachment: rejectAttachments,
+    attachmentInfo: rejectAttachments,
+    readAttachmentChunk: rejectAttachments,
+    removeAttachment: rejectAttachments,
+    txPutAttachment: rejectAttachments,
+    txGetAttachment: rejectAttachments,
+    txRemoveAttachment: rejectAttachments,
 
     verifyReferences: () => call('verify_references'),
     backup: (path) => call('backup', { path }),

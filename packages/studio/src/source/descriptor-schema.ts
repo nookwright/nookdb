@@ -59,6 +59,9 @@ function fieldBuilder(raw: RawField): AnyBuilder {
       b = s.ref(raw.ref.collection, options as never);
       break;
     }
+    case 'attachment':
+      b = s.attachment();
+      break;
     default:
       throw new Error(`cannot rebuild the schema: unknown field type '${raw.type}'`);
   }
@@ -69,6 +72,8 @@ function fieldBuilder(raw: RawField): AnyBuilder {
   if (raw.max !== undefined) b = call(b, 'max', raw.max);
   if (raw.regex !== undefined) b = call(b, 'regex', new RegExp(raw.regex));
   if (raw.searchable === true) b = call(b, 'searchable');
+  if (raw.maxSize !== undefined) b = call(b, 'maxSize', raw.maxSize);
+  if (raw.accept !== undefined) b = call(b, 'accept', raw.accept);
   if (raw.optional === true) b = call(b, 'optional');
   if (raw.nullable === true) b = call(b, 'nullable');
   return b;

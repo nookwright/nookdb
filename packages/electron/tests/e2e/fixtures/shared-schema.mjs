@@ -13,6 +13,10 @@ export const schema = {
       role: s.enum(['admin', 'user']),
     })
     .index('role'),
+  files: s.collection({
+    id: s.id(),
+    blob: s.attachment().optional(),
+  }),
 };
 
 /** Constraint-only diff: dropped 'user' from the enum — same shape_hash, different constraint. */
@@ -23,13 +27,20 @@ export const alternateSchema = {
       role: s.enum(['admin']),
     })
     .index('role'),
+  files: s.collection({
+    id: s.id(),
+    blob: s.attachment().optional(),
+  }),
 };
 
 export function deniedAuthorizer() {
   return {
     authorize(_sender, op) {
-      // Deny insert on users collection; allow everything else
-      return !(op.collection === 'users' && op.kind === 'insert');
+      // Deny insert on users collection, and attachment uploads over
+      // 1 MiB (decided from the declared size); allow everything else
+      if (op.collection === 'users' && op.kind === 'insert') return false;
+      if (op.kind === 'putAttachment' && op.attachment.size > 1024 * 1024) return false;
+      return true;
     },
   };
 }

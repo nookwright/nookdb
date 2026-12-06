@@ -14,6 +14,49 @@ interface PendingSlot {
   resolve: (r: SendResult) => void;
   reject: (e: unknown) => void;
   timer: ReturnType<typeof setTimeout> | undefined;
+  /** Receives the `attachment-data` parts sent before the response. */
+  onData: ((data: ArrayBuffer) => void) | undefined;
+  /** Restarts the timeout (each received part shows the host is alive). */
+  restart: () => void;
+}
+
+/** Options of {@link RpcDispatcher.send}. */
+export interface SendOptions {
+  /** Receives the `attachment-data` parts the host sends before its response. */
+  onData?: (data: ArrayBuffer) => void;
+}
+
+/** The envelope types `send` accepts: the ones the host answers with a `response`. */
+const SENDABLE: ReadonlySet<Envelope['type']> = new Set<Envelope['type']>([
+  'query',
+  'subscribe',
+  'history',
+  'history-watch',
+  'tx',
+  'attachment-put',
+  'attachment-put-end',
+  'attachment-get',
+  'attachment-remove',
+]);
+
+function describe(env: Envelope): string {
+  switch (env.type) {
+    case 'history':
+      return `history ${env.action}`;
+    case 'history-watch':
+      return 'history watch';
+    case 'tx':
+      return `transaction ${env.action}`;
+    case 'query':
+    case 'subscribe':
+      return `${env.type} on ${env.collection}`;
+    case 'attachment-put':
+    case 'attachment-get':
+    case 'attachment-remove':
+      return `${env.type} on ${env.collection}`;
+    default:
+      return env.type;
+  }
 }
 
 interface ExpectSlot {
@@ -75,32 +118,18 @@ export class RpcDispatcher {
     return this.#closed;
   }
 
-  send(env: Envelope): Promise<SendResult> {
+  send(env: Envelope, options: SendOptions = {}): Promise<SendResult> {
     if (this.#closed) {
       return Promise.reject(closedError());
     }
-    if (
-      env.type !== 'query' &&
-      env.type !== 'subscribe' &&
-      env.type !== 'history' &&
-      env.type !== 'history-watch' &&
-      env.type !== 'tx'
-    ) {
+    if (!SENDABLE.has(env.type)) {
       return Promise.reject(new Error(`rpc.send unsupported envelope type: ${env.type}`));
     }
-    const what =
-      env.type === 'history'
-        ? `history ${env.action}`
-        : env.type === 'history-watch'
-          ? 'history watch'
-          : env.type === 'tx'
-            ? `transaction ${env.action}`
-            : `${env.type} on ${env.collection}`;
+    const what = describe(env);
     const id = freshId();
-    const stamped: Envelope = { ...env, id };
+    const stamped = { ...env, id } as Envelope;
     return new Promise<SendResult>((resolve, reject) => {
-      const slot: PendingSlot = { resolve, reject, timer: undefined };
-      slot.timer = this.#startTimer(() => {
+      const timeout = (): void => {
         if (this.#pending.delete(id)) {
           reject(
             new NookTimeoutError(
@@ -108,10 +137,31 @@ export class RpcDispatcher {
             ),
           );
         }
-      });
+      };
+      const slot: PendingSlot = {
+        resolve,
+        reject,
+        timer: undefined,
+        onData: options.onData,
+        restart: () => {
+          clearTimeout(slot.timer);
+          slot.timer = this.#startTimer(timeout);
+        },
+      };
+      slot.timer = this.#startTimer(timeout);
       this.#pending.set(id, slot);
       this.#transport.postMessage(stamped);
     });
+  }
+
+  /**
+   * Posts an envelope that gets no answer (an attachment upload's parts or
+   * its abort), transferring `transfer`. A no-op once closed.
+   */
+  post(env: Envelope, transfer?: ArrayBuffer[]): void {
+    if (this.#closed) return;
+    if (transfer === undefined) this.#transport.postMessage(env);
+    else this.#transport.postMessage(env, transfer);
   }
 
   /**
@@ -170,6 +220,14 @@ export class RpcDispatcher {
       // transport's close callback is a no-op.
       this.#transport.close();
       return;
+    }
+    if (env.type === 'attachment-data') {
+      const pending = this.#pending.get(env.id);
+      if (pending?.onData !== undefined) {
+        pending.restart();
+        pending.onData(env.data);
+        return;
+      }
     }
     if (env.type === 'response') {
       // Try matching a pending RPC by id.

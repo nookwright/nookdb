@@ -126,7 +126,7 @@ pub struct JsDatabase {
 /// buffered writes are written in one write transaction if the overlay is
 /// still current, otherwise `ops` are replayed inside it (and the commit
 /// fails if one of them no longer succeeds).
-struct TxSession {
+pub(crate) struct TxSession {
     /// Shared handle to the opened core DB, cloned at `begin` so a
     /// concurrent `close()` does not race an operation or the commit (the
     /// last in-flight `Arc` clone keeps the DB alive).
@@ -167,7 +167,7 @@ impl TxSession {
 
     /// Applies `op` to the transaction and records it. A failing `op`
     /// leaves the transaction as it was.
-    fn apply(&mut self, op: PendingOp) -> Result<OpOutcome, NookError> {
+    pub(crate) fn apply(&mut self, op: PendingOp) -> Result<OpOutcome, NookError> {
         let (db, schema) = (self.db.clone(), self.schema.clone());
         let outcome = self
             .current_overlay()?
@@ -177,7 +177,7 @@ impl TxSession {
     }
 
     /// Runs the read `f` on `collection` as the transaction sees it.
-    fn read<R>(
+    pub(crate) fn read<R>(
         &mut self,
         collection: &str,
         f: impl FnOnce(&Collection<'_>, &WriteTx<'_>) -> Result<R, NookError>,
@@ -213,7 +213,7 @@ fn missing_overlay() -> NookError {
 /// One operation of a `db.transaction(cb)`. Each variant carries exactly
 /// the inputs the corresponding `Collection` method needs, as received, so
 /// the operation can be replayed.
-enum PendingOp {
+pub(crate) enum PendingOp {
     /// `tx.insert(collection, docJson)` — schema-validated insert.
     Insert {
         collection: String,
@@ -246,12 +246,20 @@ enum PendingOp {
     /// Records a migration version in the ledger, committed together with
     /// the transaction's other ops.
     RecordMigration { version: u32 },
+    /// `tx.putAttachment(...)`: stores a file in an attachment field.
+    PutAttachment(crate::attachments::PutOp),
+    /// `tx.removeAttachment(...)`: clears an attachment field.
+    RemoveAttachment(crate::attachments::RemoveOp),
 }
 
 /// The result of one applied op.
-enum OpOutcome {
+pub(crate) enum OpOutcome {
     /// An op without a result (insert, ledger record), or no op at all.
     None,
+    /// The metadata (JSON) an attachment put stored.
+    Json(String),
+    /// Whether an attachment remove changed the document.
+    Flag(bool),
     /// Documents inserted, removed or updated.
     Count(usize),
     /// What an upsert did.
@@ -262,7 +270,7 @@ impl OpOutcome {
     const fn count(&self) -> usize {
         match self {
             Self::Count(n) => *n,
-            Self::None | Self::Upsert(_) => 0,
+            Self::None | Self::Upsert(_) | Self::Json(_) | Self::Flag(_) => 0,
         }
     }
 }
@@ -341,8 +349,13 @@ impl JsDatabase {
     ) -> napi::Result<Self> {
         let change_log =
             crate::history::parse_open_options(options_json.as_deref()).map_err(map_nook_error)?;
+        let max_attachment_size = crate::attachments::parse_open_options(options_json.as_deref())
+            .map_err(map_nook_error)?;
         let (db, schema) = tokio::task::spawn_blocking(move || {
             let db = open_core(&path)?;
+            if let Some(bytes) = max_attachment_size {
+                db.set_max_attachment_size(bytes);
+            }
             let schema = SchemaIr::compile(&schema_descriptor)?;
             if let Some(opts) = change_log {
                 db.enable_change_log(opts)?;
@@ -834,7 +847,7 @@ impl JsDatabase {
         };
         match self.with_session(tx_handle, move |s| s.apply(op)).await? {
             OpOutcome::Upsert(o) => Ok(o.as_str().to_string()),
-            OpOutcome::None | OpOutcome::Count(_) => Err(map_nook_error(NookError::Transaction {
+            _ => Err(map_nook_error(NookError::Transaction {
                 msg: "upsert produced no outcome".to_string(),
             })),
         }
@@ -1358,7 +1371,7 @@ impl JsDatabase {
     /// Runs `f` on the session of transaction `tx_handle`, on the blocking
     /// pool and under the session's lock (operations on one transaction
     /// run one at a time, in the order they take the lock).
-    async fn with_session<R: Send + 'static>(
+    pub(crate) async fn with_session<R: Send + 'static>(
         &self,
         tx_handle: i64,
         f: impl FnOnce(&mut TxSession) -> Result<R, NookError> + Send + 'static,
@@ -1575,6 +1588,8 @@ fn apply_op(
             Runner::record_in_tx(tx, *version)?;
             OpOutcome::None
         }
+        PendingOp::PutAttachment(op) => crate::attachments::apply_put(db, schema, tx, op)?,
+        PendingOp::RemoveAttachment(op) => crate::attachments::apply_remove(db, schema, tx, op)?,
     })
 }
 

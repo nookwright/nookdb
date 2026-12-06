@@ -45,6 +45,11 @@ import {
   type ExactAggregateSpec,
 } from './aggregate.js';
 import { applyDefaults } from './schema/defaults.js';
+import {
+  attachmentMethods,
+  type CollectionAttachmentMethods,
+  type NativeAttachments,
+} from './attachments.js';
 import { LiveQuery, type LiveNative } from './live.js';
 import type { IncludeKey, WithIncluded } from './relations.js';
 import {
@@ -246,7 +251,7 @@ export function serializeUpdate(ops: object): string {
  * so the proxy can be unit-tested against a stub, mirroring
  * `database.ts`'s `NativeDatabase`.
  */
-export interface NativeSchemaDatabase extends LiveNative {
+export interface NativeSchemaDatabase extends LiveNative, NativeAttachments {
   insert(collection: string, docJson: string): Promise<void>;
   /** Inserts a JSON array of documents in one write transaction; resolves to the count. */
   insertMany(collection: string, docsJson: string): Promise<number>;
@@ -370,7 +375,8 @@ export type InsertDoc<TDoc> = Partial<TDoc>;
  * type `include` adds for each; it is empty for a collection without
  * references.
  */
-export interface Collection<TDoc, TRel = Record<never, never>> {
+export interface Collection<TDoc, TRel = Record<never, never>>
+  extends CollectionAttachmentMethods<TDoc> {
   /**
    * Validates (server-side) and stores one document, after filling the
    * `s.id()` field (UUID v7) and any `.default(...)` fields client-side.
@@ -602,6 +608,8 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
   // The typed signatures (generic over `include`) are on `Collection`; the
   // implementation works on plain documents.
   const impl = {
+    ...attachmentMethods<TDoc>(native, collName, builder),
+
     async insert(doc: InsertDoc<TDoc>): Promise<void> {
       const filled = applyDefaults(builder, doc as Record<string, unknown>);
       try {

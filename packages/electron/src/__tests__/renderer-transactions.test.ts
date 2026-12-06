@@ -119,8 +119,10 @@ async function withBridge(
     recording,
     { undoCollections: Object.keys(schema) },
     {
-      ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
-      ...(opts.maxOpen === undefined ? {} : { maxOpen: opts.maxOpen }),
+      transactions: {
+        ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+        ...(opts.maxOpen === undefined ? {} : { maxOpen: opts.maxOpen }),
+      },
     },
   );
   const remotes: RemoteDatabase<Schema>[] = [];

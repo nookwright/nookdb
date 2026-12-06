@@ -1,9 +1,9 @@
 ---
 title: '.nbkp format'
-description: Wire layout of the portable backup file (format version 1).
+description: Wire layout of the portable backup file (format versions 1 and 2).
 ---
 
-`.nbkp` is the portable backup format produced by `db.backup(...)` (and `nookdb backup`). The spec below is **frozen for format version 1**. Future versions are reserved for compression, encryption, or restructuring; restore refuses unknown versions.
+`.nbkp` is the portable backup format produced by `db.backup(...)` (and `nookdb backup`). The spec below is **frozen for format versions 1 and 2**. Version 2 adds an attachment section and is written only for databases that hold [attachments](/guides/attachments/); everything else is still written as version 1. Restore reads both and refuses unknown versions.
 
 ## File layout
 
@@ -11,7 +11,7 @@ description: Wire layout of the portable backup file (format version 1).
 ┌────────────────────────────────────────────────────────────┐
 │ HEADER                                                     │
 │   magic[8]         "NOOKBKUP" (ASCII)                      │
-│   format_ver       u16   = 1                               │
+│   format_ver       u16   = 1, or 2 with attachments        │
 │   created_ms       u64   wallclock ms at backup time       │
 │   schema_present   u8    0 = absent, 1 = present           │
 │   schema_hash[32]  SHA-256 of canonical schema descriptor  │
@@ -28,9 +28,17 @@ description: Wire layout of the portable backup file (format version 1).
 │ SENTINEL                                                   │
 │   key_len = 0      u32                                     │
 ├────────────────────────────────────────────────────────────┤
+│ ATTACHMENTS (format_ver 2 only, repeated)                  │
+│   key_len          u32   (must be > 0)                     │
+│   key              bytes (attachment table key)            │
+│   value_len        u32                                     │
+│   value            bytes                                   │
+├────────────────────────────────────────────────────────────┤
+│ SENTINEL (format_ver 2 only)                               │
+│   key_len = 0      u32                                     │
+├────────────────────────────────────────────────────────────┤
 │ FOOTER                                                     │
-│   crc32            u32   CRC32 over [HEADER ‖ ENTRIES ‖    │
-│                          SENTINEL]                         │
+│   crc32            u32   CRC32 over everything before it   │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -39,7 +47,8 @@ All multi-byte integers are big-endian.
 ## Field notes
 
 - **magic** — Eight ASCII bytes `NOOKBKUP`. Restore aborts with `NookCorruptionError` if the magic does not match.
-- **format_ver** — Currently `1`. Future versions are reserved; an unknown version triggers `NookCorruptionError: unsupported backup format version N`.
+- **format_ver** — `1`, or `2` when the backup has an attachment section. Other versions are reserved; an unknown version triggers `NookCorruptionError: unsupported backup format version N`.
+- **attachment section** — The rows of the database's attachment table, in key order, with the same framing as entries: content chunks (`'c'`, the 32-byte SHA-256, a 4-byte big-endian chunk index), content records (`'r'` + SHA-256: record version, reference count, size, chunk size) and markers for content no document refers to (`'o'` + SHA-256). Restore copies them as they are.
 - **schema_hash** — When the source DB was opened with a schema, this is the SHA-256 digest of that schema (32 raw bytes). Restore validates this against the open DB's schema unless `skipSchemaCheck: true` is passed. A hash mismatch triggers `NookSchemaError`.
 - **redb_marker** — Informational only. The `.nbkp` format is independent of the redb on-disk layout; restore writes through the public storage API.
 - **entry_count_hint** — Informational. Restore enumerates until the sentinel; the hint is for progress reporting and does NOT affect correctness.
@@ -49,6 +58,7 @@ All multi-byte integers are big-endian.
 
 - Default: target DB must be empty. Non-empty DB without `allowOverwrite: true` triggers `NookConflictError`.
 - With `allowOverwrite: true`: existing entries are cleared in the same write transaction that loads the backup. All-or-nothing.
+- The attachment table is replaced too: a version 1 backup leaves it empty, a version 2 backup fills it from its attachment section.
 - Secondary indexes are NOT in the backup. A restore through a database opened with a schema rebuilds every declared index from the restored documents before it returns.
 
 ## Practical usage
