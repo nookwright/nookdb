@@ -25,6 +25,11 @@ const DOCS: Doc[] = [
   }),
   user(4, { name: 'ünïcødé 漢字 😀', nick: 'true', score: 42, tags: ['🙂'] }),
   user(5, { name: '123', nick: '  ', score: 0, active: true }),
+  // Spreadsheet formulas: escaped in CSV, given back exactly by import.
+  user(6, { name: '=HYPERLINK("http://example.invalid","x")', nick: "'=already escaped" }),
+  user(7, { name: '@SUM(1+1)', nick: "''plain", tags: ['=1+1', '-x'] }),
+  user(8, { name: '+1', nick: '\tTab', score: -3 }),
+  user(9, { name: '-', nick: "'" }),
 ];
 
 /** `DOCS` as the database returns them (keys set to `undefined` dropped). */

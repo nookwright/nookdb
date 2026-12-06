@@ -425,6 +425,27 @@ describe('without a schema', () => {
     expect(users.fields.tags).toEqual({ types: ['array'], seenIn: 2 });
   });
 
+  it('describe_schema treats a stored "__proto__" key as a plain field name', async () => {
+    const raw = await open(dbPath);
+    await raw.put(
+      'users',
+      Buffer.from('evil'),
+      Buffer.from('{"__proto__":{"polluted":1},"constructor":"x","name":"mallory"}'),
+    );
+    raw.close();
+    await connect();
+    const res = await ok<{
+      collections: Record<string, { fields: Record<string, { types: string[]; seenIn: number }> }>;
+    }>('describe_schema', { collection: 'users' });
+    expect(({} as Record<string, unknown>).seenIn).toBeUndefined();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    const fields = res.collections.users!.fields;
+    expect(Object.hasOwn(fields, '__proto__')).toBe(true);
+    expect(fields['__proto__']).toEqual({ types: ['object'], seenIn: 1 });
+    expect(fields.constructor).toEqual({ types: ['string'], seenIn: 1 });
+    expect(fields.name).toEqual({ types: ['string'], seenIn: 6 });
+  });
+
   it('refuses write access without a schema', async () => {
     const err: unknown = await createNookMcpServer({ path: dbPath, write: true }).catch(
       (e: unknown) => e,

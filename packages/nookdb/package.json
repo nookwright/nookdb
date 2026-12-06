@@ -41,7 +41,7 @@
   "devDependencies": {
     "@vitest/coverage-v8": "^1.6.1",
     "valibot": "^1.6.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">= 22"

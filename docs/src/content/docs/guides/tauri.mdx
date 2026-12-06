@@ -114,7 +114,10 @@ The rules:
 - When there is at least one `allow` entry, only the listed collections are allowed. With no entries, every collection is allowed.
 - An operation is checked against every collection it reaches. That includes the collections behind `include` relations, the collections an `undo()` / `redo()` would change, and the collections a change-log read returns. Pass `collections` to `db.changeLog.read()` from a restricted window.
 - `listCollectionNames()` returns only the allowed collections.
+- A delete is checked against the collections its references reach: a `cascade` reference deletes documents in the referencing collection, `setNull` rewrites them, and `restrict` names a referencing document in its error. Deleting from a collection that another, refused collection references is refused.
 - `backup` and `restore` touch every collection, so they are refused while the scope is restricted.
+
+The scope covers collections. The migration ledger (`migrate_run`, `tx_record_migration`), the undo state (`canUndo` / `canRedo`) and the commit pings are not collection data and are not scoped; withhold their permissions from a window that must not use them. Inserting a document with a reference also checks that the referenced document exists, which tells a window whether an id exists in the referenced collection even when it may not read that collection.
 
 A refused collection rejects with `NookForbiddenError`. You can also attach `allow` / `deny` entries to a single permission, such as `{ "identifier": "nookdb:allow-insert", "allow": [{ "collection": "drafts" }] }`. They then apply to that command only.
 
@@ -218,7 +221,19 @@ These work as described in [Change log and undo](/guides/change-log-undo/), with
 await db.backup('backups/today.nbkp'); // <app data dir>/backups/today.nbkp
 ```
 
-Both need `nookdb:backup-restore`. A relative path is resolved against the app data directory, and an absolute path is used as is. A restore replaces the data for every window. See [Backup / restore](/guides/backup-restore/).
+Both need `nookdb:backup-restore`. A relative path is resolved against the app data directory, and the path must stay inside it: a `..` component or an absolute path elsewhere rejects with `NookForbiddenError`, so a webview cannot overwrite or read other files on the disk. A backup onto the database file itself is refused. To back up to any folder (one the user picks in a save dialog, for example), opt in when you build the plugin:
+
+```rust title="src-tauri/src/lib.rs"
+tauri_plugin_nookdb::Builder::new()
+    .allow_any_backup_path(true) // the webview can then write any file the user can
+    .build()
+```
+
+A restore replaces the data for every window. See [Backup / restore](/guides/backup-restore/).
+
+## Limits
+
+Each webview may hold at most 64 connections, 64 open transactions and 4096 live subscriptions; one more rejects with `NookInvalidArgError` until some are closed (a reload releases them all). A change-log read returns at most 10,000 entries; the page's `next` cursor continues from there.
 
 ## Windows, reloads and `close()`
 

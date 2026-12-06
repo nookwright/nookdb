@@ -125,6 +125,23 @@ describe('CLI: export', () => {
     expect(r.err).toMatch(/--filter.*JSON/);
   });
 
+  it('escapes spreadsheet formulas in CSV unless --no-escape-formulas', async () => {
+    await seed([user(1, { name: '=HYPERLINK("http://example.invalid","x")', nick: '@SUM(A1)' })]);
+    const base = ['export', dbPath, '--collection', 'users', '--schema', USERS_SCHEMA];
+    const r = await cli([...base, '--format', 'csv']);
+    expect(r.code, r.err).toBe(0);
+    const header = parseCsv(r.out)[0]!.cells.map((c) => c.value);
+    const row = parseCsv(r.out)[1]!.cells.map((c) => c.value);
+    expect(row[header.indexOf('name')]).toBe(`'=HYPERLINK("http://example.invalid","x")`);
+    expect(row[header.indexOf('nick')]).toBe("'@SUM(A1)");
+    // Numbers are not text: a negative number stays a number.
+    expect(row[header.indexOf('score')]).toBe('1.5');
+    const plain = await cli([...base, '--format', 'csv', '--no-escape-formulas']);
+    expect(plain.code, plain.err).toBe(0);
+    const prow = parseCsv(plain.out)[1]!.cells.map((c) => c.value);
+    expect(prow[header.indexOf('name')]).toBe('=HYPERLINK("http://example.invalid","x")');
+  });
+
   describe('without --schema', () => {
     it('exports the stored documents of a closed file as JSON', async () => {
       await seed([user(1), user(2)]);

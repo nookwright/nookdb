@@ -30,6 +30,7 @@ interface ExportOpts {
   schema?: string;
   filter?: string;
   json?: boolean;
+  escapeFormulas: boolean;
   keyFile?: string;
 }
 
@@ -134,7 +135,8 @@ function stdoutSink(stdout: NodeJS.WritableStream): Sink {
 /** Writes to a temporary file next to `path`, renamed into place on success. */
 function fileSink(path: string): Sink {
   const tmp = `${path}.${process.pid}.tmp`;
-  const stream = createWriteStream(tmp, { encoding: 'utf8' });
+  // `wx`: never write through a file (or link) already at the temporary path.
+  const stream = createWriteStream(tmp, { encoding: 'utf8', flags: 'wx' });
   let failure: Error | undefined;
   stream.on('error', (err) => {
     failure = err;
@@ -167,7 +169,8 @@ async function writeDocs(
   sink: Sink,
   format: DataFormat,
   docs: Doc[],
-  info?: CollectionInfo,
+  info: CollectionInfo | undefined,
+  escapeFormulas: boolean,
 ): Promise<void> {
   switch (format) {
     case 'json': {
@@ -197,7 +200,8 @@ async function writeDocs(
       }
       if (columns.length === 0) return;
       await sink.write(formatCsvRow(columns));
-      for (const doc of docs) await sink.write(formatCsvRow(columns.map((c) => cellFor(doc[c]))));
+      for (const doc of docs)
+        await sink.write(formatCsvRow(columns.map((c) => cellFor(doc[c], escapeFormulas))));
       return;
     }
   }
@@ -219,10 +223,19 @@ export function registerExportCommand(program: Command, ctx: ExportCmdCtx): void
     .option('--schema <module>', 'schema module; enables --filter and orders fields as declared')
     .option('--filter <json>', 'only export documents matching this filter (needs --schema)')
     .option('--json', 'print the summary as JSON (with --out)', false)
+    .option(
+      '--no-escape-formulas',
+      'CSV: write strings starting with = + - @ as they are (by default an apostrophe goes first)',
+    )
     .addHelpText(
       'after',
       '\nAttachment fields are exported as their metadata ({ id, name, mime, size, sha256 }),\n' +
-        'not their content. Use `nookdb backup` / `nookdb restore` to move files.',
+        'not their content. Use `nookdb backup` / `nookdb restore` to move files.\n' +
+        '\nIn CSV, a string a spreadsheet would run as a formula (it starts with = + - @, a tab\n' +
+        "or a carriage return) is written with an apostrophe first ('=1+1), so a spreadsheet\n" +
+        'shows it as text instead of running it; `nookdb import` drops the apostrophe again.\n' +
+        'Pass --no-escape-formulas to turn this off.\n' +
+        '\nThe export of an encrypted database is plain text: keep the file as safe as the key.',
     );
   addKeyOption(cmd).action(async (db: string, opts: ExportOpts) => {
     if (opts.filter !== undefined && opts.schema === undefined) {
@@ -244,7 +257,7 @@ export function registerExportCommand(program: Command, ctx: ExportCmdCtx): void
 
     const sink = opts.out === undefined ? stdoutSink(ctx.stdout) : fileSink(opts.out);
     try {
-      await writeDocs(sink, format, docs, info);
+      await writeDocs(sink, format, docs, info, opts.escapeFormulas);
       await sink.finish();
     } catch (err) {
       await sink.abort();

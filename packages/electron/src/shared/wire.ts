@@ -179,6 +179,14 @@ export interface BridgeOp {
    */
   collections?: string[];
   /**
+   * The other collections a `delete` may also write to through `s.ref`
+   * fields declared with `onDelete: 'cascade'` (their documents are deleted
+   * too, transitively) or `onDelete: 'setNull'` (their reference is set to
+   * `null`). Present for `delete` only, when the schema has such a
+   * reference to the collection.
+   */
+  cascades?: string[];
+  /**
    * Set when the operation runs inside a renderer's `db.transaction(cb)`:
    * the host's id for that transaction. The operation's writes become
    * visible only if the transaction commits. Absent outside a transaction.

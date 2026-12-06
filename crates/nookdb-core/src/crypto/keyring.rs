@@ -512,6 +512,15 @@ mod tests {
     }
 
     #[test]
+    fn expanded_cipher_keys_are_wiped_on_drop() {
+        // aes-gcm keeps the expanded AES key schedule inside each cipher.
+        // The `zeroize` feature of `aes` (turned on in Cargo.toml) makes it
+        // wipe that schedule on drop; without it this does not compile.
+        fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        wiped_on_drop::<aes::Aes256>();
+    }
+
+    #[test]
     fn header_round_trips_and_rejects_another_key() {
         let ring = Keyring::generate(&key(1)).unwrap();
         let header = ring.header();

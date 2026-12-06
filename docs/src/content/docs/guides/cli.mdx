@@ -32,6 +32,12 @@ NOOKDB_KEY="$(cat db.key.hex)" nookdb export ./app.db --collection notes
 
 There is no option that takes the key itself: command lines end up in shell history and are visible to other users in the process list. Without a key, an encrypted file is refused with `[encryption] … Pass --key-file <path> or set NOOKDB_KEY.`; a wrong key with `[encryption] … wrong encryption key`. See [Encryption at rest](/guides/encryption/).
 
+### Modules, keys and output files
+
+- **Modules are code.** `--schema` and `--migrations` import the module you name and run it with your permissions, like `node ./schema.mjs` would. Only point them at your own files.
+- **Key files.** Keep a key file readable only by you (`chmod 600 db.key`). An environment variable is visible to every process you start, and to anyone who can read your shell's startup files if you set it there.
+- **Plain-text output.** `export` decrypts: its output file is as sensitive as the database and is not encrypted. A backup of an encrypted database stays encrypted.
+
 ### `nookdb backup <db> <out>`
 
 Create a portable `.nbkp` snapshot of `<db>` at `<out>`. The write is atomic (writes to `<out>.tmp` then renames). A backup of an encrypted database stays encrypted (`--key-file` opens it).
@@ -179,6 +185,8 @@ Formats:
 
   A cell is quoted when it contains a comma, a quote, a line break, or starts or ends with a space.
 
+  A string a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) is written with an apostrophe first: `=HYPERLINK(...)` becomes `'=HYPERLINK(...)`. Excel, LibreOffice and Google Sheets then show the text instead of running it, which matters when the data came from your app's users. `nookdb import` drops the apostrophe again, so an export round-trips exactly. Numbers are not touched (`-5` stays `-5`). Pass `--no-escape-formulas` to write strings exactly as stored.
+
 ### `nookdb import <db> <file> --collection <name> --schema <module>`
 
 Validates every record of a JSON, JSON Lines or CSV file against the schema and writes them all in **one transaction**: either every record is imported or nothing is.
@@ -197,6 +205,7 @@ Options:
 - `--mode insert|upsert` — `insert` (the default) rejects a record whose id already exists; `upsert` replaces that document as a whole.
 - `--dry-run` — validate everything, write nothing.
 - `--ignore-unknown` — drop CSV columns and JSON fields the schema does not declare. Without it they are errors.
+- `--no-escape-formulas` — keep the apostrophe that `nookdb export` puts before a CSV string starting with `=`, `+`, `-`, `@`, a tab or a carriage return. By default it is dropped (a string that starts with an apostrophe followed by anything else is always kept as it is).
 - `--json` — print the summary, or the list of errors, as a JSON object on stdout.
 
 The **json** format is an array of objects, **jsonl** one object per line (blank lines are skipped). An empty file imports nothing; so does a CSV with only a header.
@@ -207,7 +216,7 @@ The first row names the columns, in any order. Each cell is converted with the t
 
 | Field type | Cell |
 | --- | --- |
-| `s.string()`, `s.id()`, `s.date()` | the text, unchanged (no trimming) |
+| `s.string()`, `s.id()`, `s.date()` | the text, unchanged (no trimming), except the apostrophe export adds before a formula (see `--no-escape-formulas`) |
 | `s.number()` | a decimal number such as `42`, `-1.5` or `1e21`; spaces around it are ignored |
 | `s.boolean()` | `true` or `false`, in any case |
 | `s.enum([...])` | one of the variants, exactly |

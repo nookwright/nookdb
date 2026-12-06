@@ -17,6 +17,7 @@ import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { Authorizer, BridgeOp, HostHandle, SenderInfo } from '@nookdb/electron/main';
 import { toDescriptor, type SchemaShape } from 'nookdb/schema';
 import { toWireError, type WireError } from '../source/errors.js';
+import { studioMayRun } from './access.js';
 
 /** The IPC channel the Studio window talks to the main process on. */
 export const STUDIO_CHANNEL = 'nookdb-studio';
@@ -240,22 +241,15 @@ export function openStudio(host: HostHandle, options: OpenStudioOptions = {}): S
   };
 }
 
-/** Bridge operations that change the database. */
-const WRITE_KINDS: ReadonlySet<string> = new Set([
-  'insert',
-  'insertMany',
-  'upsert',
-  'update',
-  'delete',
-  'undo',
-  'redo',
-  'clearUndo',
-]);
-
 /**
  * Wraps the app's authorizer so Studio windows get in: their reads are
- * allowed, their writes only when the window was opened with
- * `write: true`. Every other window is decided by `base`, unchanged.
+ * allowed, their writes (attachment puts and removes, undo and redo
+ * included) only when the window was opened with `write: true`. Every
+ * other window is decided by `base`, unchanged.
+ *
+ * A Studio window is recognized by the `webContents.id` of a window
+ * `openStudio` created, which a page cannot choose. It is still a door
+ * past your authorizer: use `withStudio` in development builds only.
  *
  * ```ts
  * const authorizer = allowCollections(['todos']);
@@ -269,7 +263,7 @@ export function withStudio(base: Authorizer): Authorizer {
   return {
     authorize(sender: SenderInfo, op: BridgeOp): boolean | Promise<boolean> {
       const session = sessions.get(sender.webContentsId);
-      if (session !== undefined) return WRITE_KINDS.has(op.kind) ? session.write : true;
+      if (session !== undefined) return studioMayRun(op.kind, session.write);
       return base.authorize(sender, op);
     },
   };

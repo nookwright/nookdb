@@ -27,6 +27,7 @@ dependencies = [
  "cfg-if",
  "cipher",
  "cpufeatures 0.2.17",
+ "zeroize",
 ]
 
 [[package]]
@@ -931,6 +932,7 @@ checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
  "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -1773,11 +1775,14 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "nookdb-core"
 version = "1.1.0"
 dependencies = [
+ "aes",
  "aes-gcm",
  "crc32fast",
  "getrandom 0.2.17",
+ "ghash",
  "hkdf",
  "hmac",
+ "polyval",
  "redb",
  "regex",
  "serde",
@@ -2063,6 +2068,7 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]

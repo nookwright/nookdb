@@ -81,6 +81,13 @@ All multi-byte integers are big-endian. The version 1 header is 63 bytes, so in 
 - When neither the backup nor the target is encrypted, entries and attachment rows are copied as they are. Otherwise every entry is decrypted with the backup's key (if it is encrypted) and stored with the target's keys (or in clear, for an unencrypted target), and every attachment content is read chunk by chunk, checked against its SHA-256, and stored under the target's content ids and keys. The result never depends on the source file's salt. Attachment content that fails authentication, is incomplete, or does not match its digest fails the restore with `NookCorruptionError`, and nothing is written.
 - Secondary indexes are NOT in the backup. A restore through a database opened with a schema rebuilds every declared index from the restored documents before it returns.
 
+## Restoring files you did not make
+
+A hostile `.nbkp` file cannot crash the process: bad lengths, checksums, truncation and impossible attachment sizes fail with `NookCorruptionError`. Two things still call for care with a backup from someone else:
+
+- **Only encrypted backups are authenticated.** The CRC32 detects accidents, not tampering. An unencrypted backup restores whatever documents and attachment rows it holds, without schema validation, so whoever can swap the file chooses the database's contents. Restore only backups you trust, or encrypted ones made with your key.
+- **Restore reads every entry into memory before writing.** A frame is at most 256 MiB, but a file made of many small entries can need several times its own size in memory.
+
 ## Practical usage
 
 The format is stable but opaque — `.nbkp` files are intended to be consumed by `nookdb restore` or the programmatic `restoreFromPath`. Inspecting them by hand is possible (it's binary but small), but should not be necessary in normal use.

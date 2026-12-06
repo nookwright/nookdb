@@ -37,7 +37,10 @@ export interface SenderInfo {
  * authorizer may allow them where it refuses the documents. A `liveOne(id)` arrives as a
  * filter on the id field (`{ id }`); a count never has options and only
  * reveals how many documents match, so an authorizer may allow a count
- * where it refuses the documents themselves. A `search` (and a `subscribe`
+ * where it refuses the documents themselves. A `delete` whose collection
+ * is referenced with `onDelete: 'cascade'` or `'setNull'` carries
+ * `cascades`: the other collections the delete may also write to. A
+ * `search` (and a `subscribe`
  * with `liveKind: 'search'`, from `liveSearch()`) carries its query text
  * and fields in `search`, its filter in `filter`, and `limit` / `offset` in
  * `options`; it returns whole documents, like `find`.
@@ -90,11 +93,17 @@ export class DenyAllAuthorizer implements Authorizer {
  * Allows every operation on the named collections and refuses the rest:
  * `openHost(path, { schema, authorizer: allowCollections(['todos']) })`.
  * A read that includes relations is allowed only when every included
- * collection is allowed too.
+ * collection is allowed too, and a delete that cascades (`onDelete:
+ * 'cascade'` or `'setNull'`) only when every collection it reaches is.
  *
  * A database-level operation (`changes`, `undo`, `redo`, `clearUndo`) is
  * allowed when every collection it reaches is named; `watchHistory`, which
  * carries no data, is always allowed.
+ *
+ * It looks at collections only, not at who is asking: every page loaded in
+ * an attached window gets the same access. Keep untrusted content out of
+ * those windows (block navigation to other origins), or write an
+ * authorizer that also checks `sender.origin`.
  */
 export function allowCollections(names: readonly string[]): Authorizer {
   const allowed = new Set(names);
@@ -104,7 +113,8 @@ export function allowCollections(names: readonly string[]): Authorizer {
       if (op.collections !== undefined) return op.collections.every((c) => allowed.has(c));
       return (
         allowed.has(op.collection) &&
-        (op.include ?? []).every((rel) => allowed.has(rel.collection))
+        (op.include ?? []).every((rel) => allowed.has(rel.collection)) &&
+        (op.cascades ?? []).every((c) => allowed.has(c))
       );
     },
   };

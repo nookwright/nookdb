@@ -29,7 +29,7 @@ use nookdb_core::live::{EmitSink, LiveEngine, LiveKind, SubId};
 use nookdb_core::migrate::{is_reserved_collection, Runner};
 use nookdb_core::query::QueryOptions;
 use nookdb_core::relations::verify_references;
-use nookdb_core::schema::ir::SchemaIr;
+use nookdb_core::schema::ir::{OnDelete, SchemaIr};
 use nookdb_core::search::SearchOptions;
 use nookdb_core::{
     backup_to_path, restore_from_path, CommitEvent, CommitObserver, Database, NookError,
@@ -41,12 +41,27 @@ use crate::access::Access;
 use crate::error::{Error, Result};
 use crate::session::{OpOutcome, PendingOp, TxSession};
 use crate::wire::{
-    include_of, outcome_json, page_json, parse_docs, parse_json_doc, parse_json_filter, parse_ops,
-    to_json, OpenOptions, UndoStateWire,
+    outcome_json, page_json, parse_docs, parse_json_doc, parse_json_filter, parse_ops, to_json,
+    OpenOptions, UndoStateWire,
 };
 
 /// The spelling that opens an in-memory database instead of a file.
 pub const MEMORY_PATH: &str = ":memory:";
+
+/// The most connections one webview may hold open at once.
+pub const MAX_CONNECTIONS_PER_WEBVIEW: usize = 64;
+
+/// The most transactions one webview may hold open at once. Each open
+/// transaction keeps its writes in memory until it commits.
+pub const MAX_TRANSACTIONS_PER_WEBVIEW: usize = 64;
+
+/// The most live subscriptions one webview may hold at once. Each one is
+/// recomputed after every commit that touches its collection.
+pub const MAX_SUBSCRIPTIONS_PER_WEBVIEW: usize = 4096;
+
+/// The most change log entries one `change_log_read` returns. A larger
+/// `limit` is lowered to it; the page's `next` cursor reads on from there.
+pub const MAX_CHANGE_LOG_PAGE: usize = 10_000;
 
 /// Delivers one message to a webview. Returns `false` when it can no longer
 /// be delivered (the webview went away); the subscription is then dropped.
@@ -174,6 +189,18 @@ impl Registry {
         self.open.as_ref().ok_or_else(not_open)
     }
 
+    fn owned_conns(&self, owner: &str) -> usize {
+        self.conns.values().filter(|c| c.owner == owner).count()
+    }
+
+    fn owned_txs(&self, owner: &str) -> usize {
+        self.txs.values().filter(|t| t.owner == owner).count()
+    }
+
+    fn owned_subs(&self, owner: &str) -> usize {
+        self.subs.values().filter(|s| s.owner == owner).count()
+    }
+
     fn check_conn(&self, owner: &str, conn: u64) -> Result<()> {
         match self.conns.get(&conn) {
             Some(c) if c.owner == owner => Ok(()),
@@ -259,6 +286,17 @@ impl CommitObserver for CommitPing {
     }
 }
 
+/// Fails with `[invalid_arg]` when a webview already holds `max` of
+/// `what`.
+fn check_quota(what: &str, held: usize, max: usize) -> Result<()> {
+    if held >= max {
+        return Err(Error::invalid(format!(
+            "too many open {what} for this window (at most {max})"
+        )));
+    }
+    Ok(())
+}
+
 const fn not_open() -> Error {
     Error::Nook(NookError::Closed)
 }
@@ -341,25 +379,50 @@ impl Engine {
 
     /// Fails with `[forbidden]` when an included relation reads a
     /// collection outside `access`.
-    fn check_include(
-        &self,
-        access: &Access,
-        collection: &str,
-        options_json: Option<&str>,
-    ) -> Result<()> {
-        if access.is_unrestricted() {
-            return Ok(());
-        }
-        let include = include_of(options_json);
-        if include.is_empty() {
+    ///
+    /// It checks the `include` list the query runs with (the parsed
+    /// options), so no spelling of the options can read a relation that was
+    /// not checked.
+    fn check_include(&self, access: &Access, collection: &str, include: &[String]) -> Result<()> {
+        if access.is_unrestricted() || include.is_empty() {
             return Ok(());
         }
         let schema = self.handles()?.1;
         if let Some(c) = schema.collection(collection) {
-            for rel in &include {
+            for rel in include {
                 // An unknown relation is reported by the core.
                 if let Some((_, r)) = c.relation(rel) {
                     access.check(&r.collection)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails with `[forbidden]` when deleting from `collection` can reach a
+    /// collection outside `access` through references: a `cascade`
+    /// reference deletes the referencing documents (and so on, through
+    /// their own references), `setNull` rewrites them, and `restrict`
+    /// reports a referencing document's id in its error.
+    fn check_delete_reach(&self, access: &Access, collection: &str) -> Result<()> {
+        if access.is_unrestricted() {
+            return Ok(());
+        }
+        let schema = self.handles()?.1;
+        let mut seen = std::collections::BTreeSet::from([collection.to_string()]);
+        let mut queue = vec![collection.to_string()];
+        while let Some(target) = queue.pop() {
+            for inbound in schema.inbound_refs(&target) {
+                if !access.allows(&inbound.collection) {
+                    return Err(Error::Forbidden(format!(
+                        "deleting from '{collection}' reaches collection '{}' (field '{}' \
+                         references '{target}'), which is not allowed for this window",
+                        inbound.collection, inbound.field
+                    )));
+                }
+                if inbound.on_delete == OnDelete::Cascade && seen.insert(inbound.collection.clone())
+                {
+                    queue.push(inbound.collection.clone());
                 }
             }
         }
@@ -433,6 +496,11 @@ impl Engine {
                 options,
             });
         }
+        check_quota(
+            "connections",
+            reg.owned_conns(owner),
+            MAX_CONNECTIONS_PER_WEBVIEW,
+        )?;
         let connection = reg.mint();
         reg.conns.insert(
             connection,
@@ -584,9 +652,9 @@ impl Engine {
         filter_json: &str,
         options_json: Option<&str>,
     ) -> Result<String> {
-        self.check_include(access, collection, options_json)?;
         let filter = parse_json_filter(filter_json)?;
         let opts = QueryOptions::parse(options_json)?;
+        self.check_include(access, collection, &opts.include)?;
         self.collection_op(access, collection, |c| c.find_json_with(&filter, &opts))
     }
 
@@ -602,9 +670,9 @@ impl Engine {
         filter_json: &str,
         options_json: Option<&str>,
     ) -> Result<Option<String>> {
-        self.check_include(access, collection, options_json)?;
         let filter = parse_json_filter(filter_json)?;
         let opts = QueryOptions::parse(options_json)?;
+        self.check_include(access, collection, &opts.include)?;
         self.collection_op(access, collection, |c| c.find_one_json_with(&filter, &opts))
     }
 
@@ -637,9 +705,9 @@ impl Engine {
         filter_json: &str,
         options_json: Option<&str>,
     ) -> Result<String> {
-        self.check_include(access, collection, options_json)?;
         let filter = parse_json_filter(filter_json)?;
         let opts = QueryOptions::parse(options_json)?;
+        self.check_include(access, collection, &opts.include)?;
         let plan = self.collection_op(access, collection, |c| c.explain_with(&filter, &opts))?;
         Ok(to_json(&plan.to_json())?)
     }
@@ -722,6 +790,8 @@ impl Engine {
         filter_json: &str,
     ) -> Result<usize> {
         let filter = parse_json_filter(filter_json)?;
+        access.check(collection)?;
+        self.check_delete_reach(access, collection)?;
         self.collection_op(access, collection, |c| c.delete(&filter))
     }
 
@@ -764,6 +834,11 @@ impl Engine {
     pub fn begin_tx(&self, owner: &str, conn: u64, undoable: bool) -> Result<u64> {
         let mut reg = self.reg()?;
         reg.check_conn(owner, conn)?;
+        check_quota(
+            "transactions",
+            reg.owned_txs(owner),
+            MAX_TRANSACTIONS_PER_WEBVIEW,
+        )?;
         let (db, schema) = {
             let o = reg.open_db()?;
             (o.db.clone(), o.schema.clone())
@@ -861,6 +936,8 @@ impl Engine {
         filter_json: &str,
     ) -> Result<usize> {
         let op = PendingOp::delete_many(collection.to_string(), filter_json)?;
+        access.check(collection)?;
+        self.check_delete_reach(access, collection)?;
         Ok(self.tx_apply(owner, access, tx, op)?.count())
     }
 
@@ -934,9 +1011,9 @@ impl Engine {
         options_json: Option<&str>,
     ) -> Result<String> {
         access.check(collection)?;
-        self.check_include(access, collection, options_json)?;
         let filter = parse_json_filter(filter_json)?;
         let opts = QueryOptions::parse(options_json)?;
+        self.check_include(access, collection, &opts.include)?;
         self.with_session(owner, tx, |s| {
             s.read(collection, |c, t| c.find_json_in_tx(t, &filter, &opts))
         })
@@ -957,9 +1034,9 @@ impl Engine {
         options_json: Option<&str>,
     ) -> Result<Option<String>> {
         access.check(collection)?;
-        self.check_include(access, collection, options_json)?;
         let filter = parse_json_filter(filter_json)?;
         let opts = QueryOptions::parse(options_json)?;
+        self.check_include(access, collection, &opts.include)?;
         self.with_session(owner, tx, |s| {
             s.read(collection, |c, t| c.find_one_json_in_tx(t, &filter, &opts))
         })
@@ -1175,6 +1252,13 @@ impl Engine {
     pub fn backup(&self, access: &Access, dest: &Path) -> Result<BackupStats> {
         let (db, schema) = self.handles()?;
         Self::check_whole_db(access)?;
+        if let DbLocation::File(file) = &self.location {
+            if same_file(file, dest) {
+                return Err(Error::invalid(
+                    "the backup destination is the database file itself",
+                ));
+            }
+        }
         let stats = backup_to_path(&db, dest, Some(schema.schema_hash()))?;
         Ok(BackupStats {
             entry_count: stats.entry_count,
@@ -1254,11 +1338,17 @@ impl Engine {
         let kind = kind.map_or(Ok(LiveKind::List), LiveKind::parse)?;
         access.check(collection)?;
         if matches!(kind, LiveKind::List | LiveKind::One) {
-            self.check_include(access, collection, options_json)?;
+            let opts = QueryOptions::parse(options_json)?;
+            self.check_include(access, collection, &opts.include)?;
         }
         let engine = {
             let reg = self.reg()?;
             reg.check_conn(owner, conn)?;
+            check_quota(
+                "live subscriptions",
+                reg.owned_subs(owner),
+                MAX_SUBSCRIPTIONS_PER_WEBVIEW,
+            )?;
             reg.open_db()?.live.clone()
         };
         let filter = parse_json_filter(filter_json)?;
@@ -1371,6 +1461,7 @@ impl Engine {
         } else {
             collections
         };
+        let limit = limit.min(MAX_CHANGE_LOG_PAGE);
         let page = db.change_log_read(since, limit, filter.as_deref())?;
         Ok(page_json(&page)?)
     }
@@ -1472,6 +1563,15 @@ impl Engine {
         };
         drop(reg);
         drop(previous);
+    }
+}
+
+/// `true` when `a` and `b` name the same file: compared canonically when
+/// both exist, lexically otherwise.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
     }
 }
 

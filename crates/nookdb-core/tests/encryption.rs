@@ -731,6 +731,47 @@ fn change_log_entries_are_encrypted_and_readable_with_the_key() {
 }
 
 #[test]
+fn a_forged_unencrypted_change_log_entry_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("forged-log.nookdb");
+    let s = schema();
+    {
+        let db = open(&path, Some(&key(1)), &s);
+        db.enable_change_log(ChangeLogOptions::default()).unwrap();
+        seed(&db, &s);
+    }
+    // Someone with write access to the file but not the key appends an
+    // entry in the unencrypted layout: version 1, at_ms, tx, insert, then
+    // collection, id, no before, an after document.
+    let mut forged = vec![1u8];
+    forged.extend_from_slice(&1u64.to_be_bytes());
+    forged.extend_from_slice(&1u64.to_be_bytes());
+    forged.push(0);
+    for part in [&b"users"[..], &b"forged"[..]] {
+        forged.extend_from_slice(&u32::try_from(part.len()).unwrap().to_be_bytes());
+        forged.extend_from_slice(part);
+    }
+    forged.push(0);
+    forged.push(1);
+    let after = br#"{"id":"forged","name":"forged"}"#;
+    forged.extend_from_slice(&u32::try_from(after.len()).unwrap().to_be_bytes());
+    forged.extend_from_slice(after);
+    {
+        const LOG: TableDefinition<u64, &[u8]> = TableDefinition::new("change_log");
+        let raw = redb::Database::open(&path).unwrap();
+        let txn = raw.begin_write().unwrap();
+        {
+            let mut t = txn.open_table(LOG).unwrap();
+            t.insert(1_000_000u64, forged.as_slice()).unwrap();
+        }
+        txn.commit().unwrap();
+    }
+    let db = open(&path, Some(&key(1)), &s);
+    let e = db.change_log_read(0, 100, None).unwrap_err();
+    assert_eq!(e.kind(), NookErrorKind::Corruption);
+}
+
+#[test]
 fn undo_and_redo_work_on_an_encrypted_database() {
     let s = schema();
     let db = Database::open_in_memory_with_key(Some(&key(1))).unwrap();

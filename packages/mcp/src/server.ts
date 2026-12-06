@@ -263,16 +263,31 @@ async function describeRawCollections(
       limit: SAMPLE_SIZE,
       offset: 0,
     });
-    const fields: Record<string, { types: string[]; seenIn: number }> = {};
+    // Field names come from stored documents: a Map, so a key such as
+    // `__proto__` is just another name.
+    const seen = new Map<string, { types: string[]; seenIn: number }>();
     for (const doc of sample as RawDocument[]) {
       for (const [field, value] of Object.entries(doc)) {
-        const entry = (fields[field] ??= { types: [], seenIn: 0 });
+        let entry = seen.get(field);
+        if (entry === undefined) {
+          entry = { types: [], seenIn: 0 };
+          seen.set(field, entry);
+        }
         entry.seenIn += 1;
         const t = jsonType(value);
         if (!entry.types.includes(t)) entry.types.push(t);
       }
     }
-    for (const entry of Object.values(fields)) entry.types.sort();
+    const fields: Record<string, { types: string[]; seenIn: number }> = {};
+    for (const [field, entry] of seen) {
+      entry.types.sort();
+      Object.defineProperty(fields, field, {
+        value: entry,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
     collections[name] = { sampled: sample.length, fields };
   }
   return {
@@ -591,7 +606,9 @@ function registerTypedTools(
       inputSchema: {
         collection: collectionArg,
         filter: filterArg,
-        groupBy: fieldsArg('Field or fields to group by (not array fields). Omit for one row over everything.'),
+        groupBy: fieldsArg(
+          'Field or fields to group by (not array fields). Omit for one row over everything.',
+        ),
         count: z.boolean().optional().describe('Count the documents of each group.'),
         sum: fieldsArg('Number field(s) to sum.'),
         avg: fieldsArg('Number field(s) to average.'),

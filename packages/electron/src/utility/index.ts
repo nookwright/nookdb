@@ -26,7 +26,7 @@ import { isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ENCRYPTION_KEY_BYTES, NookInvalidArgError, NookStorageError } from 'nookdb';
 import type { ChangeLogOptions, EncryptionOptions, UndoOptions } from 'nookdb';
-import type { ElectronMessagePortMain } from '../main/index.js';
+import { checkMaxSubscriptions, type ElectronMessagePortMain } from '../main/index.js';
 import { serializeError } from '../main/host.js';
 import { attachWindowControl, type AttachableWindow, type AttachedWindow } from '../main/attach.js';
 import { resolveTransactionOptions, type HostTransactionOptions } from '../main/transactions.js';
@@ -71,6 +71,8 @@ export interface OpenUtilityHostOptions {
    * declaring more before any content is sent.
    */
   maxAttachmentSize?: number;
+  /** Live subscriptions one window may hold at once, as for `openHost` (default 1024). */
+  maxSubscriptions?: number;
   /**
    * Encrypts the database at rest, as for `openHost`. The utility process
    * opens the database, so the key is sent to it once, over its parent
@@ -272,6 +274,7 @@ export async function createUtilityHost(
   ) {
     throw new NookInvalidArgError('maxAttachmentSize must be a non-negative integer');
   }
+  checkMaxSubscriptions(options.maxSubscriptions);
   const encryption = encryptionCopy(options.encryption);
   const mainAuthorizer = options.authorizer;
   const openOptions: UtilityOpenOptions = {
@@ -279,6 +282,9 @@ export async function createUtilityHost(
     ...(options.undo === undefined ? {} : { undo: options.undo }),
     ...(options.transactions === undefined ? {} : { transactions: options.transactions }),
     ...(maxAttachmentSize === undefined ? {} : { maxAttachmentSize }),
+    ...(options.maxSubscriptions === undefined
+      ? {}
+      : { maxSubscriptions: options.maxSubscriptions }),
     ...(encryption === undefined ? {} : { encryption }),
   };
   const forgetKey = (): void => {

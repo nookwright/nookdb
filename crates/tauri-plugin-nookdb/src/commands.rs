@@ -596,7 +596,7 @@ pub async fn backup(
     path: String,
 ) -> Result<BackupStats> {
     let a = access(&scope, &global);
-    let dest: PathBuf = state.resolve(&path);
+    let dest: PathBuf = state.resolve(&path)?;
     blocking(&state.engine, move |e| e.backup(&a, &dest)).await
 }
 
@@ -609,7 +609,7 @@ pub async fn restore(
     options: Option<RestoreOpts>,
 ) -> Result<RestoreStats> {
     let a = access(&scope, &global);
-    let src: PathBuf = state.resolve(&path);
+    let src: PathBuf = state.resolve(&path)?;
     blocking(&state.engine, move |e| {
         e.restore(&a, &src, options.unwrap_or_default())
     })

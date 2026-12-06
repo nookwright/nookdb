@@ -39,6 +39,7 @@ interface ImportOpts {
   mode: Mode;
   dryRun: boolean;
   ignoreUnknown: boolean;
+  escapeFormulas: boolean;
   json: boolean;
   keyFile?: string;
 }
@@ -147,6 +148,7 @@ function parseCsvRecords(
   file: string,
   info: CollectionInfo,
   ignoreUnknown: boolean,
+  unescapeFormulas: boolean,
 ): Parsed {
   let rows;
   try {
@@ -195,7 +197,7 @@ function parseCsvRecords(
     const doc: Doc = {};
     let ok = true;
     const put = (field: FieldInfo, cell: { value: string; quoted: boolean }): void => {
-      const res = valueForCell(field, cell);
+      const res = valueForCell(field, cell, unescapeFormulas);
       if ('error' in res) {
         parsed.errors.push(recordError(pos, res.error));
         ok = false;
@@ -227,7 +229,8 @@ async function readInput(
     throw new Error(`[invalid_arg] cannot read ${file}: ${reason}`);
   }
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (format === 'csv') return parseCsvRecords(text, file, info, opts.ignoreUnknown);
+  if (format === 'csv')
+    return parseCsvRecords(text, file, info, opts.ignoreUnknown, opts.escapeFormulas);
   const parsed = format === 'json' ? parseJson(text, file) : parseJsonl(text);
   if (opts.ignoreUnknown) {
     const known = new Set(info.fields.map((f) => f.name));
@@ -469,6 +472,10 @@ export function registerImportCommand(program: Command, ctx: ImportCmdCtx): void
     )
     .option('--dry-run', 'validate every record without writing anything', false)
     .option('--ignore-unknown', 'drop columns and fields that the schema does not declare', false)
+    .option(
+      '--no-escape-formulas',
+      'CSV: keep a leading apostrophe before = + - @ (export adds one; by default it is dropped)',
+    )
     .option('--json', 'print the summary (or the errors) as JSON', false);
   addKeyOption(cmd).action(async (db: string, file: string, opts: ImportOpts) => {
     const format = opts.format ?? formatFromPath(file);

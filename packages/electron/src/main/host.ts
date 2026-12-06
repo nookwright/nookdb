@@ -105,6 +105,9 @@ interface Upload {
   txId: string | undefined;
 }
 
+/** Default of {@link HostOptions.maxSubscriptions}. */
+export const DEFAULT_MAX_SUBSCRIPTIONS = 1024;
+
 /** Uploads one port may have in progress at once. */
 const MAX_UPLOADS_PER_PORT = 4;
 
@@ -123,6 +126,52 @@ export interface HostOptions {
    * An upload declaring more is refused before any part is sent.
    */
   maxAttachmentSize?: number;
+  /**
+   * Live subscriptions one renderer connection may hold at once (default
+   * {@link DEFAULT_MAX_SUBSCRIPTIONS}). One more is refused with
+   * `NookInvalidArgError`; replacing or cancelling one frees its place.
+   */
+  maxSubscriptions?: number;
+}
+
+/**
+ * For each collection, the other collections a delete in it may also write
+ * to: those referencing it with `onDelete: 'cascade'` (followed
+ * transitively, since their deletes cascade in turn) or `'setNull'`.
+ */
+function deleteCascades(schema: SchemaShape): Map<string, string[]> {
+  const referrers = new Map<string, { collection: string; onDelete: string }[]>();
+  for (const [collection, builder] of Object.entries(schema)) {
+    const fields = (builder as { _fields?: Record<string, unknown> })._fields ?? {};
+    for (const field of Object.values(fields)) {
+      const ref = (field as { _state?: { ref?: { collection: string; onDelete?: string } } })
+        ._state?.ref;
+      if (ref === undefined) continue;
+      const onDelete = ref.onDelete ?? 'restrict';
+      if (onDelete === 'restrict') continue;
+      const list = referrers.get(ref.collection) ?? [];
+      list.push({ collection, onDelete });
+      referrers.set(ref.collection, list);
+    }
+  }
+  const out = new Map<string, string[]>();
+  for (const start of Object.keys(schema)) {
+    const reached = new Set<string>();
+    const expanded = new Set<string>([start]);
+    const queue = [start];
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      for (const r of referrers.get(next) ?? []) {
+        reached.add(r.collection);
+        if (r.onDelete === 'cascade' && !expanded.has(r.collection)) {
+          expanded.add(r.collection);
+          queue.push(r.collection);
+        }
+      }
+    }
+    reached.delete(start);
+    if (reached.size > 0) out.set(start, [...reached].sort());
+  }
+  return out;
 }
 
 /** The metadata an attachment field holds. */
@@ -288,6 +337,8 @@ export class Host<TSchema extends SchemaShape> {
   readonly #undoCollections: string[];
   readonly #txLimits: Required<HostTransactionOptions>;
   readonly #maxAttachmentSize: number;
+  readonly #maxSubscriptions: number;
+  readonly #cascades: Map<string, string[]>;
 
   constructor(
     db: SchemaDatabase<TSchema>,
@@ -303,6 +354,14 @@ export class Host<TSchema extends SchemaShape> {
     this.#authorizer = authorizer;
     this.#undoCollections = [...(history?.undoCollections ?? Object.keys(schema))];
     this.#maxAttachmentSize = options?.maxAttachmentSize ?? DEFAULT_MAX_ATTACHMENT_SIZE;
+    const maxSubscriptions = options?.maxSubscriptions ?? DEFAULT_MAX_SUBSCRIPTIONS;
+    if (!Number.isSafeInteger(maxSubscriptions) || maxSubscriptions < 1) {
+      throw new NookInvalidArgError(
+        `maxSubscriptions must be a positive integer, got ${String(maxSubscriptions)}`,
+      );
+    }
+    this.#maxSubscriptions = maxSubscriptions;
+    this.#cascades = deleteCascades(schema);
   }
 
   /** Registers a connected port. Tests inject a memory ServerTransport. */
@@ -632,7 +691,14 @@ export class Host<TSchema extends SchemaShape> {
       }
       const op = this.#attachmentOp(req.collection, 'getAttachment', attachment, undefined);
       if (!(await this.#authorize(state, op))) {
+        // Release the stream opened only to read the metadata.
+        await opened?.stream.cancel().catch(() => undefined);
+        opened = null;
         this.#forbidden(state, req.id, 'getAttachment', req.collection);
+        return;
+      }
+      if (state.closed) {
+        await opened?.stream.cancel().catch(() => undefined);
         return;
       }
       if (opened === null) {
@@ -883,6 +949,8 @@ export class Host<TSchema extends SchemaShape> {
         req.search,
       );
       if (req.txId !== undefined) op.txId = req.txId;
+      const cascades = req.op === 'delete' ? this.#cascades.get(req.collection) : undefined;
+      if (cascades !== undefined) op.cascades = [...cascades];
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
           kind: 'forbidden',
@@ -904,6 +972,17 @@ export class Host<TSchema extends SchemaShape> {
     req: Extract<ReturnType<typeof parseRequest>, { kind: 'subscribe' }>,
   ): Promise<void> {
     const { subscriptionId } = req;
+    // Bound what one connection can make the main process hold. A reused id
+    // replaces its subscription, so it takes no new place.
+    let inFlight = 0;
+    for (const n of state.registering.values()) inFlight += n;
+    if (!state.subs.has(subscriptionId) && state.subs.size + inFlight >= this.#maxSubscriptions) {
+      this.#respondError(state, req.id, {
+        kind: 'invalid_arg',
+        message: `too many subscriptions: this connection already has ${String(this.#maxSubscriptions)}`,
+      });
+      return;
+    }
     state.registering.set(subscriptionId, (state.registering.get(subscriptionId) ?? 0) + 1);
     let lq: LiveQueryHandle | undefined;
     try {

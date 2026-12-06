@@ -26,7 +26,10 @@
 //!   chunks sealed with AES-256-GCM and bound to that id and their index
 //!   (see [`crate::attachments`]).
 //!
-//! Collection names, document counts and approximate sizes are not hidden.
+//! Collection names, the names of indexed and searchable fields, document
+//! counts and approximate sizes are not hidden. Each value is authenticated
+//! on its own: deleting a record, or putting one back to an older sealed
+//! version of itself, is not detected.
 //! See the "Encryption at rest" guide for the full threat model.
 use std::sync::Arc;
 

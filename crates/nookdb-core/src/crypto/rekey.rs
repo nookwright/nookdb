@@ -1,7 +1,7 @@
 //! Changing the key of an encrypted database in place.
 use std::sync::Arc;
 
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 use super::{write_header, EncryptionKey, Keyring};
 use crate::codec::collection_of_composite;
@@ -74,7 +74,8 @@ impl Database {
                     })?
                     .to_string();
                 let (id, value) = old.open_doc(&k, &v)?;
-                docs.push((collection, id, value));
+                // Wiped on drop, also when the rekey fails halfway.
+                docs.push((collection, id, Zeroizing::new(value)));
             }
             // Attachment content: re-encrypted (or decrypted) chunk by
             // chunk under new storage ids, in this same transaction.
@@ -83,9 +84,8 @@ impl Database {
             // attachment table just rewritten.
             tx.clear_documents()?;
             tx.set_crypto(new.clone());
-            for (collection, id, value) in &mut docs {
+            for (collection, id, value) in &docs {
                 tx.put_rewritten(collection, id, value)?;
-                value.zeroize();
             }
             if let Some(schema) = schema {
                 crate::index::sync::rebuild(&mut tx, schema)?;

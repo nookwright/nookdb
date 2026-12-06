@@ -799,3 +799,150 @@ fn undo_collections_must_be_in_the_schema() {
         .unwrap_err();
     assert_eq!(kind(&err), "invalid_arg");
 }
+
+const CASCADE_SCHEMA: &str = r#"{
+  "lists":{"idField":"id","fields":[{"name":"id","type":"id"},{"name":"name","type":"string"}]},
+  "items":{"idField":"id","fields":[
+    {"name":"id","type":"id"},
+    {"name":"listId","type":"ref","ref":{"collection":"lists","onDelete":"cascade"}}]},
+  "notes":{"idField":"id","fields":[
+    {"name":"id","type":"id"},
+    {"name":"itemId","type":"ref","optional":true,"nullable":true,"ref":{"collection":"items","onDelete":"setNull"}}]}
+}"#;
+
+#[test]
+fn a_restricted_delete_cannot_reach_other_collections_through_references() {
+    let e = engine();
+    let c = e
+        .open(MAIN, CASCADE_SCHEMA, OpenOptions::default())
+        .unwrap()
+        .connection;
+    e.insert(&all(), "lists", r#"{"id":"l1","name":"a"}"#)
+        .unwrap();
+    e.insert(&all(), "items", r#"{"id":"i1","listId":"l1"}"#)
+        .unwrap();
+    e.insert(&all(), "notes", r#"{"id":"n1","itemId":"i1"}"#)
+        .unwrap();
+
+    // Deleting a list cascades into items, which null notes: a window
+    // allowed only `lists` (or `lists` + `items`) must not do that.
+    for scope in [Access::only(["lists"]), Access::only(["lists", "items"])] {
+        assert_eq!(
+            kind(&e.delete_many(&scope, "lists", "{}").unwrap_err()),
+            "forbidden"
+        );
+        let tx = e.begin_tx(MAIN, c, true).unwrap();
+        assert_eq!(
+            kind(
+                &e.tx_delete_many(MAIN, &scope, tx, "lists", "{}")
+                    .unwrap_err()
+            ),
+            "forbidden"
+        );
+        e.rollback_tx(MAIN, tx).unwrap();
+    }
+    assert_eq!(
+        kind(
+            &e.delete_many(&Access::all().deny(["notes"]), "lists", "{}")
+                .unwrap_err()
+        ),
+        "forbidden"
+    );
+    assert_eq!(e.count(&all(), "items", "{}", None).unwrap(), 1);
+    assert_eq!(
+        parse(&e.find(&all(), "notes", "{}", None).unwrap()),
+        json!([{ "id": "n1", "itemId": "i1" }])
+    );
+
+    // Every collection the delete reaches is allowed: it runs.
+    let reach = Access::only(["lists", "items", "notes"]);
+    assert_eq!(e.delete_many(&reach, "lists", "{}").unwrap(), 1);
+    assert_eq!(e.count(&all(), "items", "{}", None).unwrap(), 0);
+    // A collection nothing references is deletable on its own.
+    assert_eq!(
+        e.delete_many(&Access::only(["notes"]), "notes", "{}")
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn a_webview_cannot_hold_unbounded_transactions_or_subscriptions() {
+    use tauri_plugin_nookdb::engine::{
+        MAX_CONNECTIONS_PER_WEBVIEW, MAX_SUBSCRIPTIONS_PER_WEBVIEW, MAX_TRANSACTIONS_PER_WEBVIEW,
+    };
+    let e = engine();
+    let c = connect(&e);
+    for _ in 0..MAX_TRANSACTIONS_PER_WEBVIEW {
+        e.begin_tx(MAIN, c, true).unwrap();
+    }
+    assert_eq!(kind(&e.begin_tx(MAIN, c, true).unwrap_err()), "invalid_arg");
+    // The quota is per webview.
+    let other = e.open("other", SCHEMA, OpenOptions::default()).unwrap();
+    let tx = e.begin_tx("other", other.connection, true).unwrap();
+    e.rollback_tx("other", tx).unwrap();
+
+    for _ in 0..MAX_SUBSCRIPTIONS_PER_WEBVIEW {
+        let (emit, _) = recorder();
+        e.live(MAIN, &all(), c, "todos", "{}", None, Some("count"), emit)
+            .unwrap();
+    }
+    let (emit, _) = recorder();
+    assert_eq!(
+        kind(
+            &e.live(MAIN, &all(), c, "todos", "{}", None, Some("count"), emit)
+                .unwrap_err()
+        ),
+        "invalid_arg"
+    );
+
+    // Connections: `connect` above holds one already.
+    for _ in 1..MAX_CONNECTIONS_PER_WEBVIEW {
+        connect(&e);
+    }
+    assert_eq!(
+        kind(&e.open(MAIN, SCHEMA, OpenOptions::default()).unwrap_err()),
+        "invalid_arg"
+    );
+    // A reload releases them all.
+    e.release_owner(MAIN);
+    let c = connect(&e);
+    e.begin_tx(MAIN, c, true).unwrap();
+}
+
+#[test]
+fn a_change_log_page_is_capped() {
+    use tauri_plugin_nookdb::engine::MAX_CHANGE_LOG_PAGE;
+    let e = engine();
+    e.open(
+        MAIN,
+        SCHEMA,
+        OpenOptions {
+            change_log: Some(ChangeLogWire::default()),
+            undo: None,
+        },
+    )
+    .unwrap();
+    let docs: Vec<Value> = (0..=MAX_CHANGE_LOG_PAGE)
+        .map(|i| json!({ "id": format!("t{i}"), "title": "x", "done": false }))
+        .collect();
+    e.insert_many(&all(), "todos", &Value::Array(docs).to_string())
+        .unwrap();
+    let page = parse(&e.change_log_read(&all(), 0, usize::MAX, None).unwrap());
+    assert_eq!(
+        page["entries"].as_array().unwrap().len(),
+        MAX_CHANGE_LOG_PAGE
+    );
+}
+
+#[test]
+fn a_backup_never_overwrites_the_database_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.db");
+    let e = Engine::new(DbLocation::File(file.clone()), None);
+    e.open(MAIN, SCHEMA, OpenOptions::default()).unwrap();
+    e.insert(&all(), "todos", &todo("t1", "kept", false))
+        .unwrap();
+    assert_eq!(kind(&e.backup(&all(), &file).unwrap_err()), "invalid_arg");
+    assert_eq!(e.count(&all(), "todos", "{}", None).unwrap(), 1);
+}

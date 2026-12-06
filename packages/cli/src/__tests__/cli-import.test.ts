@@ -107,6 +107,20 @@ describe('CLI: import', () => {
     expect(doc?.tags).toEqual(['a,b']);
   });
 
+  it('drops the apostrophe export puts before a formula, unless --no-escape-formulas', async () => {
+    const row = (id: string): string =>
+      `${id},'=1+1,${id}@x.io,,1,true,user,2024-01-01T00:00:00.000Z,,'hello,[],[]\r\n`;
+    const src = await file('users.csv', `${CSV_HEADER}\r\n${row('u1')}`);
+    expect((await cli(importArgs(src))).code).toBe(0);
+    const [doc] = await users();
+    expect(doc?.name).toBe('=1+1');
+    expect(doc?.nick).toBe("'hello");
+    const keep = await file('keep.csv', `${CSV_HEADER}\r\n${row('u2')}`);
+    expect((await cli(importArgs(keep, '--no-escape-formulas'))).code).toBe(0);
+    const kept = (await users()).find((d) => d.id === 'u2');
+    expect(kept?.name).toBe("'=1+1");
+  });
+
   it('infers the format from the extension and needs --format otherwise', async () => {
     const src = await file('users.data', JSON.stringify([user(1)]));
     const bad = await cli(importArgs(src));

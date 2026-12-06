@@ -26,7 +26,7 @@
 //! `allow` / `deny` entries such as `{ "collection": "todos" }`. See the
 //! guide at <https://nookdb.pages.dev/guides/tauri/>.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use nookdb_core::schema::ir::SchemaIr;
@@ -54,6 +54,7 @@ pub const DEFAULT_FILE_NAME: &str = "nookdb.db";
 pub struct Nook {
     engine: Arc<Engine>,
     data_dir: PathBuf,
+    any_backup_path: bool,
 }
 
 impl Nook {
@@ -77,16 +78,59 @@ impl Nook {
         self.engine.schema()
     }
 
-    /// Resolves a path from the webview: relative paths are taken from the
-    /// app data directory.
-    fn resolve(&self, path: &str) -> PathBuf {
-        let p = Path::new(path);
-        if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            self.data_dir.join(p)
-        }
+    /// Resolves a backup / restore path from the webview (see
+    /// [`resolve_webview_path`]).
+    fn resolve(&self, path: &str) -> Result<PathBuf> {
+        resolve_webview_path(&self.data_dir, path, self.any_backup_path)
     }
+}
+
+/// Resolves a backup / restore path sent by a webview.
+///
+/// A relative path is taken from `data_dir`. Unless `any_path` is set
+/// (see [`Builder::allow_any_backup_path`]), the path must stay inside
+/// `data_dir`: a `..` component is refused, and so is an absolute path
+/// outside it. A webview allowed to back up can then not write, or read,
+/// files elsewhere on the disk.
+///
+/// # Errors
+///
+/// [`Error::Forbidden`] for a path outside `data_dir`.
+pub fn resolve_webview_path(data_dir: &Path, path: &str, any_path: bool) -> Result<PathBuf> {
+    let p = Path::new(path);
+    let resolved = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        data_dir.join(p)
+    };
+    if any_path {
+        return Ok(resolved);
+    }
+    let outside = || {
+        Error::Forbidden(
+            "backup and restore paths must stay inside the app data directory (see              Builder::allow_any_backup_path)"
+                .to_string(),
+        )
+    };
+    if p.components().any(|c| c == Component::ParentDir) {
+        return Err(outside());
+    }
+    if p.is_absolute() || p.has_root() {
+        let inside = resolved.starts_with(data_dir)
+            && resolved
+                .strip_prefix(data_dir)
+                .is_ok_and(|rest| rest.components().all(|c| matches!(c, Component::Normal(_))));
+        if !inside {
+            return Err(outside());
+        }
+    } else if p
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        // A drive-relative path such as `C:x` on Windows.
+        return Err(outside());
+    }
+    Ok(resolved)
 }
 
 /// Access to the plugin state from an `App`, `AppHandle`, `Window`, ...
@@ -107,6 +151,7 @@ impl<R: Runtime, T: Manager<R>> NookExt<R> for T {
 pub struct Builder {
     path: Option<PathBuf>,
     schema: Option<String>,
+    any_backup_path: bool,
 }
 
 impl Builder {
@@ -135,6 +180,16 @@ impl Builder {
     /// schema of its own. An invalid descriptor fails the app setup.
     pub fn schema(mut self, descriptor_json: impl Into<String>) -> Self {
         self.schema = Some(descriptor_json.into());
+        self
+    }
+
+    /// Lets `db.backup(path)` and `db.restore(path)` reach any path the
+    /// app can, not only the app data directory. Off by default: with it, a
+    /// webview granted `nookdb:allow-backup` can overwrite any file the
+    /// user can write. Turn it on only for trusted, local content (for
+    /// example to back up to a folder picked in a save dialog).
+    pub const fn allow_any_backup_path(mut self, allow: bool) -> Self {
+        self.any_backup_path = allow;
         self
     }
 
@@ -203,6 +258,7 @@ impl Builder {
                 app.manage(Nook {
                     engine: Arc::new(Engine::new(location, pinned)),
                     data_dir,
+                    any_backup_path: self.any_backup_path,
                 });
                 Ok(())
             })
@@ -276,6 +332,44 @@ mod tests {
         );
         let abs = std::env::temp_dir().join("x.db");
         assert_eq!(location_for(Some(&abs), dir), DbLocation::File(abs.clone()));
+    }
+
+    #[test]
+    fn webview_paths_stay_in_the_data_dir() {
+        let dir = std::env::temp_dir().join("nook-app-data");
+        let ok = |p: &str| resolve_webview_path(&dir, p, false).unwrap();
+        let refused = |p: &str| {
+            assert_eq!(
+                resolve_webview_path(&dir, p, false).unwrap_err().kind(),
+                "forbidden",
+                "{p}"
+            );
+        };
+        assert_eq!(ok("snap.nbkp"), dir.join("snap.nbkp"));
+        assert_eq!(ok("backups/today.nbkp"), dir.join("backups/today.nbkp"));
+        assert_eq!(ok(dir.join("a.nbkp").to_str().unwrap()), dir.join("a.nbkp"));
+        refused("../escape.nbkp");
+        refused("backups/../../escape.nbkp");
+        refused(dir.join("../escape.nbkp").to_str().unwrap());
+        refused(
+            std::env::temp_dir()
+                .join("elsewhere.nbkp")
+                .to_str()
+                .unwrap(),
+        );
+        #[cfg(windows)]
+        {
+            refused("C:escape.nbkp");
+            refused(r"\escape.nbkp");
+        }
+        #[cfg(not(windows))]
+        refused("/etc/passwd");
+        // Opted out: any path, as given.
+        let abs = std::env::temp_dir().join("elsewhere.nbkp");
+        assert_eq!(
+            resolve_webview_path(&dir, abs.to_str().unwrap(), true).unwrap(),
+            abs
+        );
     }
 
     /// The command list in `build.rs` (which generates the permissions)

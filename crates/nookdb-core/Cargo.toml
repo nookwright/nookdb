@@ -28,6 +28,12 @@ sha2 = "0.10"                            # schema_hash digest (SHA-256); HMAC/HK
 # to derive one subkey per purpose, zeroize to wipe key material on drop,
 # and getrandom for nonces and salts straight from the OS CSPRNG.
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
+# Not used directly: listed only to turn on their optional `zeroize`, which
+# aes-gcm's own `zeroize` feature does not forward, so the expanded AES round
+# keys and the GHASH key are wiped when a keyring is dropped.
+aes = { version = "0.8", default-features = false, features = ["zeroize"] }
+ghash = { version = "0.5", default-features = false, features = ["zeroize"] }
+polyval = { version = "0.6", default-features = false, features = ["zeroize"] }
 hmac = "0.12"
 hkdf = "0.12"
 zeroize = "1"

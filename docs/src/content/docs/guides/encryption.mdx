@@ -67,13 +67,16 @@ Encryption at rest protects a database **file** that someone obtains without the
 | --- | --- |
 | Document contents, including field names | Code running inside your app's process, which holds the key while the database is open (a malicious dependency, a debugger, a compromised renderer that can reach the main process) |
 | Document ids | Malware that can read the key from the OS keychain as your user, or that waits for the app to open the database |
-| Values of encrypted indexed fields | Collection names |
+| Values of encrypted indexed fields | Collection names, and the names of indexed and searchable fields (an index is stored under the names of its fields) |
 | Change log entries (operation, collection, id, before and after) | How many documents each collection holds, and approximately how large they are |
 | [Attachment](/guides/attachments/) content, names, types and digests | How many distinct files are stored and roughly how large each is (its number of 1 MiB chunks) |
-| Backups (`.nbkp`) made from the database | When each change log entry was written |
-| Detects tampering: a modified, swapped or moved value fails to read instead of returning wrong data | Which documents share a value in an encrypted indexed field (see [what leaks](#what-leaks)) |
+| Backups (`.nbkp`) made from the database | When each change log entry was written, how many there are, and which ones were committed together |
+| Detects tampering: a modified, forged, swapped or moved value fails to read instead of returning wrong data | Deleted records, or a record (or the whole file) put back to an older version of itself: each value is authenticated on its own, not the database as a whole |
+| | Which documents share a value in an encrypted indexed field (see [what leaks](#what-leaks)) |
 | | Values of `.plaintext()` fields in indexes and search |
 | | Data written while the database was unencrypted, which may remain in the file's free pages |
+
+Documents and change log entries you read are plaintext in your process's memory, like any other data your app handles; only key material is wiped by nookdb.
 
 It also does not hide access patterns from someone who watches the file change over time (which pages are written by each commit), and it does not replace the OS's full-disk encryption, which protects everything else your app stores too.
 
@@ -84,7 +87,7 @@ It also does not hide access patterns from someone who watches the file change o
 - **Ids** never appear in clear. The record of a document is stored under an HMAC-SHA256 token of its collection and id, so `findOne({ id })` is still one lookup.
 - **Attachments.** File content is stored in 1 MiB chunks, each encrypted with AES-256-GCM under its own random nonce and bound to its file and position, so chunks cannot be reordered or moved between files. A file is not stored under its SHA-256 (which would let anyone holding a known file check whether the database contains it) but under an HMAC-SHA256 of the SHA-256 with a dedicated subkey. Equal files still get the same id, so each is stored once per database, and the ids are unrelated in two files. The real SHA-256 is only kept encrypted: in the document's attachment metadata and in the file's encrypted bookkeeping record.
 - **Key check.** The file stores its salt and an HMAC of a fixed string under the check subkey. Opening compares it in constant time and rejects a wrong key before any document is read. Neither value reveals anything about the key.
-- **Key material** is wiped from memory (zeroized) when the database closes. The key you pass is copied, and nookdb zeroes its copy after the open; your own buffer is not changed.
+- **Key material** (the key, every subkey and the expanded AES key schedules) is wiped from memory (zeroized) when the database closes. The key you pass is copied, and nookdb zeroes its copy after the open; your own buffer is not changed.
 
 ## Indexes and queries
 
@@ -170,6 +173,8 @@ await db.restore('./snap.nbkp', { encryptionKey: oldKey });
 
 A missing or wrong backup key throws `NookEncryptionError` and leaves the target untouched.
 
+Only an encrypted backup is authenticated. An unencrypted backup restores into an encrypted database too (that is how a database becomes encrypted, below), so restore only backups you trust: anyone who can replace a backup file with an unencrypted one of their own can choose what the restore writes.
+
 ### Encrypting or decrypting an existing database
 
 An existing unencrypted database cannot be encrypted in place: its old pages would keep the plaintext until the storage engine reuses them. Convert it through a backup into a new file instead:
@@ -233,7 +238,8 @@ A single write is dominated by the commit's fsync, so encryption barely shows. R
 
 - One key per database. There are no per-collection or per-field keys and no key escrow.
 - The key must be 32 random bytes. To derive it from a user's password, use a slow password hash (scrypt or Argon2) with a stored salt; nookdb does not do this for you.
-- Collection names, document counts and sizes, and change log times stay visible.
+- Collection names, the names of indexed and searchable fields, document counts and sizes, and change log times stay visible.
+- Every write seals with a fresh random 96-bit nonce. Under one key, random nonces stay safe for about 2<sup>32</sup> (4 billion) sealed values: documents, index entries, change log entries and attachment chunks all count, and each write of a document with indexes seals several. Each file has its own subkeys, and `rekey` derives new ones, so a database that comes anywhere near that many writes should be rekeyed (with the same key, if you like: a new salt is drawn either way).
 - Encrypted fields cannot serve ranges, `$startsWith` or sorting from an index; mark the fields that need them `.plaintext()`.
 - Search requires `.plaintext()` on every searchable field.
 - In-place encryption of an existing database is refused; convert with a backup and restore. That includes a file that holds attachment content but no document (content kept for undo, for example).

@@ -680,7 +680,13 @@ pub(crate) fn read_content<S: AttachSource + ?Sized>(
     let size = usize::try_from(rec.size).map_err(|_| NookError::Corruption {
         msg: "attachment larger than memory".to_string(),
     })?;
-    let mut out = Vec::with_capacity(size);
+    // The recorded size is read from the file (a restored backup may carry
+    // any value): bound the up-front reservation so a hostile size cannot
+    // abort the process with a failed allocation. A larger content still
+    // grows as its chunks arrive, and a size the chunks do not add up to is
+    // reported below.
+    let reserve = size.min(usize::try_from(DEFAULT_MAX_ATTACHMENT_SIZE).unwrap_or(usize::MAX));
+    let mut out = Vec::with_capacity(reserve);
     for (i, (k, chunk)) in src
         .attach_entries(&chunk_key(&sid, 0), &chunk_upper(&sid))?
         .into_iter()
@@ -1116,6 +1122,33 @@ mod tests {
         assert_eq!(rec(4).chunks(), 1);
         assert_eq!(rec(5).chunks(), 2);
         assert_eq!(Record::decode(&rec(9).encode()).unwrap(), rec(9));
+    }
+
+    /// A source holding one record and no chunks, as a hostile backup
+    /// restored without re-encoding can leave behind.
+    struct OneRecord(Vec<u8>);
+    impl AttachSource for OneRecord {
+        fn attach_value(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
+            Ok((k.first() == Some(&RECORD)).then(|| self.0.clone()))
+        }
+        fn attach_entries(&self, _lo: &[u8], _hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+            Ok(Vec::new())
+        }
+        fn attach_crypto(&self) -> Option<&Keyring> {
+            None
+        }
+    }
+
+    #[test]
+    fn huge_recorded_size_is_corruption_not_an_allocation() {
+        let rec = Record {
+            refs: 1,
+            size: u64::MAX / 2,
+            chunk_size: 4,
+        };
+        let src = OneRecord(rec.encode().to_vec());
+        let err = read_content(&src, &sha256(b"x")).unwrap_err();
+        assert_eq!(err.kind(), crate::error::NookErrorKind::Corruption);
     }
 
     #[test]

@@ -10,3 +10,8 @@ onlyBuiltDependencies:
   - better-sqlite3
   - electron
   - esbuild
+
+# Security floors for transitive dependencies (GHSA-ghv9-86vm-4v8m,
+# GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f).
+overrides:
+  'cross-spawn@>=7.0.0 <7.1.2': ^7.1.2

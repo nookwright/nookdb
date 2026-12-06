@@ -171,6 +171,17 @@ const acl: Authorizer = {
 };
 ```
 
+A `delete` on a collection that other collections reference with `onDelete: 'cascade'` or `'setNull'` carries `op.cascades`: the other collections the delete may also write to (cascades are followed through every level). `allowCollections` allows such a delete only when every collection in `op.cascades` is in its list.
+
+### What an authorizer does not see
+
+The authorizer decides which operations run; it does not hide everything an allowed operation can reveal. Keep these in mind when a window may not read every collection:
+
+- **References are checked.** Writing an `s.ref` field fails with `NookReferenceError` when the referenced document does not exist, and deleting a document referenced with `onDelete: 'restrict'` fails with `NookReferenceError`. A window allowed to write one collection can so learn whether an id exists in the collection it references.
+- **`watchHistory` pings** tell a window that something was committed, in any collection, and whether undo/redo is possible.
+- **Sizes are not limited.** A `find` without `limit` returns every matching document, and a window may run many requests at once. Check `op.options?.limit` in your authorizer if a window should only read pages. One window may hold at most 1024 live subscriptions (`maxSubscriptions`), 16 open transactions (`transactions.maxOpen`) and four uploads in progress.
+- **The sender is the page loaded in the window.** `sender` is the window's URL when its port was connected. `allowCollections` and `PermissiveAuthorizer` ignore it, so any page that window loads gets the same access: block navigation to other origins (`will-navigate`, `setWindowOpenHandler`) or check `sender.origin` yourself.
+
 ### Attachments
 
 A renderer's `putAttachment`, `getAttachment` and `removeAttachment` are authorized as ops of the same names, with `op.attachment`:

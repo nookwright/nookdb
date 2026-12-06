@@ -371,6 +371,15 @@ fn decode_entry(crypto: Option<&Keyring>, seq: u64, bytes: &[u8]) -> Result<LogE
     let tx = r.u64()?;
     let opened;
     match version {
+        // An encrypted database only ever writes sealed entries (the log
+        // must be empty before a file becomes encrypted, and rekey reseals
+        // every entry), so an unsealed one there was written by someone
+        // without the key.
+        ENTRY_VERSION if crypto.is_some() => {
+            return Err(corrupt(
+                "unencrypted entry in an encrypted change log: the database file was modified",
+            ));
+        }
         ENTRY_VERSION => {}
         SEALED_VERSION => {
             let Some(k) = crypto else {

@@ -161,6 +161,10 @@ describe('Studio server', () => {
       '/%2e%2e/secret.txt',
       '/..%2fsecret.txt',
       '/assets/../../secret.txt',
+      '/..%5csecret.txt',
+      '/assets%5c..%5c..%5csecret.txt',
+      '/%2e%2e%2f%2e%2e%2fsecret.txt',
+      '/index.html%00',
     ]) {
       const res = await http(server.port, `/${server.token}${path}`);
       expect(res.status, path).toBe(404);
@@ -258,7 +262,10 @@ describe('Studio server', () => {
     expect(res.status).toBe(200);
     expect(JSON.parse(res.body).value).toMatchObject({ id: 'u03' });
     const t0 = Date.now();
-    while (!events.chunks.join('').includes('event: commit') && Date.now() - t0 < 3000) {
+    const both = (): boolean =>
+      events.chunks.join('').includes('event: commit') &&
+      events.chunks.join('').includes('event: change');
+    while (!both() && Date.now() - t0 < 3000) {
       await new Promise((r) => setTimeout(r, 20));
     }
     expect(events.chunks.join('')).toContain('event: commit');

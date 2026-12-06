@@ -17,6 +17,7 @@ export interface UtilityOpenOptions {
   undo?: boolean | UndoOptions;
   transactions?: HostTransactionOptions;
   maxAttachmentSize?: number;
+  maxSubscriptions?: number;
   /**
    * The encryption key, copied for this message. It crosses to the utility
    * process over its parent port, which zeroes its copy once the database

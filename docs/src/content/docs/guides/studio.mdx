@@ -83,7 +83,7 @@ app.whenReady().then(async () => {
 
 It returns `{ window, webContentsId, close() }`. Closing the window disconnects it from the host; your app keeps running.
 
-**`withStudio(authorizer)`** wraps your authorizer: requests from a Studio window are allowed (reads always, writes only when that window was opened with `write: true`), and every other request goes to your authorizer unchanged. Without it, Studio is held to your app's rules, which is what you want in production and rarely what you want while debugging. Keep it behind `!app.isPackaged` too, as above.
+**`withStudio(authorizer)`** wraps your authorizer: requests from a Studio window are allowed (reads always; writes, attachment uploads and removals, undo and redo only when that window was opened with `write: true`), and every other request goes to your authorizer unchanged. Without it, Studio is held to your app's rules, which is what you want in production and rarely what you want while debugging. Keep it behind `!app.isPackaged` too, as above.
 
 With the ES module form of an Electron main script, start your code from `app.whenReady().then(...)` rather than a top-level `await app.whenReady()`: Electron fires `ready` only after the main module has finished evaluating.
 

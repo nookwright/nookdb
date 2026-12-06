@@ -103,13 +103,38 @@ export function collectionInfo(
 // ── CSV cells ────────────────────────────────────────────────────────────────
 
 /**
- * The CSV cell for a document value: `null` (an empty unquoted cell) for
- * null or missing, the text itself for a string, plain text for numbers
- * and booleans, and JSON for arrays and objects.
+ * A string a spreadsheet would run as a formula (or one that only looks
+ * like an escaped one): it starts with `=`, `+`, `-`, `@`, a tab or a
+ * carriage return, after any number of apostrophes.
  */
-export function cellFor(value: unknown): string | null {
+const FORMULA_RE = /^'*[=+\-@\t\r]/;
+
+/**
+ * Prefixes a string a spreadsheet would run as a formula with an
+ * apostrophe (`=HYPERLINK(...)` becomes `'=HYPERLINK(...)`), so opening an
+ * exported CSV file in Excel, LibreOffice or Google Sheets shows the text
+ * instead of evaluating it. Strings that already start with apostrophes
+ * before such a character get one more, so {@link unescapeFormula} gives
+ * back every string exactly.
+ */
+export function escapeFormula(text: string): string {
+  return FORMULA_RE.test(text) ? `'${text}` : text;
+}
+
+/** Undoes {@link escapeFormula}: drops the apostrophe it added. */
+export function unescapeFormula(text: string): string {
+  return text.startsWith("'") && FORMULA_RE.test(text) ? text.slice(1) : text;
+}
+
+/**
+ * The CSV cell for a document value: `null` (an empty unquoted cell) for
+ * null or missing, the text itself for a string (escaped with
+ * {@link escapeFormula} unless `escapeFormulas` is `false`), plain text for
+ * numbers and booleans, and JSON for arrays and objects.
+ */
+export function cellFor(value: unknown, escapeFormulas = true): string | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return escapeFormulas ? escapeFormula(value) : value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
 }
@@ -125,14 +150,18 @@ const NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
  * An empty unquoted cell has no value: the field gets `null` if it is
  * nullable and is left out otherwise (so a default or a generated id
  * applies, and a required field is reported missing). A quoted empty cell
- * (`""`) is the empty string. Strings, ids and dates are taken verbatim;
- * numbers and booleans may be surrounded by spaces.
+ * (`""`) is the empty string. Strings, ids and dates are taken verbatim,
+ * except that the apostrophe export adds before a formula character is
+ * dropped (see {@link unescapeFormula}; not when `unescapeFormulas` is
+ * `false`); numbers and booleans may be surrounded by spaces.
  */
 export function valueForCell(
   field: FieldInfo,
   cell: { value: string; quoted: boolean },
+  unescapeFormulas = true,
 ): CellResult {
   const raw = cell.value;
+  const text = unescapeFormulas ? unescapeFormula(raw) : raw;
   if (raw === '' && !cell.quoted) {
     return field.nullable ? { value: null } : { omit: true };
   }
@@ -154,11 +183,11 @@ export function valueForCell(
     }
     case 'enum': {
       const variants = field.variants ?? [];
-      if (!variants.includes(raw)) {
+      if (!variants.includes(text)) {
         const list = variants.map((v) => JSON.stringify(v)).join(', ');
         return { error: `${what}: expected one of ${list}, got ${JSON.stringify(raw)}` };
       }
-      return { value: raw };
+      return { value: text };
     }
     case 'attachment': {
       // Metadata as exported: a JSON object. Its content must already be
@@ -189,7 +218,7 @@ export function valueForCell(
       return { value: parsed };
     }
     default:
-      return { value: raw };
+      return { value: text };
   }
 }
 

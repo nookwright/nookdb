@@ -12,6 +12,7 @@
 
 import { createRequire } from 'node:module';
 import {
+  NookInvalidArgError,
   open,
   type ChangeLogOptions,
   type EncryptionOptions,
@@ -75,6 +76,11 @@ export interface OpenHostOptions<TSchema extends SchemaShape> {
    * more is refused before any content is sent.
    */
   maxAttachmentSize?: number;
+  /**
+   * Live subscriptions one window's connection may hold at once (1024 by
+   * default). One more is refused with `NookInvalidArgError` in the renderer.
+   */
+  maxSubscriptions?: number;
   /**
    * Encrypts the database at rest, as for `open(path, { schema,
    * encryption })`. Keep the key outside the database, for example sealed
@@ -203,6 +209,18 @@ function electronChannelFactory(): () => ElectronChannel {
 }
 
 /**
+ * Checks the `maxSubscriptions` option.
+ *
+ * @throws {NookInvalidArgError} when it is not a positive integer.
+ */
+export function checkMaxSubscriptions(value: unknown): void {
+  if (value === undefined) return;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new NookInvalidArgError(`maxSubscriptions must be a positive integer, got ${String(value)}`);
+  }
+}
+
+/**
  * Key of the non-enumerable `{ db, schema, changeLog }` record on a handle
  * returned by {@link openHost}, for development tools in the main process
  * (registered with `Symbol.for`, so they need no import).
@@ -223,6 +241,7 @@ export async function openHost<TSchema extends SchemaShape>(
 ): Promise<HostHandle> {
   // Checked before the file is opened, so a bad option leaves nothing open.
   resolveTransactionOptions(options.transactions);
+  checkMaxSubscriptions(options.maxSubscriptions);
   const db = await open(path, {
     schema: options.schema,
     ...(options.migrations === undefined ? {} : { migrations: options.migrations }),
@@ -256,6 +275,9 @@ export async function openHost<TSchema extends SchemaShape>(
       ...(options.maxAttachmentSize === undefined
         ? {}
         : { maxAttachmentSize: options.maxAttachmentSize }),
+      ...(options.maxSubscriptions === undefined
+        ? {}
+        : { maxSubscriptions: options.maxSubscriptions }),
     },
   );
   const attached = new Set<() => void>();
