@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-06
+
 nookdb 2.0 turns the 1.x document store into a fuller local database: atomic updates, migrations, index-backed queries, relations, aggregations, full-text search, a change log with undo, attachments and encryption at rest, with Tauri support and an Electron bridge that denies by default. Upgrading from 1.x? Read [Upgrading from 1.x](https://nookdb.pages.dev/guides/upgrading-to-2/): it has before and after code for every breaking change below.
 
 ### Highlights
@@ -178,6 +180,7 @@ Each item links to the matching section of the [upgrade guide](https://nookdb.pa
 
 ### Fixed
 
+- **A database whose very first open was interrupted** (crash, force quit or power loss while the file was being created) could never be opened again: every later open failed with "invalid data" until the file was deleted by hand. nookdb now recognises a file that holds only the empty layout of an unfinished creation and creates it again; any other file is left untouched.
 - **`update` on a collection whose id field is not named `id` could delete the whole collection.** It now uses the schema's id field, in the main process and in the Electron renderer.
 - **An index added to a collection that already held documents did not cover them**, so equality reads missed them and a unique index accepted duplicates. `open()` now builds it, and opening with a new unique index over existing duplicates rejects with a `NookConflictError` naming the documents and leaves the file unchanged.
 - **Transactions now see their own writes**, two `update` calls on one document in one transaction apply both patches, and `delete` inside a transaction returns the real count instead of `0`.
@@ -248,7 +251,8 @@ First stable release.
 - Node 20+ supported. Node 18 explicitly not supported.
 - Electron 28+ supported (MessagePortMain modern API requirement).
 
-[Unreleased]: https://github.com/nookwright/nookdb/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/nookwright/nookdb/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/nookwright/nookdb/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/nookwright/nookdb/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/nookwright/nookdb/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/nookwright/nookdb/releases/tag/v1.0.0

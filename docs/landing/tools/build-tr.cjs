@@ -907,8 +907,8 @@ const T = [
   ],
   ['<h3>Versions</h3>', '<h3>Sürümler</h3>'],
   [
-    `<span>relations, totals, search, undo, encryption, files, Tauri, a bridge that refuses by default, atomic updates, migrations and faster queries. <a href="/guides/upgrading-to-2/">Upgrading</a>.</span>`,
-    `<span>ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak her şeyi reddeden köprü, yarıda kalmayan güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span>`,
+    `<span>6 December 2026 · relations, totals, search, undo, encryption, files, Tauri, a bridge that refuses by default, atomic updates, migrations and faster queries. <a href="/guides/upgrading-to-2/">Upgrading</a>.</span>`,
+    `<span>6 Aralık 2026 · ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak her şeyi reddeden köprü, yarıda kalmayan güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span>`,
   ],
   [
     '30 May 2026 · sorting, limits and paging on every read and on <code>live</code>.',
