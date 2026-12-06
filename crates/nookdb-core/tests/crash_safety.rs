@@ -226,6 +226,31 @@ fn open_rekeyed_after_kill(db_path: &std::path::Path) -> nookdb_core::Database {
     try_open(&keys[i]).unwrap()
 }
 
+/// Waits until the rekey worker reports its seed is committed. On a loaded
+/// machine the seed alone can take longer than the kill delay; killing
+/// before it commits would leave an empty database, which is correct
+/// behaviour but not what this test is about.
+fn wait_for_ready(child: &mut std::process::Child) {
+    use std::io::{BufRead, BufReader};
+    let stderr = child.stderr.take().expect("worker stderr is piped");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            let ready = line == "worker: ready";
+            let _ = tx.send(line);
+            if ready {
+                break;
+            }
+        }
+    });
+    match rx.recv_timeout(Duration::from_secs(60)) {
+        Ok(line) if line == "worker: ready" => {}
+        Ok(line) => panic!("rekey worker failed before it was ready: {line}"),
+        Err(e) => panic!("rekey worker never became ready: {e}"),
+    }
+}
+
 #[test]
 #[serial]
 fn rekey_survives_kill_9() {
@@ -241,6 +266,7 @@ fn rekey_survives_kill_9() {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn crash_worker");
+        wait_for_ready(&mut child);
         // Long enough for many rekeys (each re-encrypts every document).
         std::thread::sleep(Duration::from_millis(400));
         child.kill().expect("kill worker");

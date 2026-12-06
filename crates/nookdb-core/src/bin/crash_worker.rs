@@ -83,6 +83,9 @@ fn rekey_loop(path: &std::path::Path) -> ExitCode {
             return ExitCode::from(4);
         }
     }
+    // Tell the test the seed is committed, so its kill lands inside a rekey
+    // and never before the seed (which would rightly leave no documents).
+    eprintln!("worker: ready");
     loop {
         current = 1 - current;
         if let Err(e) = db.rekey(Some(&keys[current]), None) {
