@@ -5,7 +5,11 @@ description: Install nookdb and open your first database in under a minute.
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-nookdb is a Rust-powered, schema-first, reactive local database for Electron desktop apps. This page gets you to a working database in three steps, then shows the two things you'll reach for next: the Electron bridge and typed errors.
+nookdb is a Rust-powered, schema-first, reactive local database for Electron and Tauri desktop apps, and for plain Node scripts. This page gets you to a working database in three steps, then shows what you'll reach for next: the Electron bridge, the Tauri plugin and typed errors.
+
+:::note[Coming from 1.x?]
+2.0 changes a few defaults on purpose: Electron windows are refused until you pass an `authorizer`, inserting an existing id throws, and the first open rebuilds your indexes once. [Upgrading from 1.x](/guides/upgrading-to-2/) lists every change with before and after code.
+:::
 
 ## Install
 
@@ -126,7 +130,7 @@ const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });   // same API, typed
 ```
 
-This needs an ESM project (`"type": "module"` in `package.json`) and a window created with `sandbox: false`. The [Electron bridge guide](/guides/electron-bridge/) has the complete `main.ts`, the reasons, authorizers, and the short list of things a renderer cannot do yet.
+This needs an ESM project (`"type": "module"` in `package.json`) and a window created with `sandbox: false`. The [Electron bridge guide](/guides/electron-bridge/) has the complete `main.ts`, the reasons, authorizers, renderer transactions, and the short list of things a renderer cannot do.
 
 The wire protocol is structured-clone over `MessageChannel`. A schema handshake rejects mismatched schemas on connect; per-renderer subscriptions clean up on disconnect.
 
@@ -175,7 +179,11 @@ Branch on `instanceof`, not on the message text. Full catalogue: [`Errors` refer
 
 ## Next steps
 
-- Browse the [Schema DSL guide](/guides/schema-dsl/) to see every builder.
+- Browse the [Schema DSL guide](/guides/schema-dsl/) to see every builder, and [Queries](/guides/queries/) for filters, update operators and transactions.
 - Try [Reactive `live()`](/guides/reactive-live/) for UI that stays in sync with the database.
+- Change stored data safely as your app evolves: [Migrations](/guides/migrations/).
+- Link collections with [relations](/guides/relations/), summarize them with [aggregations](/guides/aggregations/), and add [full-text search](/guides/full-text-search/).
+- Add [undo and redo](/guides/change-log-undo/), [file attachments](/guides/attachments/) or [encryption at rest](/guides/encryption/).
 - Write fast tests against an in-memory database: [Testing your app](/guides/testing/).
-- Read the [Architecture overview](/architecture/overview/) for how the Rust core, NAPI binding, and Electron bridge fit together.
+- Look inside a database while you build with [Studio](/guides/studio/).
+- Read the [Architecture overview](/architecture/overview/) for how the Rust core, the NAPI binding and the bridges fit together.

@@ -1,0 +1,95 @@
+---
+title: Aggregations
+description: Group documents and compute count, sum, avg, min and max in the core with aggregate(), keep the rows live with liveAggregate(), and see the plan with explainAggregate().
+---
+
+`aggregate(spec)` groups the documents that match a filter and summarizes each group, in the core: documents are folded into running totals as they are read and never cross into JavaScript, only the result rows do.
+
+```ts
+const rows = await db.orders.aggregate({
+  filter: { year: 2026 },          // optional, any filter
+  groupBy: 'status',               // optional: a field, or ['status', 'customerId']
+  count: true,                     // documents per group
+  sum: 'total',                    // a number field, or ['total', 'tax']
+  avg: 'total',
+  min: 'placedAt',                 // number, string or date fields
+  max: ['placedAt', 'total'],
+  sort: { 'sum.total': 'desc' },   // optional: a group field, 'count' or an output
+  limit: 10,                       // optional, applied after sort
+});
+// [
+//   { status: 'paid', count: 12, sum: { total: 1234.5 }, avg: { total: 102.88 },
+//     min: { placedAt: '2026-01-03T…' }, max: { placedAt: '2026-11-30T…', total: 410 } },
+//   { status: 'open', count: 3, … },
+// ]
+```
+
+Every key is optional, but at least one of `groupBy`, `count`, `sum`, `avg`, `min` and `max` is required. A row has the group fields at the top level, `count` if asked for, and one object per operator keyed by field.
+
+## Types
+
+ The row type is inferred from the schema and the spec. Above, `rows` is
+`{ status: 'paid' | 'open' | 'void'; count: number; sum: { total: number }; avg: { total: number | null }; min: { placedAt: string | null }; max: { placedAt: string | null; total: number | null } }[]`.
+A group field keeps its field type (an optional field adds `null`); `count` and `sum` are numbers; `avg` is `number | null`; `min` and `max` keep the field type plus `null`. `sum` and `avg` accept only number fields, `min` and `max` only number, string and date fields, and `groupBy` any field except arrays; anything else is a type error, and the core rejects it at runtime too with a `NookSchemaError` naming the field and its type. An unknown option, a sort key that is not a group field or an output of this aggregation, or an empty spec is a `NookInvalidArgError`.
+
+## Semantics
+
+- **Missing and `null` values are skipped** by every operator. A group field that is missing or `null` puts the document in the `null` group.
+- **Empty inputs.** `sum` of no values is `0`; `avg`, `min` and `max` of no values are `null`.
+- **Without `groupBy` you get exactly one row**, also when nothing matches (`[{ count: 0 }]`). With `groupBy` and no match you get `[]`.
+- **Order.** Rows are ordered by the group values ascending: numbers numerically, strings by code point, `null` last. `sort` changes that; `null` outputs sort last in both directions and ties keep the group order.
+- **Exact sums.** Integers are added exactly; once a fraction is involved the sum is compensated (Neumaier), so it is as exact as a 64-bit float allows. Numerically equal values group together (`1` and `1.0` are one group).
+- `min` and `max` on a date field compare its ISO-8601 strings, which is time order.
+
+## Indexes
+
+ The filter is planned like `find`'s, so an index narrows the documents read. When one index holds every field the aggregation reads (the group fields and the aggregated fields) and the filter is empty or answered exactly by that index, the values come straight from the index and **no document is read**: a `groupBy` on an indexed field with `count` only reads index entries, and a composite index such as `['status', 'year', 'total']` covers `{ groupBy: ['status', 'year'], sum: 'total' }`. Otherwise only the fields the aggregation needs are decoded from each document.
+
+`explainAggregate(spec)` runs the aggregation and reports how:
+
+```ts
+await db.orders.explainAggregate({ groupBy: 'status', count: true });
+// { index: 'status', kind: 'ordered', residual: false, indexOnly: true,
+//   examined: 4210,  // index entries (or documents, when indexOnly is false) read
+//   groups: 4, returned: 4 }
+```
+
+`kind` is `'ordered'` when a whole index was walked, or the filter's index read (`'eq'`, `'range'`, …), or `'scan'`. The result type is `AggregatePlan`.
+
+## Live, in transactions, in a renderer
+
+ `liveAggregate(spec)` keeps the rows up to date and emits only when they change (see [Reactive](/guides/reactive-live/#aggregations-liveaggregate)); `tx.orders.aggregate(spec)` inside `db.transaction` sees the transaction's own writes; an Electron renderer's `aggregate` and `liveAggregate` run in the main process (see [the bridge](/guides/electron-bridge/#authorizer)).
+
+## A runnable example
+
+```ts
+import { open, s } from 'nookdb';
+
+const db = await open(':memory:', {
+  schema: {
+    orders: s
+      .collection({
+        id: s.id(),
+        status: s.enum(['open', 'paid'] as const),
+        total: s.number(),
+      })
+      .index('status'),
+  },
+});
+
+await db.orders.insertMany([
+  { status: 'paid', total: 40 },
+  { status: 'paid', total: 60 },
+  { status: 'open', total: 25 },
+]);
+
+console.log(await db.orders.aggregate({ groupBy: 'status', count: true, sum: 'total' }));
+// [ { status: 'open', count: 1, sum: { total: 25 } },
+//   { status: 'paid', count: 2, sum: { total: 100 } } ]
+
+db.close();
+```
+
+## Not supported
+
+Computed expressions (`sum` of `price * qty`) and `HAVING` are not part of `aggregate`. Store the value you aggregate as a field, or filter the rows in JavaScript. Documents linked by [`s.ref`](/guides/relations/) can be read together with `include` on `find`.

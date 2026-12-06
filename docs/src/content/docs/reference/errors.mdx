@@ -25,7 +25,12 @@ Error
     └── NookPlatformError      // missing precompiled binary for current platform
 ```
 
-The Electron bridge adds one more, exported from `@nookdb/electron/renderer`: `NookForbiddenError`, thrown in a renderer when the Host's [Authorizer](/guides/electron-bridge/#authorizer) denies an operation.
+The bridges add their own, each extending `NookError`:
+
+- `@nookdb/electron/renderer` exports `NookForbiddenError`, thrown in a renderer when the host's [Authorizer](/guides/electron-bridge/#authorizer) denies an operation, and `NookTimeoutError`, thrown when the host does not answer a call within `connectNook({ timeoutMs })` (30 seconds by default). See [Timeouts and closing](/guides/electron-bridge/#timeouts-and-closing).
+- `@nookdb/tauri` exports `NookForbiddenError`, thrown when a window's Tauri permissions or collection scope refuse a call. See [Tauri](/guides/tauri/).
+
+Errors new in 2.0 are listed in [Upgrading from 1.x](/guides/upgrading-to-2/#errors).
 
 ## The `[kind] message` convention
 

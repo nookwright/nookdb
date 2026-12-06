@@ -1,27 +1,35 @@
 ---
-title: NookDB vs RxDB
-description: A short, honest comparison of NookDB and RxDB.
+title: nookdb vs RxDB
+description: An honest comparison of nookdb and RxDB.
 ---
+
+RxDB is a reactive NoSQL database for JavaScript that runs in many environments and is built around replication. nookdb is a native database for Electron and Tauri desktop apps. They share ideas (schemas, reactive queries) and differ in where they run and what they are built around.
 
 ## Pick RxDB if...
 
-- You need your database to run in the browser, Node.js, or React Native simultaneously.
-- Server sync is a core requirement and you want a battle-tested replication protocol.
-- Your team is already deep in the RxJS ecosystem and reactive streams are how you think.
+- **You need the same database in the browser, Node, React Native and Electron.** RxDB runs on pluggable storage backends for each environment; nookdb runs only where its native core does (Node, Electron, Tauri).
+- **Replication to a server is a core requirement.** RxDB has a replication protocol and ready-made plugins for several backends. nookdb has no replication; its change log is only a starting point for your own sync.
+- **You need nested documents.** RxDB stores JSON documents with nested objects and queries into them; nookdb fields are top-level only.
+- **Your team thinks in RxJS observables.**
 
-## Pick NookDB if...
+Some RxDB storages and plugins are paid; check their docs for which ones your setup needs.
 
-- You are building an Electron desktop app and the database lives only on that machine.
-- You need Rust-backed ACID durability without a cloud dependency in the critical path.
-- Schema-first TypeScript types matter more than an observable pipeline.
+## Pick nookdb if...
+
+- **Your app is a desktop app and the data stays on the computer.** One file, one native core, ACID commits on [redb](https://www.redb.org/) that survive a crash or a forced kill.
+- **You want the Electron plumbing built in.** nookdb's bridge gives every window the same typed API, deny-by-default authorization, transactions from the window, and a host that can run in a utility process. A Tauri plugin does the same for webviews.
+- **You want the features in the core, MIT licensed:** relations with `include` and `onDelete`, aggregations computed in Rust, full-text search with BM25 ranking and accent-insensitive matching, a persistent change log, undo / redo, encryption at rest and file attachments.
+- **You want plain TypeScript inference from the schema** rather than a JSON Schema definition, with Zod or Valibot schemas accepted through Standard Schema.
 
 ## Where they overlap
 
-Both RxDB and NookDB treat the schema as the source of truth: you declare your collections and field types up front, and the library enforces them at runtime. Both expose reactive query primitives so your UI can re-render when data changes without manual polling. Both are embedded — no separate database server process to manage. If you have tried one, the mental model of the other will feel familiar within an afternoon.
+Both treat the schema as the source of truth and check documents against it. Both have reactive queries that keep the UI current without polling. Both are embedded, with no separate database server. If you have used one, the other's mental model will feel familiar within an afternoon.
 
-## What's genuinely different
+## What is genuinely different
 
-RxDB's architecture is built around sync. Its storage layer is an abstraction over pluggable backends (IndexedDB, SQLite, LokiJS), and the replication protocol is a first-class citizen. NookDB does not do sync at all — deliberately. The storage layer is a single Rust crate built on redb, a memory-mapped B-tree with crash-safe writes. That constraint lets NookDB make stronger per-write durability guarantees than any pluggable-backend design can make uniformly. If your workload is one machine, no cloud, NookDB keeps that surface area small.
+RxDB's architecture is built around replication and portability: storage is an abstraction over backends, and the same code runs in many places. That breadth is its strength.
+
+nookdb is narrower on purpose: one storage engine, written in Rust, and the database work (validation, indexes, live-query recomputes, search, aggregation, encryption) done in that core and written in the same transaction as the data. It does not run in a browser and does not replicate. If your app is one machine with several windows, that narrow surface is easier to reason about.
 
 ---
 

@@ -574,6 +574,7 @@ h3 { font: 600 1.18rem/1.3 var(--text); margin: 0 0 8px; }
 .new2 li { font-size: 0.92rem; line-height: 1.5; color: var(--ink-2); }
 .new2 li b { display: block; color: var(--ink); font-weight: 600; font-size: 0.98rem; margin-bottom: 2px; }
 .new2 li code { margin-right: 3px; }
+.new2 li .new2-g { display: block; font-family: var(--hand); font-size: 0.92rem; line-height: 1.3; color: var(--pencil); }
 .new2-foot { margin: 16px 0 0; padding-top: 10px; border-top: 1.2px dashed var(--line); font-size: 0.86rem; color: var(--ink-2); }
 @media (max-width: 1000px) { .new2 ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 680px) { .new2 ul { grid-template-columns: minmax(0, 1fr); } }

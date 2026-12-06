@@ -1,14 +1,14 @@
 # @nookdb/electron
 
-Multi-process bridge for [`nookdb`](https://www.npmjs.com/package/nookdb). Electron renderers use the same `db.users.find/live` shape as the main process — no manual IPC.
+Electron bridge for [`nookdb`](https://www.npmjs.com/package/nookdb): the main process (or a utility process) owns the database file, and every window gets a typed handle with the same API, live queries and transactions included. No IPC code to write.
 
 ## Install
 
-```
+```sh
 npm install @nookdb/electron nookdb
 ```
 
-Peer deps: `nookdb ^2.0.0`, `electron >= 28`.
+Peer dependencies: `nookdb ^2.0.0`, `electron >= 28`. Requires Node 22 or newer, and an ES module app (`"type": "module"`): there is no CommonJS build.
 
 There is no root (`@nookdb/electron`) import: each entry point targets one Electron process, so import from `/main`, `/preload`, `/renderer` or `/utility` explicitly. This keeps main-process code out of preload and renderer bundles.
 
@@ -66,7 +66,15 @@ Renderer transactions run on the host without holding a write lock. The host rol
 
 The renderer entry imports nothing from Node.js; it depends only on `nookdb/schema`, the browser-safe part of `nookdb`. Build the shared schema with `import { s } from 'nookdb/schema'`.
 
-A schema handshake rejects a renderer whose schema differs from the main process's (`NookSchemaError`). Every renderer operation goes through an `Authorizer`, which gets `(sender, op)` with `op = { collection, kind, filter?, doc?, update?, options? }` already parsed (`update` and `upsert` arrive as one op each). **Without an `authorizer`, `openHost` refuses every operation** and warns once; pass `allowCollections([...])`, your own `Authorizer`, or `new PermissiveAuthorizer()` to allow everything.
+A schema handshake rejects a renderer whose schema differs from the main process's (`NookSchemaError`).
+
+## Access control: denied by default
+
+**Without an `authorizer`, `openHost` refuses every renderer operation** with `NookForbiddenError` and logs one warning. Pass one of:
+
+- `allowCollections(['users', 'todos'])`: every operation on the listed collections, nothing else.
+- Your own `Authorizer`: `authorize(sender, op)` gets the window (`{ frameUrl, origin, webContentsId }`) and the parsed operation (`{ collection, kind, filter?, doc?, update?, options?, ... }`; `update` and `upsert` arrive as one op each, transaction calls carry `op.txId`, and a delete that cascades lists the collections it may also write to in `op.cascades`, which `allowCollections` checks and your authorizer should too).
+- `new PermissiveAuthorizer()`: everything, for every window. Only when every page you load is your own.
 
 ## Hosting the database in a utility process
 
@@ -91,7 +99,11 @@ If the utility process exits, renderers see `NookClosedError`; with `restart`, a
 
 Calls time out after 30 s (`connectNook({ schema, timeoutMs })`) with `NookTimeoutError`; when the host closes, pending calls reject and live queries fail with `NookClosedError`.
 
-See https://nookdb.pages.dev/reference/electron.
+## Docs
+
+- Electron bridge guide (authorizers, utility process, packaging): https://nookdb.pages.dev/guides/electron-bridge/
+- Quick start: https://nookdb.pages.dev/quick-start/
+- Upgrading from 1.x (deny by default, `attach`, `exposeNookBridge(ipcRenderer)`): https://nookdb.pages.dev/guides/upgrading-to-2/
 
 ## License
 

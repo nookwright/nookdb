@@ -7,7 +7,7 @@ with the same typed API as nookdb in Node or an Electron renderer.
 
 ```sh
 cargo add tauri-plugin-nookdb
-pnpm add @nookdb/tauri nookdb @tauri-apps/api
+npm install @nookdb/tauri nookdb @tauri-apps/api
 ```
 
 ```rust
@@ -82,7 +82,7 @@ webview's live queries like any other.
 The database opens when the first webview connects (it sends the schema);
 pin a schema with `Builder::schema(descriptor_json)` to refuse any other.
 
-Guide: <https://nookdb.pages.dev/guides/tauri/>
+Guide: https://nookdb.pages.dev/guides/tauri/ · Example app: [`examples/tauri-todo`](https://github.com/nookwright/nookdb/tree/main/examples/tauri-todo)
 
 ## License
 

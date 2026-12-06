@@ -1,12 +1,13 @@
 # nookdb: briefing for AI coding assistants
 
-nookdb is an embedded database for Electron apps. The main process owns one
-database file. Each window (renderer) gets a typed proxy with the same API.
-There is no SQL and there are no ipcMain handlers to write.
-Packages: nookdb, @nookdb/electron, and one optional UI helper: @nookdb/react,
-@nookdb/vue, @nookdb/svelte or @nookdb/solid. Tools: @nookdb/cli, @nookdb/mcp.
-Version 2.x. Needs Node 22+ and Electron 28+. Prebuilt binaries for Windows
-x64/arm64, macOS x64/arm64, Linux x64/arm64 (glibc) and x64 (musl).
+nookdb is an embedded database for Electron and Tauri apps (and plain Node
+scripts). One process owns one database file. Each window gets a typed proxy
+with the same API. There is no SQL and there are no ipcMain handlers to write.
+Packages: nookdb, @nookdb/electron (or @nookdb/tauri with the Rust crate
+tauri-plugin-nookdb), and one optional UI helper: @nookdb/react, @nookdb/vue,
+@nookdb/svelte or @nookdb/solid. Tools: @nookdb/cli, @nookdb/studio, @nookdb/mcp.
+Version 2.x. Needs Node 22+ and Electron 28+ (or Tauri 2). Prebuilt binaries for
+Windows x64/arm64, macOS x64/arm64, Linux x64/arm64 (glibc) and x64 (musl).
 Docs: https://nookdb.pages.dev   Source: https://github.com/nookwright/nookdb
 
 ## Install
@@ -14,7 +15,7 @@ npm i nookdb @nookdb/electron @nookdb/react
 (swap @nookdb/react for @nookdb/vue, @nookdb/svelte or @nookdb/solid, or leave
 it out if the app uses no UI framework)
 
-## Setup: four files
+## Setup (Electron): four files
 
 // src/schema.ts  (imported by BOTH the main process and the renderer)
 // 'nookdb/schema' has no Node code, so it is safe to bundle into a window.
@@ -61,6 +62,14 @@ const db = await connectNook({ schema });
 // Type for passing db around: RemoteDatabase<typeof schema>,
 // imported from '@nookdb/electron/renderer'.
 
+## Setup (Tauri 2)
+// src-tauri: register the plugin, grant "nookdb:default" in the capability
+tauri::Builder::default().plugin(tauri_plugin_nookdb::Builder::new().path("app.db").build())
+// webview
+import { connectNook } from '@nookdb/tauri';
+const db = await connectNook({ schema });   // same API as below
+Not available through Tauri: file attachments and encryption at rest.
+
 ## Rules that are easy to get wrong
 - Only the main process opens the file, with openHost(). Never call open() from
   'nookdb' in a renderer. Renderers call connectNook().
@@ -68,7 +77,8 @@ const db = await connectNook({ schema });
   The bridge already does it.
 - openHost() refuses every renderer call (NookForbiddenError) unless it gets an
   authorizer. Use allowCollections([...]) for the collections windows may use,
-  or a custom Authorizer to decide per window and per operation.
+  or a custom Authorizer ({ authorize(sender, op) => boolean }) to decide per
+  window and per operation.
 - Connect windows with host.attach(win). Do not hand-roll MessageChannelMain
   code; attach also reconnects after a reload and cleans up when the window closes.
 - Main and every window must import the same schema. A mismatch throws
@@ -92,16 +102,25 @@ const db = await connectNook({ schema });
 - insert() rejects a document whose id already exists (NookConflictError) and
   any field the schema does not declare. Use upsert() to insert or replace.
 - An unknown filter or update operator rejects with NookInvalidArgError.
+- Collection names must not clash with database members: close, transaction,
+  backup, restore, rekey, migrate*, listCollectionNames, changes, changeLog,
+  undo, redo, canUndo, canRedo, onUndoChange, clearUndo, disconnect.
 
 ## API. Every collection in the schema becomes db.<name>
 insert(doc)                -> Promise<void>       id and defaults are filled in
+insertMany(docs)           -> Promise<string[]>   one transaction, all or nothing
 upsert(doc)                -> Promise<'inserted' | 'replaced'>  replaces the whole doc
 find(filter?, options?)    -> Promise<Doc[]>
 findOne(filter?, options?) -> Promise<Doc | null>
-count(filter?, options?)   -> Promise<number>
+count(filter?)             -> Promise<number>
 update(filter, ops)        -> Promise<number>     atomic over every match
 delete(filter?)            -> Promise<number>     removes every match
+aggregate(spec)            -> Promise<Row[]>      { filter?, groupBy?, count?, sum?, avg?, min?, max?, sort?, limit? }
+search(query, options?)    -> Promise<{ doc, score }[]>  needs .searchable() fields
 live(filter?, options?)    -> LiveQuery<Doc>      a find() that stays current
+liveOne(idOrFilter)        -> LiveQuery<Doc, Doc | null>
+liveCount(filter?)         -> LiveQuery<Doc, number>
+liveAggregate(spec)  liveSearch(query, options?)  live versions of the above
 explain(filter?, options?) -> Promise<QueryPlan>  { index, kind, examined, returned, ... }
                               not available from a renderer
 
@@ -112,40 +131,72 @@ filter:  { field: value }, several fields mean AND. Per-field operators:
 update:  a plain object is a patch ($set). Operators: $set $unset (optional
          fields) $inc (numbers) $push (one item or { $each: [...] }) $pull.
          Do not mix operators and plain fields. No dotted paths.
-options: { sort: { field: 'asc' | 'desc' }, limit: number, offset: number }
+options: { sort: { field: 'asc' | 'desc' }, limit, offset, include: ['author'] }
+search:  'local first' (AND), 'nook*' (prefix), '"exact phrase"', '-exclude'.
+         Ignores case and accents (Turkish İ/ı included). No stemming, no OR.
 LiveQuery: .subscribe(fn) returns an unsubscribe function, .value is the current
          snapshot, .ready() resolves after the first one, .dispose() ends it,
-         and it works with for await.
-React:   const rows = useLive(() => db.todos.live(filter, options), [deps]);  // always an array
+         and it works with for await. It emits only when its result changes.
+React:   const rows = useLive(() => db.todos.live(filter, options), [deps]);
 Vue:     const { data, error, ready } = useLive(() => db.todos.live(filter));  // refs
 Svelte:  const rows = liveStore(() => db.todos.live(filter));  // read $rows
 Solid:   const [rows, { error, ready }] = createLive(() => db.todos.live(filter));
+useLive / liveStore / createLive also take liveOne, liveCount, liveAggregate and
+liveSearch queries and type the value to match.
 
-## Transactions and migrations (main process via open() or openHost())
-db.transaction(async (tx) => { ... }) groups writes in a Node script that called
-open(). It is not available from a renderer.
+## Transactions (main process, renderer and Tauri webview)
+await db.transaction(async (tx) => {
+  await tx.todos.update({ id }, { done: true });
+  await tx.todos.insert({ title: 'Next' });
+}); // commits when the callback resolves, rolls back if it throws
+tx.<collection> has insert, insertMany, upsert, find, findOne, count, aggregate,
+search, update, delete. Reads see the transaction's own writes.
+
+## Migrations
 open(path, { schema, migrations }) and openHost(path, { schema, authorizer,
 migrations }) run pending migrations in version order before resolving:
 migrations: [{ version: 1, name: 'seed', up: async (tx) => { await tx.todos.insert({ title: 'Hi' }); } }]
 Each runs once, in its own transaction; a failure rejects with NookMigrationError.
 
+## Change log, undo and redo (opt in where the database is opened)
+open/openHost(path, { schema, changeLog: true, undo: true })
+for await (const entry of db.changes({ since })) { ... }  // { seq, collection, op, id, before, after }
+await db.undo(); await db.redo(); db.canUndo; db.canRedo
+React/Vue: const { undo, redo, canUndo, canRedo } = useUndo(db);
+db.transaction(cb, { undoable: false }) keeps a write (e.g. a server pull) out of undo.
+The change log is a base for your own sync code; nookdb ships no sync service.
+
+## Encryption at rest
+open/openHost(path, { schema, encryption: { key } })   // key: 32-byte Buffer
+Keep the key outside the database (Electron safeStorage). Indexed encrypted
+fields serve equality only unless marked .plaintext(); a .searchable() field on
+an encrypted database must be .plaintext(). Wrong key: NookEncryptionError.
+
 ## Schema builders
-s.id()  s.string() [.email() .min(n) .max(n) .regex(re)]
+s.id()  s.string() [.email() .min(n) .max(n) .regex(re) .searchable()]
 s.number() [.int() .min(n) .max(n)]  s.boolean()  s.date()
 s.enum(['a', 'b'] as const)  s.array(item)
+s.ref('users', { onDelete: 'restrict' | 'cascade' | 'setNull' })   a link
+s.attachment() [.maxSize(bytes) .accept(['image/*'])]  must be .optional()/.nullable()
+s.from(zodOrValibotObjectSchema)   derive a collection
 Any field: .optional() .nullable() .default(value | () => value)
 Collection: .index('field') .uniqueIndex('field')
             .index(['a', 'b']) .uniqueIndex(['a', 'b'])   composite
-Indexes serve equality, $in, ranges, $startsWith and sort + limit. open() builds
-or drops indexes to match the schema.
+            .timestamps()   adds createdAt / updatedAt, filled in by the core
+Indexes need required, non-null fields. They serve equality, $in, ranges,
+$startsWith and sort + limit. open() builds or drops indexes to match the schema.
+Read linked docs: db.posts.find({}, { include: ['author'] })  (authorId -> author)
+Files: db.notes.putAttachment(id, 'photo', data), getAttachment(id, 'photo').
 Document type: type Todo = (typeof schema)['todos']['$type'];
 
 ## Errors
 All extend NookError, imported from 'nookdb' or 'nookdb/schema'. The common ones:
 NookSchemaError (a value does not fit the schema), NookConflictError (duplicate
-id or unique value), NookInvalidArgError (bad filter or update), NookForbiddenError
-and NookTimeoutError (renderer, from '@nookdb/electron/renderer'),
-NookMigrationError. Branch with instanceof, not on message text.
+id or unique value), NookInvalidArgError (bad filter or update),
+NookReferenceError (s.ref points nowhere, or a restricted delete),
+NookMigrationError, NookEncryptionError, NookForbiddenError and NookTimeoutError
+(renderer, from '@nookdb/electron/renderer'). Branch with instanceof, not on
+message text.
 
 ## Command line (app closed)
 npx @nookdb/cli backup ./app.db ./snapshot.nbkp
@@ -153,23 +204,34 @@ npx @nookdb/cli restore ./snapshot.nbkp ./app.db --allow-overwrite
 npx @nookdb/cli inspect ./app.db
 npx @nookdb/cli export ./app.db --collection todos --out todos.csv     (json, jsonl, csv)
 npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/schema.js
+npx @nookdb/cli studio ./app.db --schema ./dist/schema.js   browse the data in a browser
 npx @nookdb/mcp ./app.db      read-only MCP server; --write needs --schema
+Encrypted files: add --key-file <path> or set NOOKDB_KEY.
 
 ## What nookdb does not do. Do not generate these
-- No SQL, joins, groupBy or aggregations. No $not or $regex in filters.
-- No s.object() and no s.ref(). No dotted paths into fields.
-- db.transaction() and explain() are not available from a renderer.
-- No sync between computers. No browser, web or React Native support.
+- No SQL and no general joins (use s.ref + include). No $not, $nor or $regex.
+- No s.object() and no nested fields. No dotted paths into fields.
+- explain(), backup(), restore() and migrate*() are not available from a renderer.
+- No built-in sync between computers. No browser, web or React Native support.
 
 ## Docs
 - Quick start: https://nookdb.pages.dev/quick-start/
+- Upgrading from 1.x: https://nookdb.pages.dev/guides/upgrading-to-2/
 - Schema DSL: https://nookdb.pages.dev/guides/schema-dsl/
 - Queries: https://nookdb.pages.dev/guides/queries/
 - Reactive live(): https://nookdb.pages.dev/guides/reactive-live/
 - Vue / Svelte / Solid: https://nookdb.pages.dev/guides/vue/  /guides/svelte/  /guides/solid/
 - Migrations: https://nookdb.pages.dev/guides/migrations/
 - Electron bridge: https://nookdb.pages.dev/guides/electron-bridge/
+- Tauri: https://nookdb.pages.dev/guides/tauri/
+- Relations: https://nookdb.pages.dev/guides/relations/
+- Aggregations: https://nookdb.pages.dev/guides/aggregations/
+- Full-text search: https://nookdb.pages.dev/guides/full-text-search/
+- Change log and undo: https://nookdb.pages.dev/guides/change-log-undo/
+- Attachments: https://nookdb.pages.dev/guides/attachments/
+- Encryption at rest: https://nookdb.pages.dev/guides/encryption/
 - CLI: https://nookdb.pages.dev/guides/cli/
+- Studio: https://nookdb.pages.dev/guides/studio/
 - MCP server: https://nookdb.pages.dev/guides/mcp/
 - Backup / restore: https://nookdb.pages.dev/guides/backup-restore/
 - API reference: https://nookdb.pages.dev/reference/api/

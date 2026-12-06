@@ -282,7 +282,7 @@ Errors are the same `Nook*Error` classes `nookdb` throws (`NookSchemaError`, `No
 
 ## Attachments
 
-[`s.attachment()`](/guides/attachments/) fields can be declared and their metadata reads like any other field, but the plugin cannot move file content yet: `putAttachment`, `getAttachment`, `openAttachmentStream` and `removeAttachment` (on a collection or on `tx.<collection>`) reject with a `NookError` without calling the plugin. Store files with the Tauri file system APIs for now, or use attachments from Node or Electron.
+[`s.attachment()`](/guides/attachments/) fields can be declared and their metadata reads like any other field, but the plugin does not move file content: `putAttachment`, `getAttachment`, `openAttachmentStream` and `removeAttachment` (on a collection or on `tx.<collection>`) reject with a `NookError` without calling the plugin. Store files with the Tauri file system APIs instead, or use attachments from Node or Electron.
 
 ## Differences from Electron
 
@@ -296,8 +296,8 @@ Errors are the same `Nook*Error` classes `nookdb` throws (`NookSchemaError`, `No
 | Transport               | `MessageChannel` port through the preload                          | Tauri commands; live queries over `tauri::ipc::Channel`                    |
 | Native addon            | `nookdb`'s Node binding in the main process                        | None: the plugin links the Rust core                                       |
 | Undo history            | In the main process                                                | In the app process, shared by all windows                                  |
-| [Attachments](/guides/attachments/) | `putAttachment`, `getAttachment`, `removeAttachment` from a renderer | Not supported yet: the attachment methods reject with a `NookError`        |
-| [Encryption at rest](/guides/encryption/) | `openHost(path, { encryption: { key } })`                 | Not supported yet: the plugin opens the database unencrypted, and refuses an encrypted file |
+| [Attachments](/guides/attachments/) | `putAttachment`, `getAttachment`, `removeAttachment` from a renderer | Not supported: the attachment methods reject with a `NookError`        |
+| [Encryption at rest](/guides/encryption/) | `openHost(path, { encryption: { key } })`                 | Not supported: the plugin opens the database unencrypted, and refuses an encrypted file |
 
 ## Example
 

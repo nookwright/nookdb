@@ -1,14 +1,14 @@
 # @nookdb/solid
 
-Solid primitive for reactive [`nookdb`](https://www.npmjs.com/package/nookdb) queries.
+Solid primitives for [`nookdb`](https://www.npmjs.com/package/nookdb): `createLive` keeps accessors on the current result of a live query, and `createUndo` drives undo and redo buttons. Works with a database from `open()`, an Electron renderer handle or a Tauri webview handle.
 
 ## Install
 
-```
+```sh
 npm install @nookdb/solid nookdb solid-js
 ```
 
-Peer deps: `nookdb ^2.0.0`, `solid-js ^1.8`.
+Peer dependencies: `nookdb ^2.0.0`, `solid-js ^1.8`.
 
 ## createLive
 
@@ -22,7 +22,15 @@ const [todos, { error, ready }] = createLive(() => db.todos.live(filter, options
 
 The factory is tracked like the body of a `createMemo`: when a signal it reads changes, the old query is disposed and a new one is created (`todos()` back to `[]`, `ready()` to `false`, `error()` to `null`). Only the factory is tracked; subscribing to the query is not. Return `null` or `undefined` to run no query for now. The query is disposed when the owner (the component, or a `createRoot`) is cleaned up.
 
-It also takes `liveOne` and `liveCount` queries: `todos()` then holds the document or `null` (`null` first), or the count (`0` first).
+It also takes `liveOne` and `liveCount` queries: `todos()` then holds the document or `null` (`null` first), or the count (`0` first). `liveAggregate` and `liveSearch` queries work too, typed as the aggregate rows and the ranked `{ doc, score }` hits.
+
+## createUndo
+
+```ts
+const { undo, redo, canUndo, canRedo } = createUndo(db);
+```
+
+`canUndo()` and `canRedo()` are accessors kept current for undo buttons; `undo()` and `redo()` resolve `false` when there was nothing to do. The database must be opened with `undo` enabled.
 
 ## In an Electron renderer
 
@@ -86,7 +94,11 @@ const dispose = createRoot((dispose) => {
 dispose();
 ```
 
-See https://nookdb.pages.dev/guides/solid/.
+## Docs
+
+- Guide: https://nookdb.pages.dev/guides/solid/
+- Live queries: https://nookdb.pages.dev/guides/reactive-live/
+- Change log and undo: https://nookdb.pages.dev/guides/change-log-undo/
 
 ## License
 

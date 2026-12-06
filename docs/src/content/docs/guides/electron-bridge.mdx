@@ -1,6 +1,6 @@
 ---
 title: Electron bridge
-description: Main + preload + renderer setup, schema handshake, Authorizer, renderer transactions, hosting the database in a utility process, timeouts, and what a renderer cannot do yet.
+description: Main + preload + renderer setup, schema handshake, Authorizer, renderer transactions, hosting the database in a utility process, timeouts, and what a renderer cannot do.
 ---
 
 The `@nookdb/electron` package lets Electron renderers use the same `db.users.find(...)` / `db.users.live(...)` API as the main process — no IPC code, no manual serialization.
@@ -387,7 +387,7 @@ await db.notes.removeAttachment(noteId, 'photo');
 
 Yes — open the same app in two windows and writes from one render live updates in the other. The Host fans out commit notifications to every connected renderer that has an active live subscription matching the changed document. See the `electron-notes` example for a runnable demo.
 
-## What a renderer cannot do yet
+## What a renderer cannot do
 
 The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete`, `search`, `live`, `liveOne`, `liveCount`, `liveAggregate` and `liveSearch`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. [`db.transaction()`](#renderer-transactions) and the [change log and undo members](#change-log-and-undo) are there too. Beyond that:
 

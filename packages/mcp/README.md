@@ -4,7 +4,9 @@
 
 ## Run it
 
-```
+Requires Node 22 or newer. No install needed with `npx`; to pin a version, `npm install --save-dev @nookdb/mcp`.
+
+```sh
 npx -y @nookdb/mcp ./app.db
 npx -y @nookdb/mcp ./app.db --schema ./schema.mjs
 npx -y @nookdb/mcp ./app.db --schema ./schema.mjs --write
@@ -16,6 +18,7 @@ npx -y @nookdb/mcp ./app.db --schema ./schema.mjs --write
 | `--schema <module>` | A module exporting `schema` (the object your app passes to `open`). Enables typed queries in the core, `explain`, `aggregate`, and exact schema details. |
 | `--write` | Also expose `insert`, `update` and `delete`. Needs `--schema`. |
 | `--max-results <n>` | Most documents one `find` call returns (default 100, at most 10000). |
+| `--key-file <path>` | File holding the key of an encrypted database: 32 raw bytes, 64 hex characters or base64 (or set `NOOKDB_KEY`). Keys are never accepted as an argument value. |
 
 The server speaks MCP over stdio, so MCP clients start it as a child process. A typical client entry:
 
@@ -63,11 +66,12 @@ const { server, close } = await createNookMcpServer({ path: './app.db', schema, 
 await server.connect(new StdioServerTransport());
 ```
 
-`runStdioServer(options)` does the same and resolves when the client disconnects. `loadSchemaModule(file)` imports a schema module the way `--schema` does.
+`createNookMcpServer` also takes `maxResults` and `encryptionKey` (a 32-byte `Uint8Array`). `runStdioServer(options)` does the same and resolves when the client disconnects. `loadSchemaModule(file)` imports a schema module the way `--schema` does.
 
 ## Notes
 
 - A nookdb file can be open in one process at a time. While the server runs, your app cannot open the file, and the server cannot start while the app has it open (it reports that the file is in use). To explore data while the app runs, serve a copy: take a backup from the app and restore it to another path.
+- The server works on database files; `:memory:` is refused.
 - Opening with a schema brings the file's indexes in line with that schema, the same as your app's `open` does.
 
 See https://nookdb.pages.dev/guides/mcp/.

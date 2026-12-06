@@ -1,0 +1,79 @@
+---
+title: 'Processes: Electron, Tauri and the tools'
+description: Who owns the database file, and how Electron windows, Tauri webviews, the CLI, the MCP server and Studio reach it.
+---
+
+redb locks the database file, so exactly one process opens it. Everything else reaches the database through that process. This page shows which process that is in each setup and what travels between them.
+
+## Node and plain scripts
+
+```text
+your code ─ nookdb ─ @nookdb/binding (.node) ─ nookdb-core ─ app.db
+```
+
+`open()` loads the native binding for the platform and opens the file. Every call runs on a blocking thread pool and resolves a promise, so the event loop never waits on disk. This is also how the tests in your suite can use `open(':memory:')`.
+
+## Electron: host and renderers
+
+```text
+ window (renderer)                         main process  (or utility process)
+ ─────────────────                         ──────────────────────────────────
+ connectNook({ schema })                   openHost(path, { schema, authorizer })
+   typed proxy, same API      MessagePort    host
+   LiveQuery objects     ◄──────────────►    ├─ validate every request
+                                             ├─ authorizer(sender, op)
+ preload: exposeNookBridge(ipcRenderer)      ├─ nookdb database (binding + core)
+   hands the port to the page once           └─ live queries, renderer transactions
+```
+
+**Connecting.** `host.attach(win)` creates a `MessageChannelMain` for the window, keeps one end and sends the other to the preload, again after every reload or navigation, and drops it when the window is destroyed. The preload hands the port to the page only when the page asks for it, and both sides accept messages only from their own window, so another frame cannot take the port or plant its own.
+
+**Handshake.** The renderer's first message carries its schema descriptor in canonical form; the host compares it with its own and refuses a mismatch with `NookSchemaError`. A window built against an old schema cannot write to a newer database.
+
+**Requests.** After the handshake every collection call is one message: `query` (with the method and its parsed arguments), `subscribe` / `subscribe-cancel` for live queries, `tx` for renderer transactions, `history` for the change log and undo, and binary `attachment-*` messages that carry file content as 1 MiB `ArrayBuffer`s, never base64. Each request has an id and gets one `response`; live queries get `subscribe-emit` messages carrying the core's emission as it is.
+
+**Checks.** The renderer is treated as untrusted. The host validates every message's shape, field types and collection name before use, then asks the authorizer with the sender (`frameUrl`, `origin`, `webContentsId`) and the parsed operation (`collection`, `kind`, `filter`, `doc`, `update`, `options`, `include`, and so on). **Without an authorizer the host refuses everything.** `allowCollections([...])` allows the listed collections; a custom `Authorizer` decides per window and per operation. The core then validates the document against the schema like any other write.
+
+**Renderer transactions.** `db.transaction(cb)` in a window runs its callback in the window; the host only sees `begin`, operations tagged with the transaction id, and `commit` or `rollback`. Each one is a [transaction overlay](/architecture/storage/#transactions) held by the host, so it holds no write lock while the window works. The host rolls back a transaction that stays open past `transactions.timeoutMs` (30 s by default) or whose window closes, reloads or drops its port, and limits each window to `transactions.maxOpen` open transactions.
+
+**Closing.** Renderer calls time out after `timeoutMs` (30 s by default) with `NookTimeoutError`. When the host closes it says `bye` to every port, and pending calls reject with `NookClosedError`.
+
+See the [Electron bridge guide](/guides/electron-bridge/).
+
+### The utility process host
+
+`openUtilityHost(path, { module })` from `@nookdb/electron/utility` runs the same host in an Electron `utilityProcess`, so queries, commits and live-query recomputes never run in the main process:
+
+```text
+ window ── MessagePort ──────────────────────────► utility process: host + database
+                                                        ▲
+ main process: openUtilityHost ── parent port ──────────┘  (init, connect, close)
+```
+
+The main process forwards each window's port to the utility process once; after that the window talks to it directly. Code cannot be sent to another process, so the schema, migrations and usually the authorizer live in a module the utility process imports. An encryption key is sent once over the parent port and then lives in the utility process. With `restart: true` a crashed utility process is started again and every attached window gets a fresh port.
+
+## Tauri: plugin and webview
+
+```text
+ webview                                    Tauri app process (Rust)
+ ───────                                    ────────────────────────
+ @nookdb/tauri: connectNook({ schema })     tauri-plugin-nookdb
+   nookdb/adapter → same typed handle         ├─ capabilities: permission sets + collection scope
+   LiveQuery objects                          ├─ Engine: one database, per-webview connections
+        │  plugin commands ───────────────►   │   transactions, live queries, commit watchers
+        └──◄──── tauri::ipc::Channel ─────────┘─ nookdb-core ─ app data dir / todos.db
+```
+
+There is no Node in a Tauri app: the plugin links the Rust core directly. `@nookdb/tauri` implements the native interface over Tauri commands and hands it to `nookdb/adapter`, which builds the same handle `open()` returns, so collections, live queries, transactions, migrations, the change log and undo behave as in Node, and the React, Vue, Svelte and Solid helpers work unchanged.
+
+The database path is set on the plugin `Builder`, relative to the app data directory. The first connection opens the database with its schema (or the schema pinned in Rust with `Builder::schema`); later connections must match it. Access is controlled with Tauri 2 permissions (`nookdb:default`, `nookdb:read-only`, `nookdb:backup-restore`) and `allow` / `deny` collection scopes. Storage work runs on the blocking thread pool, never on the main thread, and a webview's transactions and live queries are released when it reloads, navigates or closes. Errors come back as `"[kind] message"` and become the same `Nook*Error` classes.
+
+File attachments and encryption at rest are not available through the Tauri plugin. See the [Tauri guide](/guides/tauri/).
+
+## The tools
+
+The CLI, the MCP server and Studio open a database file with the `nookdb` package, like any Node script. Because the file is locked, they work on a database while the app that owns it is closed, with one exception: Studio can attach to a running Electron app.
+
+- **`@nookdb/cli`** (`nookdb backup`, `restore`, `inspect`, `migrate`, `export`, `import`, `mcp`, `studio`). With `--schema <module>` commands go through the typed API, so imports are validated and written in one transaction; without it, `export` reads the stored documents as they are. Encrypted files take `--key-file` or `NOOKDB_KEY`. See [CLI](/guides/cli/).
+- **`@nookdb/mcp`** serves one database file over stdio to MCP clients. It is read-only unless started with `--write` (which needs `--schema`). With a schema, queries run in the core with indexes; without one, the file is opened schema-less and filters are evaluated in the server with the same rules as the core. See [MCP server](/guides/mcp/).
+- **`@nookdb/studio`** is a browser UI for development. `nookdb studio` serves a closed file on 127.0.0.1 behind a random per-session token, refuses foreign `Host` headers and cross-origin calls, and runs under a strict content security policy. `openStudio(host)` from `@nookdb/studio/electron` opens it in its own window next to a running Electron app, through that app's host and live queries. Both are read-only unless write access is asked for. See [Studio](/guides/studio/).

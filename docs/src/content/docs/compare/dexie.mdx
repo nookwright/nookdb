@@ -1,27 +1,33 @@
 ---
-title: NookDB vs Dexie
-description: A short, honest comparison of NookDB and Dexie.
+title: nookdb vs Dexie
+description: An honest comparison of nookdb and Dexie.
 ---
+
+Dexie is a well-loved wrapper around IndexedDB, the database built into browsers. nookdb is a native database for desktop apps. They overlap less than it seems: Dexie runs wherever IndexedDB does, nookdb runs where Node (Electron) or Rust (Tauri) does.
 
 ## Pick Dexie if...
 
-- Your app runs entirely in the browser and IndexedDB is the right storage layer.
-- You want a mature, well-documented library with years of production use behind it.
-- Your data model is simple enough that a lightweight IndexedDB wrapper is all you need.
+- **Your app is a website or a PWA.** nookdb does not run in a browser tab; Dexie is built for exactly that.
+- **You want one codebase for web and desktop.** Dexie works in an Electron or Tauri window too, since both have IndexedDB, so the same code can ship to the web.
+- **You want sync from the same vendor.** Dexie offers a sync service (Dexie Cloud); check their docs for how it is hosted and priced. nookdb has no sync service.
+- **You value a long track record.** Dexie has been in production use for many years, with a large community.
 
-## Pick NookDB if...
+## Pick nookdb if...
 
-- You are shipping an Electron desktop app and need storage that outlives the browser context.
-- A Rust storage engine with ACID crash safety is worth the extra dependency weight.
-- You need a multi-process bridge so renderer and main process share the same database without coordination code.
+- **Your app is desktop-only and the data matters.** IndexedDB lives in the browser profile and is subject to the browser engine's storage rules. nookdb keeps your data in one file at a path you choose (for example `app.getPath('userData')`), with ACID commits that survive a crash or a forced kill, that you can back up, restore and inspect from a terminal.
+- **Several windows share the data.** Each Electron window has its own renderer; nookdb's bridge gives every window the same typed API to one database in the main process (or a utility process), with an authorizer that decides what each window may do.
+- **You want more in the database itself:** relations with `include` and `onDelete` rules, aggregations, full-text search with accent and Turkish-aware folding, a persistent change log, undo / redo, encryption at rest and file attachments.
+- **You want the main process to use the data too**, or a Node script, a CLI, a test suite with `open(':memory:')`, or an MCP server.
 
 ## Where they overlap
 
-Both Dexie and NookDB provide a schema-declaration layer that sits in front of the underlying storage engine, and both generate typed query results from that schema. Both support indexing fields for fast lookups and both expose a promise-based async API that feels natural in TypeScript. If you have built something with Dexie, the NookDB schema DSL will look familiar — `s.string()`, `s.number()`, `s.date()` mirror the same kinds of field builder patterns Dexie developers are used to.
+Both declare a schema up front, index fields, return typed results and keep the UI current: Dexie with `liveQuery()`, nookdb with `live()` and its siblings. Both have promise-based APIs that read naturally in TypeScript. If you know Dexie, nookdb's `find({ ... })` / `live()` style will feel familiar.
 
-## What's genuinely different
+## What is genuinely different
 
-Dexie wraps IndexedDB, which is a browser API. That makes it a natural fit for web apps and PWAs, but IndexedDB is not available in Electron's main process, and its durability guarantees reflect browser-first priorities rather than desktop-app priorities. NookDB's storage layer is a Rust crate compiled to a native `.node` binary — it uses memory-mapped files and append-only writes to give you crash-safe durability that survives a forced kill. It also ships a main-process bridge so renderer windows can issue queries without each window opening its own file handle.
+Dexie's storage is IndexedDB, so it inherits the browser's model: per-origin storage inside the browser profile, running in the page. That is the right foundation for the web.
+
+nookdb's storage is a Rust core on [redb](https://www.redb.org/), loaded as a native addon in Node or linked into a Tauri app, with one owner per file and windows connected to it. It validates every write in Rust against the schema, and features such as encryption, search and the change log are written in the same transaction as the data. The cost is a native dependency (prebuilt for Windows, macOS and Linux on x64 and arm64) and no browser support.
 
 ---
 

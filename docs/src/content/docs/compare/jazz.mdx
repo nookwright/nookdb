@@ -1,27 +1,32 @@
 ---
-title: NookDB vs Jazz
-description: A short, honest comparison of NookDB and Jazz.
+title: nookdb vs Jazz
+description: An honest comparison of nookdb and Jazz.
 ---
+
+Jazz is a framework for local-first apps whose data syncs between devices and users. nookdb is a local database for one desktop app on one computer. Both keep data on the user's machine; they differ on whether that data travels.
 
 ## Pick Jazz if...
 
-- You want multi-device sync out of the box without building a backend yourself.
-- Your app is full-stack and you want one framework to span client, server, and the space in between.
-- CRDT-based conflict resolution fits your collaborative data model.
+- **Data must sync between devices or users.** That is what Jazz is built around, with conflict-free merging so edits made on different devices combine. nookdb has no sync.
+- **You are building collaborative features**, such as shared documents, sharing with other users and permissions between them.
+- **Your app spans web, mobile and desktop** and you want one data layer for all of them.
 
-## Pick NookDB if...
+Check Jazz's docs for how its sync servers are hosted (their cloud or self-hosted) and what that means for your app.
 
-- Your app runs on a single machine and never needs to merge changes from another device.
-- You want no cloud dependency in the critical path — not even a relay server.
-- You think in typed schemas, not CRDT documents.
+## Pick nookdb if...
 
-## Where they overlap
+- **The data stays on one computer.** No account, no server, no network in the critical path: the database is a file in your app's data folder.
+- **You think in typed collections and queries:** a schema with validation in the Rust core, filters that use indexes, relations, aggregations and full-text search.
+- **You are building an Electron or Tauri desktop app** and want every window to share one database with live queries, without writing IPC code.
+- **You want history without a sync system:** nookdb's change log records every commit in order, and undo / redo works per database handle.
 
-Both Jazz and NookDB are "local-first" in the practical sense that they store data on the user's machine and let the UI read from that local store without a round-trip to a server. Both treat developer experience seriously: Jazz ships a full TypeScript SDK; NookDB ships a schema DSL where every field type is reflected in the query return type. If you care about keeping data close to the user and not paying per-query latency, both projects share that philosophy.
+## A note on sync
 
-## What's genuinely different
+nookdb's [change log](/guides/change-log-undo/) is a foundation you can build your own sync on: read changes after a cursor and send them to your server, and write changes pulled from it with `db.transaction(cb, { undoable: false })`. That is server sync you design and run yourself, last-writer-wins unless you add more, not the automatic merging of a CRDT framework. If merging concurrent edits from many devices is central to your app, Jazz (or another sync-first tool) is the better fit.
 
-Jazz is a distributed system at heart. Its CRDT layer is designed for the reality that the same document may be edited on a phone, a laptop, and a web app simultaneously, and those edits need to merge without losing data. That is powerful, but it comes with a required network topology — Jazz Cloud or a self-hosted relay. NookDB makes the opposite bet: no network, no merge, one machine. The storage layer is a Rust B-tree with append-only writes and crash-safe recovery. If your Electron app is the only writer, that simplicity is a feature.
+## What is genuinely different
+
+Jazz is a distributed system: data is shared, merged and permissioned across devices, and that shapes its data model. nookdb is an embedded database: one process owns one file, windows connect to it, and every write is an ACID commit on [redb](https://www.redb.org/). If your desktop app is the only writer, that simplicity is the point.
 
 ---
 

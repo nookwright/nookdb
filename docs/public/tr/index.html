@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>nookdb: tek veritabanı, her pencerede</title>
-<meta name="description" content="nookdb, Electron uygulamaları için bir veritabanı. Veriler kullanıcının bilgisayarında tek bir dosyada durur; her pencere okuyup değiştirebilir, diğer pencereler de kendiliğinden güncellenir.">
+<meta name="description" content="nookdb, Electron ve Tauri uygulamaları için bir veritabanı. Veriler kullanıcının bilgisayarında tek bir dosyada durur; her pencere okuyup değiştirebilir, diğer pencereler de kendiliğinden güncellenir.">
 <meta name="theme-color" content="#f3efe3">
 <!-- Share card: source is og-card.html. og:image must be an absolute URL, so it assumes the page is served from nookdb.pages.dev. -->
 <meta property="og:type" content="website">
@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://nookdb.pages.dev/tr/">
 <meta property="og:locale" content="tr_TR">
 <meta property="og:title" content="nookdb: tek veritabanı, her pencerede">
-<meta property="og:description" content="Electron uygulamaları için veritabanı. Kullanıcının bilgisayarında tek dosya; bütün pencereler kendiliğinden güncel kalır.">
+<meta property="og:description" content="Electron ve Tauri uygulamaları için veritabanı. Kullanıcının bilgisayarında tek dosya; bütün pencereler kendiliğinden güncel kalır.">
 <meta property="og:image" content="https://nookdb.pages.dev/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -44,7 +44,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@900&family=Architects+Daughter&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../site.css?v=20261206a">
+<link rel="stylesheet" href="../site.css?v=20261206b">
 </head>
 <body>
 
@@ -92,7 +92,7 @@
   <!-- ═════════ Hero ═════════ -->
   <section class="hero" aria-labelledby="h1">
     <div>
-      <p class="kicker">Electron uygulamaları için veritabanı</p>
+      <p class="kicker">Electron ve Tauri uygulamaları için veritabanı</p>
       <h1 id="h1">Tek veritabanı.<br>Her pencerede.</h1>
       <p class="lede">nookdb, uygulamanın verilerini kullanıcının bilgisayarında tek bir dosyada saklar. Bütün pencereler bu verileri okuyup değiştirebilir. Bir pencerede bir şey değişince diğerleri kendiliğinden güncellenir.</p>
       <div class="cmd"><code id="cmd">npm i nookdb @nookdb/electron @nookdb/react</code><button type="button" id="copy-cmd">Kopyala</button></div>
@@ -183,14 +183,14 @@
     <p class="hand new2-tag">2.0'da yeni</p>
     <h2 id="h-new" class="sr">2.0'daki yenilikler</h2>
     <ul>
-      <li><b>Yarıda kalmayan güncellemeler</b><code>$inc</code> <code>$push</code> <code>$pull</code> <code>$unset</code> ve <code>upsert</code>. Bir güncelleme ya eşleşen bütün kayıtları değiştirir ya hiçbirini.</li>
-      <li><b>Açılışta çalışan migration'lar</b>Numaralı fonksiyonlar; her biri bir kez, kendi transaction'ı içinde ve uygulaman verilere dokunmadan önce çalışır.</li>
-      <li><b>İndeksi kullanan sorgular</b><code>$or</code> <code>$startsWith</code> <code>$contains</code>, metin ve tarihlerde aralık sorguları, birden fazla alanı kapsayan indeksler ve sorgunun nasıl çalıştığını gösteren <code>explain()</code>.</li>
-      <li><b>Pencereler yalnızca izin verdiğini alır</b>Köprü, <code>allowCollections</code> ile koleksiyonları listeleyene kadar her isteği reddeder. <code>host.attach(win)</code> bir pencereyi tek satırda bağlar.</li>
-      <li><b>Vue, Svelte ve Solid</b>React hook'unun yanında küçük yardımcılar; hepsinde aynı canlı liste.</li>
-      <li><b>Dosya için araçlar</b>CSV ve JSON olarak dışa ve içe aktarma, bir de asistanın verilerini okuyabilmesi için bir MCP sunucusu.</li>
+      <li><small class="new2-g">veri modeli</small><b>Birbirine bağlanan, toplanan, aranan veri</b><code>include</code> ile birlikte okunan <code>s.ref</code> ilişkileri, <code>aggregate</code> ile toplamlar, Türkçedeki İ ve ı'yı doğru eşleştiren tam metin araması (<code>search</code>) ve <code>s.attachment()</code> ile dosyalar.</li>
+      <li><small class="new2-g">canlı veri</small><b>Canlı sayılar, toplamlar ve geri alma</b><code>live()</code>'ın yanında <code>liveOne</code> <code>liveCount</code> <code>liveAggregate</code> <code>liveSearch</code>. Tek çağrıyla geri al ve yinele, bir de her değişikliği sırayla veren bir akış.</li>
+      <li><small class="new2-g">güvenlik</small><b>Varsayılan olarak kilitli</b>Kendi anahtarınla diskte şifreleme. Pencereler, <code>allowCollections</code> ile koleksiyonları listeleyene kadar hiçbir şey alamaz; yazma işlemlerini <code>db.transaction()</code> ile gruplayabilir.</li>
+      <li><small class="new2-g">yazma ve sorgular</small><b>Yarıda kalmayan güncellemeler</b><code>$inc</code> <code>$push</code> <code>upsert</code> <code>insertMany</code>; <code>$or</code>, aralıklar ve birden fazla alanı kapsayan indekslerle sorgular. Nasıl çalıştıklarını <code>explain()</code> gösterir.</li>
+      <li><small class="new2-g">şema</small><b>Uygulamanla birlikte değişen veri</b>Açılışta, kendi transaction'ı içinde bir kez çalışan migration'lar. <code>.timestamps()</code>, bir de <code>s.from()</code> ile Zod ya da Valibot şemaları.</li>
+      <li><small class="new2-g">platformlar ve araçlar</small><b>Electron'dan fazlası</b>Tauri 2, ayrı bir utility process'te çalışan host, Vue, Svelte ve Solid yardımcıları, dosyanın içine bakmak için Studio, bir MCP sunucusu ve CSV ile JSON dışa aktarma.</li>
     </ul>
-    <p class="new2-foot">1.x'ten mi yükseltiyorsun? Bazı şeyler bilerek değişti. Hepsi <a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">sürüm notlarında</a> tek tek yazıyor.</p>
+    <p class="new2-foot">1.x'ten mi yükseltiyorsun? Bazı şeyler bilerek değişti. <a href="/guides/upgrading-to-2/">Yükseltme rehberi</a> (İngilizce) her birini önceki ve sonraki koduyla gösteriyor.</p>
   </aside>
 
   <!-- ═════════ 01 What it is ═════════ -->
@@ -581,13 +581,14 @@ export function App({ db }: { db: RemoteDatabase&lt;typeof schema&gt; }) {
         <summary>İçinde neler var?</summary>
 <pre id="ai-prompt"># nookdb: briefing for AI coding assistants
 
-nookdb is an embedded database for Electron apps. The main process owns one
-database file. Each window (renderer) gets a typed proxy with the same API.
-There is no SQL and there are no ipcMain handlers to write.
-Packages: nookdb, @nookdb/electron, and one optional UI helper: @nookdb/react,
-@nookdb/vue, @nookdb/svelte or @nookdb/solid. Tools: @nookdb/cli, @nookdb/mcp.
-Version 2.x. Needs Node 22+ and Electron 28+. Prebuilt binaries for Windows
-x64/arm64, macOS x64/arm64, Linux x64/arm64 (glibc) and x64 (musl).
+nookdb is an embedded database for Electron and Tauri apps (and plain Node
+scripts). One process owns one database file. Each window gets a typed proxy
+with the same API. There is no SQL and there are no ipcMain handlers to write.
+Packages: nookdb, @nookdb/electron (or @nookdb/tauri with the Rust crate
+tauri-plugin-nookdb), and one optional UI helper: @nookdb/react, @nookdb/vue,
+@nookdb/svelte or @nookdb/solid. Tools: @nookdb/cli, @nookdb/studio, @nookdb/mcp.
+Version 2.x. Needs Node 22+ and Electron 28+ (or Tauri 2). Prebuilt binaries for
+Windows x64/arm64, macOS x64/arm64, Linux x64/arm64 (glibc) and x64 (musl).
 Docs: https://nookdb.pages.dev   Source: https://github.com/nookwright/nookdb
 
 ## Install
@@ -595,7 +596,7 @@ npm i nookdb @nookdb/electron @nookdb/react
 (swap @nookdb/react for @nookdb/vue, @nookdb/svelte or @nookdb/solid, or leave
 it out if the app uses no UI framework)
 
-## Setup: four files
+## Setup (Electron): four files
 
 // src/schema.ts  (imported by BOTH the main process and the renderer)
 // 'nookdb/schema' has no Node code, so it is safe to bundle into a window.
@@ -642,6 +643,14 @@ const db = await connectNook({ schema });
 // Type for passing db around: RemoteDatabase&lt;typeof schema&gt;,
 // imported from '@nookdb/electron/renderer'.
 
+## Setup (Tauri 2)
+// src-tauri: register the plugin, grant "nookdb:default" in the capability
+tauri::Builder::default().plugin(tauri_plugin_nookdb::Builder::new().path("app.db").build())
+// webview
+import { connectNook } from '@nookdb/tauri';
+const db = await connectNook({ schema });   // same API as below
+Not available through Tauri: file attachments and encryption at rest.
+
 ## Rules that are easy to get wrong
 - Only the main process opens the file, with openHost(). Never call open() from
   'nookdb' in a renderer. Renderers call connectNook().
@@ -649,7 +658,8 @@ const db = await connectNook({ schema });
   The bridge already does it.
 - openHost() refuses every renderer call (NookForbiddenError) unless it gets an
   authorizer. Use allowCollections([...]) for the collections windows may use,
-  or a custom Authorizer to decide per window and per operation.
+  or a custom Authorizer ({ authorize(sender, op) =&gt; boolean }) to decide per
+  window and per operation.
 - Connect windows with host.attach(win). Do not hand-roll MessageChannelMain
   code; attach also reconnects after a reload and cleans up when the window closes.
 - Main and every window must import the same schema. A mismatch throws
@@ -673,16 +683,25 @@ const db = await connectNook({ schema });
 - insert() rejects a document whose id already exists (NookConflictError) and
   any field the schema does not declare. Use upsert() to insert or replace.
 - An unknown filter or update operator rejects with NookInvalidArgError.
+- Collection names must not clash with database members: close, transaction,
+  backup, restore, rekey, migrate*, listCollectionNames, changes, changeLog,
+  undo, redo, canUndo, canRedo, onUndoChange, clearUndo, disconnect.
 
 ## API. Every collection in the schema becomes db.&lt;name&gt;
 insert(doc)                -&gt; Promise&lt;void&gt;       id and defaults are filled in
+insertMany(docs)           -&gt; Promise&lt;string[]&gt;   one transaction, all or nothing
 upsert(doc)                -&gt; Promise&lt;'inserted' | 'replaced'&gt;  replaces the whole doc
 find(filter?, options?)    -&gt; Promise&lt;Doc[]&gt;
 findOne(filter?, options?) -&gt; Promise&lt;Doc | null&gt;
-count(filter?, options?)   -&gt; Promise&lt;number&gt;
+count(filter?)             -&gt; Promise&lt;number&gt;
 update(filter, ops)        -&gt; Promise&lt;number&gt;     atomic over every match
 delete(filter?)            -&gt; Promise&lt;number&gt;     removes every match
+aggregate(spec)            -&gt; Promise&lt;Row[]&gt;      { filter?, groupBy?, count?, sum?, avg?, min?, max?, sort?, limit? }
+search(query, options?)    -&gt; Promise&lt;{ doc, score }[]&gt;  needs .searchable() fields
 live(filter?, options?)    -&gt; LiveQuery&lt;Doc&gt;      a find() that stays current
+liveOne(idOrFilter)        -&gt; LiveQuery&lt;Doc, Doc | null&gt;
+liveCount(filter?)         -&gt; LiveQuery&lt;Doc, number&gt;
+liveAggregate(spec)  liveSearch(query, options?)  live versions of the above
 explain(filter?, options?) -&gt; Promise&lt;QueryPlan&gt;  { index, kind, examined, returned, ... }
                               not available from a renderer
 
@@ -693,40 +712,72 @@ filter:  { field: value }, several fields mean AND. Per-field operators:
 update:  a plain object is a patch ($set). Operators: $set $unset (optional
          fields) $inc (numbers) $push (one item or { $each: [...] }) $pull.
          Do not mix operators and plain fields. No dotted paths.
-options: { sort: { field: 'asc' | 'desc' }, limit: number, offset: number }
+options: { sort: { field: 'asc' | 'desc' }, limit, offset, include: ['author'] }
+search:  'local first' (AND), 'nook*' (prefix), '"exact phrase"', '-exclude'.
+         Ignores case and accents (Turkish İ/ı included). No stemming, no OR.
 LiveQuery: .subscribe(fn) returns an unsubscribe function, .value is the current
          snapshot, .ready() resolves after the first one, .dispose() ends it,
-         and it works with for await.
-React:   const rows = useLive(() =&gt; db.todos.live(filter, options), [deps]);  // always an array
+         and it works with for await. It emits only when its result changes.
+React:   const rows = useLive(() =&gt; db.todos.live(filter, options), [deps]);
 Vue:     const { data, error, ready } = useLive(() =&gt; db.todos.live(filter));  // refs
 Svelte:  const rows = liveStore(() =&gt; db.todos.live(filter));  // read $rows
 Solid:   const [rows, { error, ready }] = createLive(() =&gt; db.todos.live(filter));
+useLive / liveStore / createLive also take liveOne, liveCount, liveAggregate and
+liveSearch queries and type the value to match.
 
-## Transactions and migrations (main process via open() or openHost())
-db.transaction(async (tx) =&gt; { ... }) groups writes in a Node script that called
-open(). It is not available from a renderer.
+## Transactions (main process, renderer and Tauri webview)
+await db.transaction(async (tx) =&gt; {
+  await tx.todos.update({ id }, { done: true });
+  await tx.todos.insert({ title: 'Next' });
+}); // commits when the callback resolves, rolls back if it throws
+tx.&lt;collection&gt; has insert, insertMany, upsert, find, findOne, count, aggregate,
+search, update, delete. Reads see the transaction's own writes.
+
+## Migrations
 open(path, { schema, migrations }) and openHost(path, { schema, authorizer,
 migrations }) run pending migrations in version order before resolving:
 migrations: [{ version: 1, name: 'seed', up: async (tx) =&gt; { await tx.todos.insert({ title: 'Hi' }); } }]
 Each runs once, in its own transaction; a failure rejects with NookMigrationError.
 
+## Change log, undo and redo (opt in where the database is opened)
+open/openHost(path, { schema, changeLog: true, undo: true })
+for await (const entry of db.changes({ since })) { ... }  // { seq, collection, op, id, before, after }
+await db.undo(); await db.redo(); db.canUndo; db.canRedo
+React/Vue: const { undo, redo, canUndo, canRedo } = useUndo(db);
+db.transaction(cb, { undoable: false }) keeps a write (e.g. a server pull) out of undo.
+The change log is a base for your own sync code; nookdb ships no sync service.
+
+## Encryption at rest
+open/openHost(path, { schema, encryption: { key } })   // key: 32-byte Buffer
+Keep the key outside the database (Electron safeStorage). Indexed encrypted
+fields serve equality only unless marked .plaintext(); a .searchable() field on
+an encrypted database must be .plaintext(). Wrong key: NookEncryptionError.
+
 ## Schema builders
-s.id()  s.string() [.email() .min(n) .max(n) .regex(re)]
+s.id()  s.string() [.email() .min(n) .max(n) .regex(re) .searchable()]
 s.number() [.int() .min(n) .max(n)]  s.boolean()  s.date()
 s.enum(['a', 'b'] as const)  s.array(item)
+s.ref('users', { onDelete: 'restrict' | 'cascade' | 'setNull' })   a link
+s.attachment() [.maxSize(bytes) .accept(['image/*'])]  must be .optional()/.nullable()
+s.from(zodOrValibotObjectSchema)   derive a collection
 Any field: .optional() .nullable() .default(value | () =&gt; value)
 Collection: .index('field') .uniqueIndex('field')
             .index(['a', 'b']) .uniqueIndex(['a', 'b'])   composite
-Indexes serve equality, $in, ranges, $startsWith and sort + limit. open() builds
-or drops indexes to match the schema.
+            .timestamps()   adds createdAt / updatedAt, filled in by the core
+Indexes need required, non-null fields. They serve equality, $in, ranges,
+$startsWith and sort + limit. open() builds or drops indexes to match the schema.
+Read linked docs: db.posts.find({}, { include: ['author'] })  (authorId -&gt; author)
+Files: db.notes.putAttachment(id, 'photo', data), getAttachment(id, 'photo').
 Document type: type Todo = (typeof schema)['todos']['$type'];
 
 ## Errors
 All extend NookError, imported from 'nookdb' or 'nookdb/schema'. The common ones:
 NookSchemaError (a value does not fit the schema), NookConflictError (duplicate
-id or unique value), NookInvalidArgError (bad filter or update), NookForbiddenError
-and NookTimeoutError (renderer, from '@nookdb/electron/renderer'),
-NookMigrationError. Branch with instanceof, not on message text.
+id or unique value), NookInvalidArgError (bad filter or update),
+NookReferenceError (s.ref points nowhere, or a restricted delete),
+NookMigrationError, NookEncryptionError, NookForbiddenError and NookTimeoutError
+(renderer, from '@nookdb/electron/renderer'). Branch with instanceof, not on
+message text.
 
 ## Command line (app closed)
 npx @nookdb/cli backup ./app.db ./snapshot.nbkp
@@ -734,23 +785,34 @@ npx @nookdb/cli restore ./snapshot.nbkp ./app.db --allow-overwrite
 npx @nookdb/cli inspect ./app.db
 npx @nookdb/cli export ./app.db --collection todos --out todos.csv     (json, jsonl, csv)
 npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/schema.js
+npx @nookdb/cli studio ./app.db --schema ./dist/schema.js   browse the data in a browser
 npx @nookdb/mcp ./app.db      read-only MCP server; --write needs --schema
+Encrypted files: add --key-file &lt;path&gt; or set NOOKDB_KEY.
 
 ## What nookdb does not do. Do not generate these
-- No SQL, joins, groupBy or aggregations. No $not or $regex in filters.
-- No s.object() and no s.ref(). No dotted paths into fields.
-- db.transaction() and explain() are not available from a renderer.
-- No sync between computers. No browser, web or React Native support.
+- No SQL and no general joins (use s.ref + include). No $not, $nor or $regex.
+- No s.object() and no nested fields. No dotted paths into fields.
+- explain(), backup(), restore() and migrate*() are not available from a renderer.
+- No built-in sync between computers. No browser, web or React Native support.
 
 ## Docs
 - Quick start: https://nookdb.pages.dev/quick-start/
+- Upgrading from 1.x: https://nookdb.pages.dev/guides/upgrading-to-2/
 - Schema DSL: https://nookdb.pages.dev/guides/schema-dsl/
 - Queries: https://nookdb.pages.dev/guides/queries/
 - Reactive live(): https://nookdb.pages.dev/guides/reactive-live/
 - Vue / Svelte / Solid: https://nookdb.pages.dev/guides/vue/  /guides/svelte/  /guides/solid/
 - Migrations: https://nookdb.pages.dev/guides/migrations/
 - Electron bridge: https://nookdb.pages.dev/guides/electron-bridge/
+- Tauri: https://nookdb.pages.dev/guides/tauri/
+- Relations: https://nookdb.pages.dev/guides/relations/
+- Aggregations: https://nookdb.pages.dev/guides/aggregations/
+- Full-text search: https://nookdb.pages.dev/guides/full-text-search/
+- Change log and undo: https://nookdb.pages.dev/guides/change-log-undo/
+- Attachments: https://nookdb.pages.dev/guides/attachments/
+- Encryption at rest: https://nookdb.pages.dev/guides/encryption/
 - CLI: https://nookdb.pages.dev/guides/cli/
+- Studio: https://nookdb.pages.dev/guides/studio/
 - MCP server: https://nookdb.pages.dev/guides/mcp/
 - Backup / restore: https://nookdb.pages.dev/guides/backup-restore/
 - API reference: https://nookdb.pages.dev/reference/api/
@@ -781,6 +843,13 @@ npx @nookdb/mcp ./app.db      read-only MCP server; --write needs --schema
         <div><b>Kaydı sil</b><small>Eşleşen bütün kayıtları siler ve kaç tane sildiğini döndürür.</small></div>
         <figure class="code bare"><pre><code>await db.todos.delete({ id });</code></pre></figure>
       </li>
+      <li>
+        <div><b>Birkaç değişikliği birlikte yap</b><small>İçindekilerin ya hepsi olur ya hiçbiri. Pencereden de çalışır.</small></div>
+        <figure class="code bare"><pre><code>await db.transaction(async (tx) =&gt; {
+  await tx.todos.update({ id }, { done: true });
+  await tx.todos.insert({ title: 'Sonraki adım' });
+});</code></pre></figure>
+      </li>
     </ul>
 
     <h3 class="sheet-group">Okuma</h3>
@@ -795,10 +864,8 @@ npx @nookdb/mcp ./app.db      read-only MCP server; --write needs --schema
       </li>
     </ul>
 
-    <p class="caveat"><b>Pencerelerde henüz yok:</b> <code>db.transaction()</code>. Bir pencere, farklı yazma işlemlerini ya hep birlikte başarılı ya hep birlikte başarısız olacak şekilde gruplayamaz; her <code>insert</code>, <code>update</code>, <code>upsert</code> ya da <code>delete</code> ayrı ayrı kaydedilir.</p>
-
     <details class="sheet-all">
-      <summary>Gerisini göster<span>sayaçlar ve listeler, ekle ya da yerine koy, tek kayıt, sıralama ve sayfalama, karşılaştırma ve "ya o ya bu", Vue, Svelte ve Solid, hatalar, migration'lar, yedekleme ve dışa aktarma, alan tipleri</span></summary>
+      <summary>Gerisini göster<span>sayaçlar ve listeler, ekle ya da yerine koy, tek kayıt, sıralama ve sayfalama, karşılaştırma ve "ya o ya bu", bağlantılar, toplamlar ve arama, canlı sayılar, geri alma, Vue, Svelte ve Solid, hatalar, migration'lar, şifreleme, yedekleme ve dışa aktarma, alan tipleri</span></summary>
 
     <h3 class="sheet-group">Diğer güncelleme yöntemleri</h3>
     <ul class="rows">
@@ -848,6 +915,25 @@ const recent = await db.todos.find({ createdAt: { $gte: lastWeek.toISOString() }
       </li>
     </ul>
 
+    <h3 class="sheet-group">Bağlantılar, toplamlar ve arama</h3>
+    <ul class="rows">
+      <li>
+        <div><b>Bağlı kayıtları birlikte oku</b><small>Örnek, <code>authorId: s.ref('users')</code> alanı bir kullanıcıyı gösteren <code>posts</code> koleksiyonu. <code>include</code> her gönderiye yazarını ekler. Gönderilerin gösterdiği bir kullanıcıyı silmek reddedilir; istersen silme işlemini zincirleme yaptırabilir ya da bağlantıyı boşaltabilirsin.</small></div>
+        <figure class="code bare"><pre><code>const posts = await db.posts.find({}, { include: ['author'] });
+// posts[0].author.name</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Gruplara göre say ve topla</b><small>Örnek, bir <code>orders</code> koleksiyonu. Hesap veritabanının içinde yapılır, geriye yalnızca toplamlar döner. Diğerleri: <code>avg</code>, <code>min</code> ve <code>max</code>; kendini güncel tutan bir grafik için de <code>liveAggregate</code>.</small></div>
+        <figure class="code bare"><pre><code>const byStatus = await db.orders.aggregate({ groupBy: 'status', count: true, sum: 'total' });
+// [{ status: 'paid', count: 12, sum: { total: 1234.5 } }, …]</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Metinde ara</b><small>Alanları <code>.searchable()</code> ile işaretle. En iyi eşleşmeler önce gelir; büyük-küçük harf ve aksan önemsenmez, yani <code>istanbul</code> araması "İstanbul'da"yı da bulur. Ayrıca <code>"tam ifade"</code>, <code>önek*</code> ve <code>-hariç</code>.</small></div>
+        <figure class="code bare"><pre><code>const hits = await db.notes.search('istanbul');
+// [{ doc, score }, …]</code></pre></figure>
+      </li>
+    </ul>
+
     <h3 class="sheet-group">Güncel kalmak</h3>
     <ul class="rows">
       <li>
@@ -862,6 +948,16 @@ const recent = await db.todos.find({ createdAt: { $gte: lastWeek.toISOString() }
         <figure class="code bare"><pre><code>const { data: todos } = useLive(() =&gt; db.todos.live());   // Vue
 const todos = liveStore(() =&gt; db.todos.live());           // Svelte: $todos
 const [todos] = createLive(() =&gt; db.todos.live());        // Solid</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Canlı bir sayı ya da tek kayıt</b><small>Sayım veritabanının içinde yapılır, pencereye kayıt gönderilmez. Yalnızca değer değişince yeniden çizilir.</small></div>
+        <figure class="code bare"><pre><code>const left = useLive(() =&gt; db.todos.liveCount({ done: false }), [db]);
+const todo = useLive(() =&gt; db.todos.liveOne(id), [db, id]); // kayıt silinince null</code></pre></figure>
+      </li>
+      <li>
+        <div><b>Geri al ve yinele</b><small>Veritabanını açtığın yerde <code>undo: true</code> ile açılır. Her kayıt ya da transaction bir adımdır. <code>useUndo</code>, <code>@nookdb/react</code> ve <code>@nookdb/vue</code> paketlerinde.</small></div>
+        <figure class="code bare"><pre><code>const { undo, redo, canUndo, canRedo } = useUndo(db);
+// &lt;button disabled={!canUndo} onClick={undo}&gt;Geri al&lt;/button&gt;</code></pre></figure>
       </li>
     </ul>
 
@@ -890,6 +986,14 @@ try {
 });</code></pre></figure>
       </li>
       <li>
+        <div><b>Dosyayı şifrele</b><small><code>key</code>, veritabanının dışında sakladığın 32 baytlık anahtar; örneğin Electron'un <code>safeStorage</code>'ı ile mühürlenmiş. Pencereler onu hiç görmez. Yanlış anahtar, dosya açılırken reddedilir.</small></div>
+        <figure class="code bare"><pre><code>const host = await openHost(file, {
+  schema,
+  authorizer: allowCollections(['todos']),
+  encryption: { key },
+});</code></pre></figure>
+      </li>
+      <li>
         <div><b>Yedekle ve geri yükle</b><small>Uygulama kapalıyken terminalden yapılır. Dosya aynı anda yalnızca bir yerde açık olabilir.</small></div>
         <figure class="code bare" data-lang="sh"><pre><code>npx @nookdb/cli backup ./app.db ./snapshot.nbkp
 npx @nookdb/cli restore ./snapshot.nbkp ./app.db --allow-overwrite</code></pre></figure>
@@ -900,8 +1004,9 @@ npx @nookdb/cli restore ./snapshot.nbkp ./app.db --allow-overwrite</code></pre><
 npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/schema.js</code></pre></figure>
       </li>
       <li>
-        <div><b>Veritabanı dosyasının içine bak</b><small>Koleksiyonları, her birindeki kayıt sayısını ve indeksleri listeler.</small></div>
-        <figure class="code bare" data-lang="sh"><pre><code>npx @nookdb/cli inspect ./app.db</code></pre></figure>
+        <div><b>Veritabanı dosyasının içine bak</b><small>Dosya boyutunu, çalışmış migration'ları ve her koleksiyondaki kayıt sayısını yazdırır. Daha yakından bakmak için <code>studio</code> dosyayı tarayıcında açar: kayıtları gez, filtrele, her sorgunun nasıl çalıştığını gör.</small></div>
+        <figure class="code bare" data-lang="sh"><pre><code>npx @nookdb/cli inspect ./app.db
+npx @nookdb/cli studio ./app.db --schema ./dist/schema.js</code></pre></figure>
       </li>
       <li>
         <div><b>Dosyayı bir asistana okut</b><small>Masaüstü asistanları ve kod editörleri için bir MCP sunucusu. <code>--write</code> vermediğin sürece yalnızca okur. Bu da uygulama kapalıyken çalışır.</small></div>
@@ -918,10 +1023,14 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
       <div><dt>s.date()</dt><dd>Tarih ve saat; <code>2026-05-30T10:00:00.000Z</code> gibi metin olarak saklanır. <code>date.toISOString()</code> kaydet, okuduğunu <code>new Date(…)</code> ile çevir.</dd></div>
       <div><dt>s.enum([…])</dt><dd><code>['admin', 'user']</code> gibi sabit bir listeden tek bir değer.</dd></div>
       <div><dt>s.array(…)</dt><dd>Aynı tipte değerlerden oluşan liste, örneğin <code>s.array(s.string())</code>.</dd></div>
+      <div><dt>s.ref('users')</dt><dd>Başka bir koleksiyondaki bir kaydın id'si. Her kayıtta kontrol edilir; <code>include</code> ile birlikte okunur.</dd></div>
+      <div><dt>s.attachment()</dt><dd>Fotoğraf gibi bir dosya. <code>putAttachment</code> ile kaydet, <code>getAttachment</code> ile oku.</dd></div>
+      <div><dt>.searchable()</dt><dd>Metin alanında: <code>search</code>'ün içindeki kelimeleri bulabilmesini sağlar.</dd></div>
       <div><dt>.default(…)</dt><dd>Değer verilmediğinde kullanılacak varsayılan. Her alanda kullanılabilir.</dd></div>
       <div><dt>.optional()</dt><dd>Alan hiç verilmeyebilir. <code>.nullable()</code> ise <code>null</code> değerine izin verir.</dd></div>
       <div><dt>.index('field')</dt><dd>Koleksiyon üzerinde: o alana göre filtrelemeyi ve sıralamayı hızlandırır. <code>.index(['a', 'b'])</code> iki alanı birlikte indeksler.</dd></div>
       <div><dt>.uniqueIndex('field')</dt><dd>Aynısı, ayrıca iki kayıt aynı değere sahip olamaz.</dd></div>
+      <div><dt>.timestamps()</dt><dd>Koleksiyon üzerinde: otomatik doldurulan <code>createdAt</code> ve <code>updatedAt</code> alanlarını ekler.</dd></div>
     </dl>
     </details>
     <p class="more">Tüm seçenekleriyle eksiksiz başvuru <a href="/quick-start/">belgelerde</a> (İngilizce).</p>
@@ -960,7 +1069,7 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
       <article class="yes">
         <h3>Doğru seçim, eğer…</h3>
         <ul>
-          <li><b>Electron uygulaması geliştiriyorsan</b> ve veriler kullanıcının bilgisayarında kalıyorsa.</li>
+          <li><b>Electron ya da Tauri uygulaması geliştiriyorsan</b> ve veriler kullanıcının bilgisayarında kalıyorsa.</li>
           <li><b>Uygulama ölçeğinde veri tutuyorsan:</b> ayarlar, listeler, notlar, taslaklar, geçmiş, ekranlarının arkasındaki durum.</li>
           <li><b>Birden fazla pencere varsa</b> (ya da olacaksa) ve hepsi aynı veriyi göstermeliyse.</li>
           <li><b>SQL ya da mesajlaşma kodu yazmak istemiyorsan</b> ve verini tanıyan otomatik tamamlamayı seviyorsan.</li>
@@ -969,11 +1078,10 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
       <article class="no">
         <h3>Başka bir şey seç, eğer…</h3>
         <ul>
-          <li><b>SQL gerekiyorsa:</b> join, <code>GROUP BY</code>, raporlar. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>
-          <li><b>Uygulaman Electron değil de</b> bir web sitesi ya da PWA ise. <a href="https://dexie.org/">Dexie</a> kullan.</li>
-          <li><b>Veriler cihazlar arasında</b> ya da bir sunucuyla eşitlenmeliyse. <a href="https://rxdb.info/">RxDB</a> kullan.</li>
+          <li><b>SQL gerekiyorsa:</b> istediğin alanlar arasında join, anlık raporlar, iç içe veri. nookdb'de bağlantılar ve toplamlar var, bir sorgu dili yok. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>
+          <li><b>Uygulaman masaüstü uygulaması değil de</b> bir web sitesi ya da PWA ise. <a href="https://dexie.org/">Dexie</a> kullan.</li>
+          <li><b>Veriler hazır bir çözümle cihazlar arasında</b> ya da bir sunucuyla eşitlenmeliyse. <a href="https://rxdb.info/">RxDB</a> kullan.</li>
           <li><b>Çok büyük koleksiyonları sürekli sayıyorsan.</b> Yukarıdaki hız bölümüne göz at.</li>
-          <li><b>Pencerelerin yazma işlemlerini gruplaması gerekiyorsa,</b> yani hepsi birlikte ya başarılı ya başarısız olmalıysa. <code>db.transaction()</code> pencereden henüz çağrılamıyor.</li>
         </ul>
       </article>
     </div>
@@ -994,7 +1102,7 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
       </details>
       <details>
         <summary>Kim geliştiriyor, ne kadar kararlı?</summary>
-        <div><p>Tek bir geliştirici var ve 1.0 Mayıs 2026'da çıktı, yani proje henüz genç. API semver'e uyuyor: 2.x boyunca kullandığın hiçbir şey bozulmaz. Bütün düzeltmeler ve değişiklikler <a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">sürüm notlarında</a>.</p></div>
+        <div><p>Tek bir geliştirici var ve 1.0 Mayıs 2026'da çıktı, yani proje henüz genç. API semver'e uyuyor: 2.x boyunca kullandığın hiçbir şey bozulmaz. 1.x'ten gelen kırıcı değişiklikler ve her biri için ne yapman gerektiği <a href="/guides/upgrading-to-2/">yükseltme rehberinde</a> (İngilizce). Bütün düzeltmeler ve değişiklikler <a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">sürüm notlarında</a>.</p></div>
       </details>
       <details>
         <summary>Sunucu ya da hesap gerekiyor mu?</summary>
@@ -1010,11 +1118,23 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
       </details>
       <details>
         <summary>Bilgisayarlar arasında eşitleme yapıyor mu?</summary>
-        <div><p>Hayır. Buradaki "canlı", aynı bilgisayardaki bir uygulamanın bütün pencerelerinin güncel kalması demek. Bulut eşitlemesi bilerek yok: nookdb tek bir makinede çalışır.</p></div>
+        <div><p>Kendiliğinden yapmıyor. Buradaki "canlı", aynı bilgisayardaki bir uygulamanın bütün pencerelerinin güncel kalması demek; nookdb bir eşitleme servisiyle gelmiyor. Ama kendi eşitlemen için zemini hazırlıyor: değişiklik günlüğünü (change log) açarsan <code>db.changes()</code> her değişikliği sırayla, boşluk bırakmadan ve kaldığın yerden verir; sen de bunları sunucuna gönderirsin. Sunucudan geri çektiğin yazma işlemlerini geri alma geçmişinin dışında tutabilirsin. <a href="/guides/change-log-undo/">Change log rehberinde</a> (İngilizce) çalışan bir örnek var.</p></div>
       </details>
       <details>
         <summary>Normal bir web sitesinde, Next.js'te ya da React Native'de kullanabilir miyim?</summary>
-        <div><p>Hayır. Node gerekiyor; Electron'da Node var, tarayıcı sekmesinde yok. Düz Node betiklerinde de çalışır, orada doğrudan <code>open()</code> çağırırsın.</p></div>
+        <div><p>Hayır. Sayfanın yanında yerel bir parça gerekiyor: Electron'da Node, Tauri'de uygulamanın Rust tarafı. Tarayıcı sekmesinde ikisi de yok. Düz Node betiklerinde de çalışır, orada doğrudan <code>open()</code> çağırırsın.</p></div>
+      </details>
+      <details>
+        <summary>Tauri ile çalışıyor mu?</summary>
+        <div><p>Evet, Tauri 2 ile. Rust tarafına <code>tauri-plugin-nookdb</code> crate'ini, sayfana da <code>@nookdb/tauri</code> paketini eklersin; aynı <code>db.todos.find</code>, <code>live()</code>, transaction'lar, migration'lar ve geri alma elinin altında olur. Her pencerenin neye dokunabileceğine Tauri izinleri karar verir. Dosya ekleri ve şifreleme Tauri üzerinden kullanılamıyor. Kurulum <a href="/guides/tauri/">Tauri rehberinde</a> (İngilizce).</p></div>
+      </details>
+      <details>
+        <summary>Verileri şifreleyebilir miyim?</summary>
+        <div><p>Evet. Veritabanını 32 baytlık bir anahtarla açarsan her kayıt diske ulaşmadan AES-256-GCM ile şifrelenir; change log, dosyalar ve yedekler de öyle. Anahtar sende kalır, örneğin Electron'un <code>safeStorage</code>'ı ile mühürlenmiş olarak; yanlış anahtar dosya açılırken reddedilir. Bazı şeyler yine görünür: koleksiyon adları, kayıtların sayısı ve boyutu, bir de <code>.plaintext()</code> ile işaretlediğin alanların indeks ve arama girdileri. Neyin gizlenip neyin gizlenmediği <a href="/guides/encryption/">şifreleme rehberinde</a> (İngilizce) tek tek yazıyor.</p></div>
+      </details>
+      <details>
+        <summary>Arama Türkçede ve başka dillerde çalışıyor mu?</summary>
+        <div><p>Evet. Arama büyük-küçük harfe ve aksanlara bakmaz, noktalı ve noktasız I'yı da bir tutar: <code>istanbul</code>, <code>İSTANBUL</code> ve <code>ıstanbul</code> birbirini bulur, <code>istanbul</code> araması <code>İstanbul'da</code> geçen kaydı da bulur. Kelimeler Unicode kurallarına göre ayrıldığı için Çince ve Japonca metinlerde de arama yapılabilir. Kök bulma (stemming) yok: <code>kitap</code> araması <code>kitaplar</code>'ı bulmaz ama <code>kitap*</code> ikisini de bulur.</p></div>
       </details>
       <details>
         <summary>Uygulama tam kayıt sırasında çökerse ne olur?</summary>
@@ -1034,7 +1154,7 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
       </details>
       <details>
         <summary>Verileri nasıl yedeklerim?</summary>
-        <div><p>Komut satırı aracıyla: <code>npx @nookdb/cli backup ./app.db ./snapshot.nbkp</code>. Önce uygulamayı kapat, çünkü dosya aynı anda yalnızca bir yerde açık olabilir. Yedek, mevcut bir dosyanın yerine geçmeden önce eksiksiz yazılır ve nookdb'nin sonraki sürümleriyle de geri yüklenebilir.</p></div>
+        <div><p>Komut satırı aracıyla: <code>npx @nookdb/cli backup ./app.db ./snapshot.nbkp</code>. Önce uygulamayı kapat, çünkü dosya aynı anda yalnızca bir yerde açık olabilir. Yedek, mevcut bir dosyanın yerine geçmeden önce eksiksiz yazılır ve nookdb'nin sonraki sürümleriyle de geri yüklenebilir. Şifreli bir veritabanının yedeği de şifreli kalır.</p></div>
       </details>
       <details>
         <summary>Hangi işletim sistemlerinde çalışır?</summary>
@@ -1042,7 +1162,7 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
       </details>
       <details>
         <summary>1.x kullanıyorum. Neyi değiştirmem gerekiyor?</summary>
-        <div><p>Çoğunlukla yukarıdaki kurulum satırlarını. Artık bir <code>authorizer</code> verene kadar pencerelerin istekleri reddediliyor, preload <code>exposeNookBridge</code>'e <code>ipcRenderer</code> veriyor ve elle yazılan port kodunun yerini <code>host.attach(win)</code> alıyor. Var olan bir id'yi eklemek artık kaydın yerine geçmiyor, hata veriyor; tarih alanlarının tipi de metin. İlk açılışta indeksler bir kez yeniden oluşturulur. Bütün değişiklikler <a href="https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md">sürüm notlarında</a>.</p></div>
+        <div><p>Çoğunlukla yukarıdaki kurulum satırlarını. Artık bir <code>authorizer</code> verene kadar pencerelerin istekleri reddediliyor, preload <code>exposeNookBridge</code>'e <code>ipcRenderer</code> veriyor ve elle yazılan port kodunun yerini <code>host.attach(win)</code> alıyor. Var olan bir id'yi eklemek artık kaydın yerine geçmiyor, hata veriyor (bunun için <code>upsert</code> var); tarih alanlarının tipi de metin. Node 22 gerekiyor. İlk açılışta indeksler bir kez yeniden oluşturulur, eski yedeklerin de geri yüklenmeye devam eder. <a href="/guides/upgrading-to-2/">Yükseltme rehberi</a> (İngilizce) her değişikliği önceki ve sonraki koduyla anlatıyor.</p></div>
       </details>
       <details>
         <summary>Ticari uygulamalarda ücretsiz mi?</summary>
@@ -1061,7 +1181,7 @@ npx @nookdb/cli import ./app.db todos.csv --collection todos --schema ./dist/sch
     <div>
       <h3>Sürümler</h3>
       <ul class="rev">
-        <li><b>2.0.0</b><span>yarıda kalmayan güncellemeler ve <code>upsert</code>, migration'lar, indeksi kullanan daha zengin sorgular, varsayılan olarak her şeyi reddeden köprü, Vue, Svelte ve Solid, bir MCP sunucusu.</span></li>
+        <li><b>2.0.0</b><span>ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak her şeyi reddeden köprü, yarıda kalmayan güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span></li>
         <li><b>1.1.0</b><span>30 Mayıs 2026 · tüm okumalarda ve <code>live</code>'da sıralama, limit ve sayfalama.</span></li>
         <li><b>1.0.1</b><span>25 Mayıs 2026 · npm'den kurulamayan paketler düzeltildi.</span></li>
         <li><b>1.0.0</b><span>25 Mayıs 2026 · ilk kararlı sürüm.</span></li>

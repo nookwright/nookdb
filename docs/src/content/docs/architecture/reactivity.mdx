@@ -1,0 +1,69 @@
+---
+title: Live queries, change log and undo
+description: How a commit reaches every live query, the change stream and the undo history.
+---
+
+Three features react to commits: live queries (`live`, `liveOne`, `liveCount`, `liveAggregate`, `liveSearch`), the change log with its `db.changes()` stream, and undo / redo. All three hang off the same place in the core: the single commit path every write goes through.
+
+## The commit path
+
+```text
+write call / transaction / migration / undo step
+        │
+        ▼
+one redb write transaction
+  ├─ documents, indexes, search postings, attachment counts
+  ├─ change log entries (when changeLog is on)        ← same transaction
+  └─ commit (durable)
+        │
+        ▼  only on a successful commit
+undo history                      (pushes one step, when undo is on)
+notifier ──► live engine          (marks matching live queries dirty)
+         └─► commit watchers      (wake db.changes() streams, Electron and Tauri hosts)
+```
+
+A rolled-back or failed write pushes no undo step and notifies nobody. The notifier is a small observer list in `notify.rs`; the live engine is one observer among others.
+
+## Live queries
+
+When you call `live()`, the core registers a subscription with the filter, the options, the collection and its **kind**:
+
+| Kind | Method | Value |
+| --- | --- | --- |
+| `list` | `live(filter, options)` | The matching documents, after sort, offset and limit. |
+| `one` | `liveOne(idOrFilter, options)` | The first match, or `null`. |
+| `count` | `liveCount(filter)` | The number of matches, counted in the core. |
+| `aggregate` | `liveAggregate(spec)` | The aggregation rows. |
+| `search` | `liveSearch(query, options)` | The search hits, best first. |
+
+The live engine runs on one worker thread. On every commit it only marks the subscriptions whose collection the commit touched (or whose `include` reads a touched collection) as dirty, and wakes the worker; the committing thread returns at once. The worker drains the dirty set, recomputes each query through the same query code as `find`, `count`, `aggregate` or `search`, reading the latest committed snapshot, and compares the result with the last one it delivered. **It emits only when the result changed.** A write outside a `limit`ed window, or one that changes nothing a query returns, sends nothing. A search emits when the documents or their order change, not when only scores move.
+
+Because the dirty set is drained before recomputing, several commits in a row collapse into one recompute: subscribers see the latest state, not every intermediate one. A `count` never ships documents to JavaScript, and reads none when an index or the id answers the filter.
+
+On the JavaScript side a `LiveQuery` holds the latest value, with a placeholder (`[]`, `null` or `0`) until the first snapshot; `ready()` resolves when that arrives. Registration listens before the first snapshot is taken, so a commit that lands in between is not missed. The framework helpers (`useLive`, `liveStore`, `createLive`) only subscribe to a `LiveQuery` and dispose it when the component goes away.
+
+Across processes nothing changes in the core: the Electron host (or the Tauri plugin) registers the live query on behalf of the window and forwards each emission over the window's port (or a Tauri channel) as it is. The window applies emissions in order, holding any that arrive before the first snapshot.
+
+## Change log
+
+With `open(path, { schema, changeLog: true })` every commit that changes documents appends one entry per changed document to the `change_log` table, **in the same write transaction as the change**, so the log can never disagree with the data, even after a crash:
+
+```ts
+{ seq, tx, at, collection, op, id, before, after }
+```
+
+- `seq` comes from a persisted counter: strictly increasing, never reused, even after trimming. `tx` is the `seq` of the first entry of the commit, so entries with the same `tx` were committed together.
+- `before` and `after` are the net change the commit made to the document, so a document inserted and updated in one transaction is one entry.
+- `changeLog: { maxEntries, maxAge }` trims the oldest entries; each commit trims a bounded amount, so writes never stall on a big trim.
+- A commit made while the log was off marks it stale; the next time it is enabled, the old entries are dropped, so a reader with an old cursor gets `NookChangeLogTrimmedError` instead of silently missing changes.
+- `restore` appends one `reset` entry per collection it replaced.
+
+`db.changes({ since })` reads the retained backlog page by page from `since`, then waits on the commit watcher and reads again after each commit, so it yields every entry once, with no gap between the backlog and live entries. It is the building block for your own sync: push entries after a cursor to a server, and write pulled changes with `db.transaction(cb, { undoable: false })`. nookdb does not ship a sync protocol or a server. See [Change log and undo](/guides/change-log-undo/).
+
+## Undo and redo
+
+With `undo: true`, every commit that changes an undoable collection pushes one step onto an in-memory stack: the net before and after of every document it changed. One write call, one `insertMany` or one transaction is one step. Migrations are never undoable, and `restore` clears the history.
+
+`db.undo()` writes the step's before-images back through the normal commit path, so live queries update and the change log records it like any other write; `redo()` writes the after-images. Before writing, every document of the step must still be as the step left it. If another write changed one since (for example a server pull written with `{ undoable: false }`), or restoring it would break a unique index, nothing is written and the call rejects with `NookUndoConflictError`. Attachment content an undo or redo could bring back is kept while the step is in the history.
+
+The history belongs to the database handle, so it lives where the database is open: the main process, the Electron utility process, or the Tauri app process. Windows share it, and `useUndo` / `undoStore` / `createUndo` keep `canUndo` and `canRedo` current through `onUndoChange`.

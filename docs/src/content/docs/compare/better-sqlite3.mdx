@@ -1,27 +1,36 @@
 ---
-title: NookDB vs better-sqlite3
-description: A short, honest comparison of NookDB and better-sqlite3.
+title: nookdb vs better-sqlite3
+description: An honest comparison of nookdb and better-sqlite3 for Electron apps.
 ---
+
+better-sqlite3 is the usual choice for a database in an Electron main process: SQLite, with a fast synchronous API. nookdb is benchmarked against it, so this is the comparison we can back with numbers.
 
 ## Pick better-sqlite3 if...
 
-- SQL is the right query language for your workload and you want full expressive power.
-- You have heavy analytical queries — aggregations, joins, window functions — where SQL shines.
-- You prefer a synchronous API and are comfortable managing transactions in raw SQL strings.
+- **SQL is the right tool.** Joins across many tables, window functions, views, CTEs, ad-hoc reports, or a schema you already have in SQL. nookdb has typed filters, aggregations with `groupBy` and one-level relations with `include`, but no query language.
+- **You need the SQLite ecosystem.** The file format is readable by countless tools, extensions exist for almost everything, and FTS5, JSON functions and R-tree are built in.
+- **You want nested data.** SQLite's JSON functions can reach into nested values; nookdb fields are top-level only, with no nested objects or dotted paths.
+- **You want a synchronous API** in the main process, or you already have code built on SQLite.
 
-## Pick NookDB if...
+## Pick nookdb if...
 
-- You want a typed schema DSL instead of writing SQL strings by hand.
-- Live reactive subscriptions (`live()`) are a requirement, not a nice-to-have.
-- You want a multi-process Electron bridge built into the library rather than built by you.
+- **Your windows need the data.** With better-sqlite3 you write an `ipcMain` handler, a preload method and a renderer call for every question a window asks. nookdb's Electron bridge gives each window the same typed API as the main process, with an authorizer that refuses everything until you allow it, and transactions from the window too.
+- **Your UI should stay current on its own.** `live()`, `liveOne()`, `liveCount()`, `liveAggregate()` and `liveSearch()` recompute in the core after each commit and emit only when the result changes. With SQLite you build this yourself.
+- **You want one schema for types, validation and indexes.** The `s.*` schema gives TypeScript types, a validator in the Rust core and the indexes, in one place. Standard Schema support lets you reuse Zod or Valibot schemas.
+- **You want the extras without building them:** a persistent change log and change stream, undo / redo, encryption at rest, file attachments, migrations on open, a CLI, an MCP server and a Studio UI.
+- **You are building with Tauri.** The Tauri plugin runs the same core in the app process; better-sqlite3 needs Node.
 
-## Where they overlap
+## Speed
 
-Both better-sqlite3 and NookDB are embedded native libraries for Node.js — no separate database server, no TCP connection, no network latency. Both compile to a `.node` binary and are designed for Electron's main process. Both support transactions and give you crash-safe durability on modern file systems. If raw performance is the benchmark, both are in the same tier: the overhead is native-to-JS boundary crossing, not query planning.
+Both are native code with no server, and for app-sized data both are fast. The [benchmarks](https://github.com/nookwright/nookdb/tree/main/benchmarks) run the same workloads on both (inserts, lookups by id and index, scans, counts, transactions, aggregations against `GROUP BY`, and full-text search against an FTS5 table), and each is ahead in some cases. Read `benchmarks/results.json` for the latest run, and measure with your own data if one operation dominates your app.
 
-## What's genuinely different
+## What is genuinely different
 
-better-sqlite3 exposes SQLite directly, which means your schema lives in SQL DDL strings and your queries are SQL text. That is a deliberate choice and a good one for teams who want the full power of a relational query engine. NookDB makes the opposite bet: no SQL, no strings, all types. The schema DSL produces TypeScript types at definition time, and the query API (`find`, `findOne`, `insert`, `update`, `delete`) is fully typed from those definitions. The trade-off is that NookDB's query language is intentionally narrower than SQL — but it ships `live()` reactive subscriptions and a multi-process Electron bridge as first-class primitives that you would otherwise have to build yourself on top of better-sqlite3.
+better-sqlite3 hands you SQLite: you design tables in DDL, write queries as SQL strings and decide everything about how the app talks to them. That is a strong choice for teams that want a relational engine and are happy to build the Electron plumbing around it.
+
+nookdb makes the opposite bet: no SQL, a narrower query language, and in exchange the parts a desktop app needs around the database (the cross-window bridge, reactivity, history, encryption) built in and typed from the schema. Storage is [redb](https://www.redb.org/), an embedded Rust key-value store with ACID transactions, rather than SQLite.
+
+If you mainly need SQL and one process, better-sqlite3 is simpler. If you need several windows that read and write the same data and stay in sync, nookdb saves you that code.
 
 ---
 

@@ -1,82 +1,85 @@
 ---
 title: Architecture overview
-description: How the Rust core, NAPI binding, TS surface, and Electron bridge fit together.
+description: How the Rust core, the Node binding, the TypeScript API, the Electron and Tauri bridges and the tools fit together.
 ---
 
 import ArchitectureDiagramInline from '../../../components/ArchitectureDiagramInline.astro';
 
-NookDB is four layers stacked on `redb`. Each layer has a single responsibility; data flows downward through the Rust core and back up through typed surfaces.
+nookdb is a Rust core on top of [redb](https://www.redb.org/), with thin layers above it that carry the same database to Node, to Electron windows and to Tauri webviews. The core does the real work (validation, indexes, queries, live queries, the change log, search, encryption); the layers above it only move requests and results.
+
+The typical Electron setup looks like this: the core runs in the main process (or a utility process), and every window talks to it through a port.
 
 <ArchitectureDiagramInline />
 
-## Layers
+## The layers
+
+```text
+  Your code ─ nookdb API: open(), db.<collection>.find / live / search / aggregate, db.transaction()
+      │
+      ├─ Node, Electron main or utility process ──► @nookdb/binding (napi-rs, .node file)
+      ├─ Electron window ─ @nookdb/electron/renderer ─ MessagePort ─► host in main / utility process
+      └─ Tauri webview ─── @nookdb/tauri ─ Tauri commands + channels ─► tauri-plugin-nookdb (Rust)
+                                                                              │
+                                     nookdb-core (Rust): schema, validator, indexes, planner,
+                                     live engine, change log, undo, search, attachments, crypto
+                                                                              │
+                                     redb: ACID, copy-on-write B-trees, one file (or memory)
+```
 
 ### Rust core (`crates/nookdb-core`)
 
-Pure Rust, no NAPI dependency. Owns:
-- The schema IR and validator (`schema/`)
-- The composite-key codec (`codec/`)
-- The redb-backed storage layer (`storage.rs`)
-- The post-commit notifier (`notify.rs`)
-- The reactive engine (`live.rs`)
-- The migration runner (`migrate.rs`)
-- The backup/restore module (`backup.rs`)
+Pure Rust with no Node or Tauri dependency, and `unsafe` is forbidden by a lint. It owns everything that decides what is stored and what a query returns:
 
-Testable without Node. Has its own integration tests (~80 tests) plus proptest suites.
+- the schema compiler and the validator (`schema/`): the core is the authoritative check on every write, whichever process sent it;
+- storage on redb (`storage.rs`, `database.rs`), with the composite-key codec (`codec/`) and the in-memory backend for `open(':memory:')` (`memory.rs`);
+- secondary indexes, composite indexes and the query planner (`index/`, `planner.rs`, `query.rs`, `filter.rs`);
+- update operators, `upsert`, relations and aggregations (`update.rs`, `collection/`, `relations/`);
+- the post-commit notifier and the live engine (`notify.rs`, `live.rs`);
+- the change log and undo / redo (`changelog.rs`, `undo.rs`);
+- full-text search (`search/`), file attachments (`attachments.rs`) and encryption at rest (`crypto/`);
+- migrations and backup / restore (`migrate.rs`, `backup.rs`).
 
-### NAPI binding (`crates/nookdb-napi`)
+It is also published as a crate, so a Rust program can use it directly. The details are on [Storage, indexes and queries](/architecture/storage/) and [Live queries, change log and undo](/architecture/reactivity/).
 
-Bridges the Rust core to JavaScript. Produces a `.node` binary per platform via napi-rs. Six platforms are shipped via per-platform NPM packages (`@nookdb/binding-<triple>`), picked by the `@nookdb/binding` loader. `tokio::task::spawn_blocking` adapts the synchronous redb storage layer to JS-side async; errors are reshaped at the FFI boundary into a `[kind] message` prefix convention so the TS layer can re-hydrate them into the typed `NookError` hierarchy.
+### Node binding (`crates/nookdb-napi`)
 
-### TS surface (`packages/nookdb`)
+A napi-rs `cdylib` that produces the `.node` file. redb is synchronous, so every call runs on a blocking thread (`tokio::task::spawn_blocking`) and resolves a JavaScript promise; the Node event loop never waits on disk. Errors cross the boundary as `"[kind] message"` strings, and the TypeScript layer turns each kind back into its `Nook*Error` class.
 
-Wraps the NAPI binding with typed surfaces. Schema inference, error mapping, and the `LiveQuery<T>` class live here. The Rust core is the **authoritative** validator — the TS surface trusts it.
+Prebuilt binaries ship for seven targets as per-platform npm packages, and `@nookdb/binding` loads the right one: Linux x64 (glibc and musl) and arm64 (glibc), macOS x64 and arm64, and Windows x64 and arm64.
 
-### Electron bridge (`packages/electron`)
+### TypeScript API (`packages/nookdb`)
 
-A thin transport layer on top of the TS surface:
-- `@nookdb/electron/main` — `openHost()` and `connectPort()` for the Host process.
-- `@nookdb/electron/preload` — `exposeNookBridge(ipcRenderer)` to hand the bridge port to the page.
-- `@nookdb/electron/renderer` — `connectNook()` returning a typed proxy.
+`open()` and the typed collection API: the `s` schema builder and type inference, `Filter<Doc>` types, `LiveQuery`, the error classes, `db.transaction()`, the change stream, undo, attachments and backup. It has three entry points:
 
-Wire protocol is structured-clone over `MessageChannel`. A schema handshake rejects a renderer whose schema differs from the main process's on connect. Per-renderer subscription registry cleans up on disconnect.
+- `nookdb`: everything, for Node and the Electron main process. Loads the native binding.
+- `nookdb/schema`: the schema builder, the error classes, `LiveQuery` and the types, with no Node built-ins and no binding. This is what a schema file shared with a window imports.
+- `nookdb/adapter`: builds the same typed handle over a different native implementation. `@nookdb/tauri` uses it, so collections, live queries, transactions, migrations, the change log and undo behave the same in a Tauri webview as in Node.
 
-## What's NOT shipped
+### Bridges
 
-No HTTP server, no admin dashboard, no replication, no CRDT, no GDPR helpers, no audit log. These were sehawq.db v5 features deliberately dropped to keep nookdb a small embedded database — see the [Migrating from sehawq.db v5 guide](/guides/migrating-from-sehawq-v5/).
+- **Electron** (`@nookdb/electron`): a host that owns the database, and a renderer proxy with the same API. The host can run in the main process (`openHost`) or in a utility process (`openUtilityHost`). Every renderer request is validated, then checked by an authorizer that refuses everything unless you allow it.
+- **Tauri** (`tauri-plugin-nookdb` + `@nookdb/tauri`): the core runs inside the Tauri app process; the webview reaches it through plugin commands, and live queries stream back over Tauri channels. Access is controlled with Tauri permissions and collection scopes.
 
-## Text-only diagram
+Both are described on [Processes: Electron, Tauri and the tools](/architecture/processes/).
 
-For copy-paste into issues, READMEs, or LLM prompts where SVG isn't viable:
+### UI helpers and tools
 
-<details>
-<summary>Show ASCII version</summary>
+- `@nookdb/react`, `@nookdb/vue`, `@nookdb/svelte` and `@nookdb/solid` wrap a `LiveQuery` (of any kind) in the framework's own reactive primitive, plus an undo helper. They work the same with a Node handle, an Electron renderer handle and a Tauri handle.
+- `@nookdb/cli` (`nookdb backup`, `restore`, `inspect`, `migrate`, `export`, `import`, `mcp`, `studio`), `@nookdb/mcp` (a Model Context Protocol server) and `@nookdb/studio` (a browser UI for development) all open a database file through the same `nookdb` package.
 
-```text
-   ┌──────────────────────────────────────────────────┐
-   │  TypeScript API (npm package `nookdb`)           │
-   │  open() / schema / collection / live / tx        │
-   │  + @nookdb/electron bridge (main↔renderer)       │
-   └─────────────────────┬────────────────────────────┘
-                         │  NAPI-rs FFI
-   ┌─────────────────────▼────────────────────────────┐
-   │  Rust core (native addon, .node binary)          │
-   │  • Schema validator + type registry              │
-   │  • Query planner + secondary index engine        │
-   │  • Reactive notifier (post-commit hooks)         │
-   │  • Transaction manager (MVCC snapshots)          │
-   │  • Backup / restore + migration runner           │
-   └─────────────────────┬────────────────────────────┘
-                         │
-   ┌─────────────────────▼────────────────────────────┐
-   │  redb (storage engine — ACID + MVCC, single-file)│
-   └──────────────────────────────────────────────────┘
-```
+## The rules every layer follows
 
-</details>
+- **One owner per file.** redb locks the file, so one process opens it and everyone else goes through that process: windows through the bridge, tools only while the app is closed.
+- **One write path.** Every write (an insert from a window, a migration, an import, an undo step) ends in the same commit function in the core. That is where validation, index maintenance, reference checks, search index updates, attachment reference counts, timestamps, the change log entry and the undo step all happen, inside one redb write transaction. A crash leaves either all of it or none of it.
+- **Reads never block writes.** redb gives every read transaction its own snapshot (MVCC), so a slow `find` never holds up a commit, and live queries always recompute against the latest committed state.
+- **The core validates.** The TypeScript types catch mistakes early, but the core checks every document again, so a renderer, a Tauri webview, the CLI and the MCP server cannot store something the schema does not allow.
+
+## What nookdb does not have
+
+No SQL, no nested objects or dotted paths, no built-in sync or replication, no HTTP server, and no browser or IndexedDB storage. The [change log](/guides/change-log-undo/) is the foundation for writing your own sync to a server, but nookdb does not include a sync protocol. See the comparisons with [RxDB](/compare/rxdb/), [Dexie](/compare/dexie/), [Jazz](/compare/jazz/) and [better-sqlite3](/compare/better-sqlite3/) for when another tool fits better.
 
 ## Where to next
 
-- See [Quick start](/quick-start/) to spin up a database.
-- See the [Electron bridge guide](/guides/electron-bridge/) for the main↔renderer setup.
-- See the [Backup / restore guide](/guides/backup-restore/) for snapshot management.
+- [Storage, indexes and queries](/architecture/storage/): tables, key encodings, the planner, transactions, search, attachments and encryption.
+- [Live queries, change log and undo](/architecture/reactivity/): how a commit reaches the screen.
+- [Processes: Electron, Tauri and the tools](/architecture/processes/): who owns the file and how the other processes reach it.

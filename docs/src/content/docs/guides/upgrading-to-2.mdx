@@ -1,0 +1,275 @@
+---
+title: Upgrading from 1.x to 2.0
+description: Every breaking change between nookdb 1.x and 2.0, with before and after code, and what happens to your data on the first open.
+---
+
+nookdb 2.0 keeps the 1.x data file and the 1.x API shape: you open the same file, with the same schema, and `find`, `insert`, `live()` and the Electron bridge work the way they did. What changed are places where 1.x was too lenient (a duplicate id silently replaced a document, a mistyped operator matched nothing, every renderer could do anything) and a few setup lines in Electron.
+
+Most apps need the [Electron changes](#electron-bridge) and a look at [writes](#writes). Work through the checklist, then read the sections that apply to you.
+
+## Checklist
+
+1. Use **Node 22 or newer** (1.x ran on Node 20). Electron 28+ is still the minimum.
+2. Upgrade **every nookdb package together**: `nookdb`, `@nookdb/electron`, `@nookdb/react`, `@nookdb/cli` (and any other `@nookdb/*` package you use) to `2.0.0`.
+3. **Electron:** pass an `authorizer` to `openHost`, connect windows with `host.attach(win)`, pass `ipcRenderer` to `exposeNookBridge`. See [Electron bridge](#electron-bridge).
+4. **Inserting an existing id** now throws `NookConflictError`. Use `upsert` where you relied on the replace. See [Writes](#writes).
+5. **`update`** treats keys starting with `$` as operators and rejects dotted paths. See [`update`](#update-is-atomic-and-takes-operators).
+6. **Date fields** are typed `string`. Write `date.toISOString()`. See [Schema](#schema).
+7. **Collection names** that clash with database members (`undo`, `changes`, `rekey`, ...) are refused. See [Reserved collection names](#reserved-collection-names).
+8. **Custom authorizers**, code that checks error kinds and code that calls the native binding directly: read the matching section below.
+9. Open the database once and let the [index rebuild](#the-first-open-rebuilds-your-indexes) finish.
+
+```bash
+npm install nookdb@2 @nookdb/electron@2 @nookdb/react@2
+npm install -D @nookdb/cli@2
+```
+
+## Your data
+
+### The first open rebuilds your indexes
+
+The index key format changed so that an index is ordered by value, which is what range scans, index-ordered sorts and composite indexes need. The first `open()` with a schema of a file written by 1.x drops every declared index and builds it again from the stored documents, in one transaction. It takes time proportional to the size of the data and happens once; later opens cost one small read. Documents themselves are not rewritten.
+
+If the app shows a window before the database is open, plan for a short delay on the first launch after the upgrade on large databases. `openHost` resolves after the rebuild, like `open`.
+
+The same check now also runs on every open: an index you add to a collection that already holds documents is built from them, an index you remove is dropped, and opening with a new unique index over duplicate values rejects with a `NookConflictError` naming the documents and leaves the file unchanged. In 1.x a new index silently left existing documents out.
+
+### Backups (`.nbkp`)
+
+- **1.x backups restore in 2.0.** `restore` and `nookdb restore` read format version 1 as before, and rebuild the indexes after the restore.
+- **2.0 writes format version 1** for a database that is not encrypted and holds no attachments. An encrypted database, or one with [attachments](/guides/attachments/), is written as format version 2, which 1.x cannot read. See [the format reference](/reference/nbkp-format/).
+- **The schema hash of a schema with array fields changed**, because array item rules are now part of it. A schema with only single-field indexes and no array fields hashes as before. Restoring a 1.x backup of a schema with array fields into a database opened with a schema can therefore fail with `NookSchemaError: backup schema hash mismatch`. When you know the schemas match, skip the check:
+
+```ts
+await db.restore('./from-1x.nbkp', { skipSchemaCheck: true });
+```
+
+```bash
+nookdb restore ./from-1x.nbkp ./app.db --allow-overwrite --skip-schema-check
+```
+
+The same applies when your 2.0 schema adds `.timestamps()`, `.searchable()` fields or `s.ref` fields, since those are part of the schema too.
+
+## Electron bridge
+
+### Setup: before and after
+
+```ts title="main.ts (1.x)"
+import { app, BrowserWindow, MessageChannelMain } from 'electron';
+import { openHost } from '@nookdb/electron/main';
+
+const host = await openHost(file, { schema });
+
+const { port1, port2 } = new MessageChannelMain();
+host.connectPort(port1, { frameUrl: win.webContents.getURL(), origin: null, webContentsId: win.webContents.id });
+win.webContents.postMessage('nook:port', null, [port2]);
+```
+
+```ts title="main.ts (2.0)"
+import { app, BrowserWindow } from 'electron';
+import { allowCollections, openHost } from '@nookdb/electron/main';
+
+const host = await openHost(file, {
+  schema,
+  authorizer: allowCollections(['todos', 'notes']), // what windows may use
+});
+
+host.attach(win); // once per window
+```
+
+```ts title="preload.ts (1.x)"
+import { exposeNookBridge } from '@nookdb/electron/preload';
+exposeNookBridge();
+```
+
+```ts title="preload.ts (2.0)"
+import { ipcRenderer } from 'electron';
+import { exposeNookBridge } from '@nookdb/electron/preload';
+exposeNookBridge(ipcRenderer);
+```
+
+The renderer side, `connectNook({ schema })`, is unchanged.
+
+### Renderers are refused by default
+
+In 1.x, `openHost` without an `authorizer` let every renderer do everything. In 2.0 it refuses every renderer operation: the call rejects with `NookForbiddenError`, and `openHost` logs one warning saying how to pass an authorizer. Pick one:
+
+- `allowCollections(['todos'])` allows every operation on the listed collections and refuses the rest. A read with `include` is allowed only when the included collections are listed too.
+- Your own `Authorizer`, to decide per window and per operation (see below).
+- `new PermissiveAuthorizer()` restores the 1.x behavior. Use it only if every page you load is your own.
+
+### `host.attach(win)`
+
+`attach` replaces the `MessageChannelMain` block. It also handles what that block missed: a reloaded or navigated page gets a fresh port (and the old one's live queries are released), a window that already finished loading is connected at once, and a destroyed window is disconnected. It returns a function that disconnects early, and `host.close()` detaches every window. `host.connectPort(port, sender)` still exists if you manage ports yourself.
+
+### `exposeNookBridge(ipcRenderer)`
+
+Electron preloads have no global `ipcRenderer`, so the 1.x `exposeNookBridge()` always threw in a real ES module preload. Pass `ipcRenderer` from `import { ipcRenderer } from 'electron'`. CommonJS and bundled preloads may still call it with no argument. The preload now hands the port only to the page's own window and origin.
+
+### Custom authorizers: the `op` shape
+
+The authorizer still returns (or resolves) `true` to allow and `false` to refuse. What it receives changed:
+
+```ts title="1.x"
+authorize(sender, op) {
+  // op = { collection, kind, args }
+  // args was a raw JSON string for queries and { filter: string } for subscriptions
+  const filter = JSON.parse(op.args as string);
+}
+```
+
+```ts title="2.0"
+authorize(sender, op) {
+  // op = { collection, kind, filter?, doc?, docs?, update?, options?, include?, liveKind?, ... }
+  // already parsed and validated
+  if (op.kind === 'find' && op.filter?.ownerId !== currentUser) return false;
+  return true;
+}
+```
+
+- **`update` and `upsert` arrive as one operation each.** In 1.x a renderer's `update` arrived as a `find` followed by a `delete` and an `insert` per document (and was not atomic). Now it is `{ kind: 'update', filter, update }` and `upsert` is `{ kind: 'upsert', doc }`. An authorizer that allowed updates by allowing `find`, `delete` and `insert` must allow `update` and `upsert` explicitly.
+- **`subscribe` always has `liveKind`**: `'list'` for `live()`, and `'one'`, `'count'`, `'aggregate'` or `'search'` for the new live queries.
+- New operation kinds: `insertMany`, `aggregate`, `search`, the attachment kinds, and the database-level kinds (`changes`, `undo`, `redo`, `clearUndo`, `watchHistory`) with `collection: '*'` and `op.collections`. An operation inside a renderer transaction has `op.txId` set.
+- **A `delete` that cascades carries `op.cascades`**: the other collections an `onDelete: 'cascade'` or `'setNull'` reference lets it write to. `allowCollections` allows the delete only when all of them are listed; a custom authorizer that restricts collections should check it too.
+
+The full list is in the [Electron bridge guide](/guides/electron-bridge/#authorizer).
+
+### The renderer handle
+
+- `connectNook()` returns `RemoteDatabase<typeof schema>`. In 1.x it was typed as the main-process database, so `backup`, `restore`, the `migrate*` methods and `listCollectionNames` type-checked and then failed at runtime. They are now type errors; do them in the main process.
+- Renderer collections are typed `RemoteCollection<Doc>`: everything a main-process collection has except `explain`, `explainAggregate`, `explainSearch` and `openAttachmentStream`.
+- **`db.transaction()` works in renderers.** The 1.x stub that always rejected is replaced by real transactions. See [Renderer transactions](/guides/electron-bridge/#renderer-transactions).
+- **Calls time out.** A call the main process does not answer within 30 seconds rejects with `NookTimeoutError` (from `@nookdb/electron/renderer`). Change it with `connectNook({ schema, timeoutMs })`; `0` turns it off. When the host closes or the window is detached, pending calls reject with `NookClosedError`.
+- **Errors keep their kind.** An error the host cannot classify reaches the renderer as a plain `NookError` with its original message. In 1.x it became a `NookStorageError`.
+- `@nookdb/electron/renderer` no longer imports Node.js built-ins, so a renderer bundle needs no Node shims. Import `s` from `nookdb/schema` in schema files shared with a renderer.
+
+## Writes
+
+### Inserting an existing id throws
+
+In 1.x, `insert` with an id that was already stored replaced the document, and left the old document's index entries behind. In 2.0 nothing is written and the call rejects with `NookConflictError`.
+
+```ts title="1.x"
+await db.settings.insert({ id: 'theme', value: 'dark' }); // replaced the stored one
+```
+
+```ts title="2.0"
+await db.settings.upsert({ id: 'theme', value: 'dark' }); // 'inserted' or 'replaced'
+```
+
+`upsert` replaces the whole document: fields you leave out get their defaults. To change some fields, use `update`.
+
+### `update` is atomic and takes operators
+
+`update(filter, patch)` used to read the matches into JavaScript and delete and re-insert each one. It now runs in the core, in one write transaction: every match is updated, or none is, and indexes and unique constraints are checked across all of them.
+
+- **A plain object is still a patch** (shorthand for `$set`), so `update({ id }, { done: true })` keeps working. A key set to `undefined` removes that optional field.
+- **Keys starting with `$` are operators**: `$set`, `$unset`, `$inc`, `$push` (one item or `{ $each: [...] }`) and `$pull`.
+- **Rejected with `NookInvalidArgError`:** mixing operators and plain fields in one update, an unknown operator, and a dotted path such as `'address.city'`. Fields are top-level, so set the whole field.
+- **The return value is the number of matching documents.** A match the update leaves unchanged is counted but not rewritten.
+- Two `update` calls on one handle at the same time no longer reject with `NookTransactionError`; they run one after the other.
+
+```ts title="1.x"
+const post = await db.posts.findOne({ id });
+await db.posts.update({ id }, { views: post!.views + 1, tags: [...post!.tags, 'draft'] });
+```
+
+```ts title="2.0"
+await db.posts.update({ id }, { $inc: { views: 1 }, $push: { tags: 'draft' } });
+```
+
+### Writes inside `db.transaction` run when they are called
+
+In 1.x, writes inside `db.transaction` were queued and checked at commit, so an error such as a duplicate id surfaced only when the callback returned, and reads inside the callback did not see the transaction's own writes. In 2.0 each `tx.<collection>` write runs when you call it, against the transaction's state at that moment:
+
+- A failing write rejects that call and leaves the transaction as it was, so you can catch it and go on. Uncaught, it rolls the whole transaction back as before.
+- `find`, `findOne` and `count` inside the transaction see its earlier writes, and take `sort` / `limit` / `offset`.
+- `delete` returns the real count (1.x returned `0`).
+- The commit can only fail when a write committed by other code while the transaction was open conflicts with it.
+
+Calling `db.close()` while a transaction callback is running now rejects that transaction with `NookClosedError` and writes nothing.
+
+## Queries
+
+- **Filters are typed** (`Filter<Doc>` instead of `Record<string, unknown>`). An unknown field, a value of the wrong type or an operator that does not fit the field is now a type error. Fix the filter, or cast where you build filters dynamically.
+- **Unknown operators reject.** A typo such as `$gtee`, or an unsupported operator such as `$regex`, used to match nothing. `find`, `findOne`, `count`, `delete` and `live` now reject with `NookInvalidArgError` naming the operator. Operands of the wrong shape (`$in` without an array, `$exists` without a boolean) are rejected the same way.
+- **Numbers compare by value.** A filter value `1` now matches a stored `1.0`, and `0` matches `-0`, and a unique index treats them as one value. JavaScript never tells these apart, so this only shows with documents written outside JavaScript.
+
+## Schema
+
+### Date fields are typed `string`
+
+Reads always returned the stored ISO-8601 string, but in 1.x the inferred type said `Date`. The type is now `string` for reads and writes.
+
+```ts title="1.x"
+await db.events.insert({ title, at: new Date() });
+const when: Date = event.at; // was really a string
+```
+
+```ts title="2.0"
+await db.events.insert({ title, at: new Date().toISOString() });
+const when = new Date(event.at);
+```
+
+A `Date` returned by a `.default(() => new Date())` function is still converted for you, and a `Date` in a filter is sent as its ISO string.
+
+### Array item rules are enforced
+
+`s.array(item)` now checks every item against its own rules, nested arrays included, and an error names the item (`tags[1]`). In 1.x `s.array(s.enum([...]))` rejected every document, and item rules such as `.int()`, `.min()`, `.max()`, `.regex()` and `.nullable()` were ignored. Writes that broke those rules used to succeed and now fail with `NookSchemaError`; documents already stored are not rechecked until they are written. `s.array(...).optional()`, `.nullable()` and `.default()` now keep the item type (in 1.x they failed to open). An invalid `regex` now fails `open()` instead of the first insert.
+
+### Reserved collection names
+
+A collection whose name is a member of the database handle would hide that member. `open()` (and `connectNook()`) now reject such a schema with `NookSchemaError` before touching the file. The reserved names are:
+
+`close`, `transaction`, `backup`, `restore`, `rekey`, `migrateStatus`, `migrateRun`, `migrateListApplied`, `migrateListPending`, `listCollectionNames`, `changes`, `changeLog`, `undo`, `redo`, `canUndo`, `canRedo`, `onUndoChange`, `clearUndo`, and in a renderer also `disconnect`.
+
+Rename the collection in the schema and copy its documents over in a [migration](/guides/migrations/) from a build that still opens it under the old name, or with `nookdb export` and `nookdb import`.
+
+## Live queries
+
+- **A live query emits only when its result changes.** A commit to the collection that leaves the result as it was (a match outside a `limit`, a write that changes nothing the query returns) no longer triggers an emission. If you used emissions as a "something was written" signal, use the [change stream](/guides/change-log-undo/) instead.
+- **`ready()`** resolves once the first snapshot is in. Before it, `value` is the placeholder (`[]` for `live()`). In 1.x a renderer's live query could start with `[]` even when rows existed; the host now waits for the real first snapshot.
+- **Types:** `LiveQuery<Doc, Value = Doc[]>` gained a second parameter (as did `UseLiveResult`, `LiveStore` and `LiveResult` in the framework helpers). `LiveQuery<Doc>` still names a list query, so existing annotations compile.
+- **React:** `useLive` may call its factory once more on the first render, to read the placeholder. That call registers nothing; keep factories free of side effects.
+
+## Errors
+
+Branching on `instanceof` keeps working. New classes and kinds to know about:
+
+| Class | Thrown when |
+| --- | --- |
+| `NookReferenceError` (kind `reference`) | an [`s.ref`](/guides/relations/) points at a missing document, or a `'restrict'` delete is refused |
+| `NookEncryptionError` (kind `encryption`) | a wrong, missing or unexpected [encryption](/guides/encryption/) key |
+| `NookUndoConflictError` (extends `NookConflictError`) | [`undo()` / `redo()`](/guides/change-log-undo/) would overwrite a later change |
+| `NookChangeLogTrimmedError` | `db.changes({ since })` resumes past what the log still holds |
+| `NookTimeoutError` (from `@nookdb/electron/renderer`) | a renderer call is not answered within `timeoutMs` |
+
+Code that switches over the list of kinds (for example in a custom error mapper) should add `reference` and `encryption`. An error from `insertMany` carries `index`, the position of the failing document. Error classes accept `{ cause }` as a second argument. The full list is in the [Errors reference](/reference/errors/).
+
+## CLI
+
+`nookdb migrate up` is now `nookdb migrate run`; `up` stays as an alias. `migrate run --migrations <module>` runs your migration functions; `--versions 1,2` still only records versions. New commands: `export`, `import`, `studio` and `mcp`. See the [CLI guide](/guides/cli/).
+
+## If you call the native binding or the Rust crate
+
+These only affect code below the `nookdb` API:
+
+- The binding's raw `put` and `delete` reject with `NookSchemaError` on a database opened with a schema (they skipped validation and left indexes stale). Raw writes to the internal `_meta` collection reject in every mode.
+- `listCollectionNames` no longer lists the internal `_meta` collection.
+- The binding's `find` and `txFind` return one JSON array string; `txDeleteMany` / `txUpdate` no longer take a `count` flag.
+- `nookdb-core`: `ChangeOp` is `#[non_exhaustive]` and gained `Update` (add a wildcard arm); `IndexIr.field` became `IndexIr.fields`; the `index::engine` functions take an `IndexIr` and a document.
+- `@nookdb/electron`: the `Host` constructor's fifth argument is one options object, `{ transactions?, maxAttachmentSize? }`. The `subscribe` envelope and the native `live()` take an optional kind.
+
+## What's new in 2.0
+
+Once the upgrade compiles, these are worth a look:
+
+- [Queries](/guides/queries/): `$or`, `$and`, `$startsWith`, `$contains`, `$all`, ranges over strings and dates, index range scans, composite indexes, `explain()`, `insertMany`, `upsert`.
+- [Migrations](/guides/migrations/) that run on open, in their own transactions.
+- [Reactive](/guides/reactive-live/): `liveOne`, `liveCount`, `liveAggregate`, `liveSearch`; helpers for [Vue](/guides/vue/), [Svelte](/guides/svelte/) and [Solid](/guides/solid/).
+- [Relations](/guides/relations/), [aggregations](/guides/aggregations/), [full-text search](/guides/full-text-search/), [attachments](/guides/attachments/).
+- [Change log, undo and redo](/guides/change-log-undo/), [encryption at rest](/guides/encryption/).
+- `.timestamps()`, [Zod and Valibot schemas](/guides/standard-schema/), [in-memory databases for tests](/guides/testing/).
+- [Renderer transactions and a utility process host](/guides/electron-bridge/), [Tauri](/guides/tauri/), [Studio](/guides/studio/), the [MCP server](/guides/mcp/).
+
+The [changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md) lists every change.

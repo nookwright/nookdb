@@ -167,7 +167,7 @@ A composite index serves equality on its leading fields, optionally followed by 
 
 `open()` brings the indexes in line with the schema before it returns: a newly declared index is built from the documents already stored, an index the schema no longer declares is removed, and an index whose `unique` flag changed is rebuilt. Opening with a new unique index over documents that already share a value rejects with a `NookConflictError` naming the documents and leaves the file unchanged. When nothing changed this costs one small read.
 
-The first `open()` of a file written by nookdb 1.x rebuilds every index once, because the index key format changed in 2.0. Later opens do not.
+The first `open()` of a file written by nookdb 1.x rebuilds every index once, because the index key format changed in 2.0. Later opens do not. See [Upgrading from 1.x](/guides/upgrading-to-2/).
 
 ## Full-text search
 
@@ -217,11 +217,9 @@ type User = typeof schema.users.$type;
 
 Use `$type` in app code to keep handwritten types and runtime validation in lockstep. The Rust core re-validates every write against the same descriptor; if the TS type says `role: 'admin' | 'user'` then Rust will reject `role: 'mod'` even when TS lies.
 
-## Not yet shipped
+## Not supported
 
-These are sometimes asked for but are **not callable today** — listed here so you don't reach for them and find a `TypeError`:
+These are sometimes asked for but are **not part of the API**, listed here so you don't reach for them:
 
-- **`s.object({...})`** — nested struct fields. Currently `s.collection` is the only structured-record builder.
-- **`{ sparse: true }` index option** — null-skipping indexes. Indexed fields are required and non-null, so there is nothing to skip yet.
-
-When these land they'll be in [the changelog](https://github.com/nookwright/nookdb/blob/main/CHANGELOG.md). The shipped surface above follows semver from 1.0.
+- **`s.object({...})`**: nested struct fields. Fields are top-level; `s.collection` is the only structured-record builder. Link records with [`s.ref`](/guides/relations/) instead.
+- **Indexes on optional or nullable fields** and a `{ sparse: true }` index option. A user-declared index needs a required, non-null field (reference fields are the exception: they are indexed automatically).

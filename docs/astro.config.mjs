@@ -10,7 +10,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'nookdb',
-      description: 'Schema-first, reactive, local-first database for Electron.',
+      description: 'Schema-first, reactive, local-first database for Electron and Tauri apps.',
       logo: { src: './src/assets/logo.png' },
       head: [
         { tag: 'meta', attrs: { property: 'og:image', content: 'https://nookdb.pages.dev/img/og.png' } },
@@ -22,38 +22,71 @@ export default defineConfig({
         github: 'https://github.com/nookwright/nookdb',
       },
       sidebar: [
-        { label: 'Quick start', link: '/quick-start/' },
         {
-          label: 'Guides',
+          label: 'Start',
+          items: [
+            { label: 'Quick start', link: '/quick-start/' },
+            { label: 'Upgrading from 1.x', link: '/guides/upgrading-to-2/' },
+            { label: 'Migrating from sehawq.db v5', link: '/guides/migrating-from-sehawq-v5/' },
+          ],
+        },
+        {
+          label: 'Core concepts',
           items: [
             { label: 'Schema DSL', link: '/guides/schema-dsl/' },
             { label: 'Zod, Valibot, Standard Schema', link: '/guides/standard-schema/' },
-            { label: 'Queries', link: '/guides/queries/' },
-            { label: 'Relations', link: '/guides/relations/' },
-            { label: 'Full-text search', link: '/guides/full-text-search/' },
-            { label: 'Attachments', link: '/guides/attachments/' },
-            { label: 'Reactive: live()', link: '/guides/reactive-live/' },
+            { label: 'Migrations', link: '/guides/migrations/' },
+            { label: 'Backup / restore', link: '/guides/backup-restore/' },
+            { label: 'Testing your app', link: '/guides/testing/' },
+          ],
+        },
+        {
+          label: 'Querying',
+          items: [
+            { label: 'Queries, updates, transactions', link: '/guides/queries/' },
+          ],
+        },
+        {
+          label: 'Reactivity',
+          items: [
+            { label: 'Live queries and React', link: '/guides/reactive-live/' },
             { label: 'Vue: useLive', link: '/guides/vue/' },
             { label: 'Svelte: liveStore', link: '/guides/svelte/' },
             { label: 'Solid: createLive', link: '/guides/solid/' },
-            { label: 'Migrations', link: '/guides/migrations/' },
+          ],
+        },
+        {
+          label: 'Electron',
+          items: [{ label: 'Electron bridge', link: '/guides/electron-bridge/' }],
+        },
+        {
+          label: 'Tauri',
+          items: [{ label: 'Tauri plugin', link: '/guides/tauri/' }],
+        },
+        {
+          label: 'Features',
+          items: [
+            { label: 'Relations', link: '/guides/relations/' },
+            { label: 'Aggregations', link: '/guides/aggregations/' },
+            { label: 'Full-text search', link: '/guides/full-text-search/' },
             { label: 'Change log and undo', link: '/guides/change-log-undo/' },
-            { label: 'CLI', link: '/guides/cli/' },
-            { label: 'MCP server', link: '/guides/mcp/' },
-            { label: 'Studio', link: '/guides/studio/' },
-            { label: 'Electron bridge', link: '/guides/electron-bridge/' },
-            { label: 'Tauri', link: '/guides/tauri/' },
-            { label: 'Backup / restore', link: '/guides/backup-restore/' },
+            { label: 'Attachments', link: '/guides/attachments/' },
             { label: 'Encryption at rest', link: '/guides/encryption/' },
-            { label: 'Testing your app', link: '/guides/testing/' },
-            { label: 'Migrating from sehawq.db v5', link: '/guides/migrating-from-sehawq-v5/' },
+          ],
+        },
+        {
+          label: 'Tools',
+          items: [
+            { label: 'CLI', link: '/guides/cli/' },
+            { label: 'Studio', link: '/guides/studio/' },
+            { label: 'MCP server', link: '/guides/mcp/' },
           ],
         },
         {
           label: 'Reference',
           items: [
-            { label: 'Errors', link: '/reference/errors/' },
             { label: 'API', link: '/reference/api/' },
+            { label: 'Errors', link: '/reference/errors/' },
             { label: '.nbkp format', link: '/reference/nbkp-format/' },
           ],
         },
@@ -61,15 +94,18 @@ export default defineConfig({
           label: 'Architecture',
           items: [
             { label: 'Overview', link: '/architecture/overview/' },
+            { label: 'Storage, indexes and queries', link: '/architecture/storage/' },
+            { label: 'Live queries, change log and undo', link: '/architecture/reactivity/' },
+            { label: 'Processes: Electron, Tauri, tools', link: '/architecture/processes/' },
           ],
         },
         {
           label: 'Compare',
           items: [
             { label: 'vs RxDB', link: '/compare/rxdb/' },
-            { label: 'vs Jazz', link: '/compare/jazz/' },
             { label: 'vs Dexie', link: '/compare/dexie/' },
             { label: 'vs better-sqlite3', link: '/compare/better-sqlite3/' },
+            { label: 'vs Jazz', link: '/compare/jazz/' },
           ],
         },
       ],

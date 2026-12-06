@@ -1,14 +1,14 @@
 # @nookdb/svelte
 
-Svelte store for reactive [`nookdb`](https://www.npmjs.com/package/nookdb) queries. Works with Svelte 4 and Svelte 5.
+Svelte stores for [`nookdb`](https://www.npmjs.com/package/nookdb): `liveStore` holds the current result of a live query, and `undoStore` drives undo and redo buttons. Works with Svelte 4 and 5, and with a database from `open()`, an Electron renderer handle or a Tauri webview handle.
 
 ## Install
 
-```
+```sh
 npm install @nookdb/svelte nookdb svelte
 ```
 
-Peer deps: `nookdb ^2.0.0`, `svelte ^4 || ^5`.
+Peer dependencies: `nookdb ^2.0.0`, `svelte ^4 || ^5`.
 
 ## liveStore
 
@@ -26,7 +26,16 @@ The query starts when the store (or one of its companions) gets its first subscr
 
 Pass one store or an array of stores before the factory to rebuild the query from their values, the same way `derived` does. When a value changes, the old query is disposed and the factory runs again (`$todos` goes back to `[]`, `ready` to `false`, `error` to `null`). The factory may return `null` or `undefined` to run no query for now.
 
-It also takes `liveOne` and `liveCount` queries: the store then holds the document or `null` (`null` first), or the count (`0` first).
+It also takes `liveOne` and `liveCount` queries: the store then holds the document or `null` (`null` first), or the count (`0` first). `liveAggregate` and `liveSearch` queries work too, typed as the aggregate rows and the ranked `{ doc, score }` hits.
+
+## undoStore
+
+```ts
+const history = undoStore(db);
+// $history.canUndo, $history.canRedo; history.undo(), history.redo()
+```
+
+A readable store of `{ canUndo, canRedo }`, kept current for undo buttons, with `undo()` and `redo()` methods. The database must be opened with `undo` enabled.
 
 ## In an Electron renderer
 
@@ -83,7 +92,11 @@ const unsubscribe = openTodos.subscribe((list) => console.log(`${list.length} op
 unsubscribe();
 ```
 
-See https://nookdb.pages.dev/guides/svelte/.
+## Docs
+
+- Guide: https://nookdb.pages.dev/guides/svelte/
+- Live queries: https://nookdb.pages.dev/guides/reactive-live/
+- Change log and undo: https://nookdb.pages.dev/guides/change-log-undo/
 
 ## License
 

@@ -13,52 +13,52 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
 </p>
 
-Define your schema once and types, queries, and live updates flow from it. The renderer talks to the database directly — no IPC code to write. Durability comes from a Rust core (redb) exposed to Node via NAPI-rs, with first-class multi-process support (Electron main ↔ renderer) out of the box.
+Define your schema once and types, validation, queries and live updates flow from it. In Electron, renderers talk to the database directly, with no IPC code to write; in Tauri, the webview does the same through a Rust plugin. Durability comes from a Rust core on [redb](https://www.redb.org/), loaded into Node with NAPI-rs.
 
-> **1.1.0 released.** The public API is stable. Breaking changes follow semver.
+> **2.0.0.** The public API follows semver. Coming from 1.x? Read [Upgrading from 1.x](https://nookdb.pages.dev/guides/upgrading-to-2/) first.
 
 ## Why NookDB?
 
-- **Schema-first.** Define your data once; types, validation, and indexes flow from one source.
-- **Reactive by default.** Every query has a `.live()` variant. UI stays in sync with the database.
-- **Multi-process built in.** Electron renderers use the same API as the main process via a typed proxy — no IPC code.
-- **Rust-powered durability.** ACID transactions on `redb`. fsync where it matters.
+- **Schema-first.** Define your data once; types, validation and indexes flow from one source. Zod and Valibot schemas work too, via `s.from()`.
+- **Reactive by default.** `live()`, `liveOne()`, `liveCount()`, `liveAggregate()` and `liveSearch()` keep a query current and emit only when its result changes.
+- **Multi-process built in.** Electron renderers use the same typed API as the main process, transactions included, and get only the collections you allow. Tauri webviews get the same API through `tauri-plugin-nookdb`.
+- **Rust-powered durability.** ACID transactions on redb, an fsync on every commit, tested by killing the process mid-write.
+- **More than a key-value store.** Relations with `include`, aggregations, full-text search (Turkish-aware), a change log with undo / redo, file attachments and encryption at rest, all in the core.
 
 ## Status
 
-**Stable.** The public API follows semver; [CHANGELOG.md](./CHANGELOG.md) lists what each release changed. Included: storage on redb (ACID, crash-tested with kill -9), the schema & query DSL, reactive `live()`, the Electron multi-process bridge, the `nookdb` CLI, and backup/restore. Prebuilt native binaries ship for Windows, macOS and Linux on x64 and arm64.
-
+**Stable, 2.0.0.** [CHANGELOG.md](./CHANGELOG.md) lists what each release changed. Prebuilt native binaries ship for 7 targets: Linux x64 (glibc and musl) and arm64 (glibc), macOS x64 and arm64, Windows x64 and arm64. Requires **Node 22+** (Electron 28+ for the Electron bridge, Tauri 2 for the Tauri plugin).
 
 ## Docs & examples
 
-- **Documentation:** <https://nookdb.pages.dev> (built from `docs/`)
+- **Documentation:** <https://nookdb.pages.dev> (built from `docs/`). Start with the [quick start](https://nookdb.pages.dev/quick-start/).
+- **Upgrading from 1.x:** [guide](https://nookdb.pages.dev/guides/upgrading-to-2/), with before and after code for every breaking change.
 - **Example apps:**
-  - [`examples/electron-todo`](./examples/electron-todo/) — minimal CRUD + reactive `live()`
-  - [`examples/electron-notes`](./examples/electron-notes/) — two-window reactive showcase
-- **Benchmarks:** [`benchmarks/`](./benchmarks/) — head-to-head against `better-sqlite3`
+  - [`examples/electron-todo`](./examples/electron-todo/): minimal CRUD + reactive `live()`
+  - [`examples/electron-notes`](./examples/electron-notes/): two windows, live updates and full-text search
+  - [`examples/tauri-todo`](./examples/tauri-todo/): Tauri 2 + Vite + React
+- **Benchmarks:** [`benchmarks/`](./benchmarks/), head-to-head against `better-sqlite3` (and SQLite FTS5 for search)
 - **Migrating from sehawq.db v5:** [docs page](https://nookdb.pages.dev/guides/migrating-from-sehawq-v5/) + [example script](./examples/migrate-from-sehawq-v5/)
 
 ## Install
 
-```bash
-pnpm add nookdb
-# or
+```sh
 npm install nookdb
 ```
 
 Companion packages (install as needed):
 
-```bash
-pnpm add @nookdb/react      # useLive hook for React
-pnpm add @nookdb/vue        # useLive composable for Vue
-pnpm add @nookdb/svelte     # liveStore for Svelte 4 and 5
-pnpm add @nookdb/solid      # createLive for Solid
-pnpm add @nookdb/electron   # main / preload / renderer bridge
-pnpm add -D @nookdb/cli     # nookdb backup | restore | migrate | inspect | mcp
-npx -y @nookdb/mcp ./app.db # MCP server: query a database from an MCP client
+```sh
+npm install @nookdb/electron   # Electron bridge: /main, /preload, /renderer, /utility
+npm install @nookdb/tauri      # Tauri 2 webview client (with the tauri-plugin-nookdb crate)
+npm install @nookdb/react      # useLive and useUndo for React
+npm install @nookdb/vue        # useLive and useUndo for Vue
+npm install @nookdb/svelte     # liveStore and undoStore for Svelte 4 and 5
+npm install @nookdb/solid      # createLive and createUndo for Solid
+npm install -D @nookdb/cli     # nookdb backup | restore | migrate | inspect | export | import | studio | mcp
+npm install -D @nookdb/studio  # browse and edit a database while you develop
+npx -y @nookdb/mcp ./app.db    # MCP server: query a database file from an MCP client
 ```
-
-Prebuilt native binaries ship for Linux x64 (glibc + musl) and arm64 (glibc), macOS x64/arm64, and Windows x64/arm64. Requires **Node 22+**.
 
 ## Quick start
 
@@ -73,22 +73,24 @@ const schema = {
       id: s.id(),
       email: s.string().email(),
       role: s.enum(['admin', 'user'] as const),
+      visits: s.number().int().default(0),
     })
     .uniqueIndex('email')
     .index('role'),
 };
 
-const db = await open('./app.db', { schema });
+const db = await open('./app.db', { schema }); // or open(':memory:', { schema }) in tests
 
 await db.users.insert({ id: 'u1', email: 'ali@example.com', role: 'admin' });
+await db.users.update({ id: 'u1' }, { $inc: { visits: 1 } }); // atomic, in the core
 
-const admins = await db.users.find({ role: 'admin' });
-//    ^? { id: string; email: string; role: 'admin' | 'user' }[]
+const admins = await db.users.find({ role: 'admin' }, { sort: { email: 'asc' } });
+//    ^? { id: string; email: string; role: 'admin' | 'user'; visits: number }[]
 
 db.close();
 ```
 
-`db.users` is fully typed from the schema — `find`/`findOne`/`count`/`delete`/`insert` and `live` all infer their argument and return shapes from the `s.*` chain. The Rust core is the authoritative validator.
+`db.users` is fully typed from the schema: `find` / `findOne` / `count` / `aggregate` / `search` / `insert` / `insertMany` / `update` / `upsert` / `delete` and the live queries infer their argument and return shapes from the `s.*` chain. The Rust core is the authoritative validator.
 
 ### Reactive: `live()`
 
@@ -108,7 +110,7 @@ lq.dispose();
 off();
 ```
 
-`LiveQuery<T>` emits a snapshot on every committed write that touches a matching document. The post-commit notifier coalesces rapid commits so subscribers only see the final state.
+A live query emits a snapshot after each commit that changes its result, and nothing when a commit leaves the result as it was. `liveOne(id)`, `liveCount(filter)`, `liveAggregate(spec)` and `liveSearch(query)` work the same way.
 
 ### React: `useLive`
 
@@ -133,7 +135,7 @@ Each helper disposes the query when the component goes away and rebuilds it when
 
 ### Electron multi-process
 
-The renderer uses the same `db.users.find(...)` / `db.users.live(...)` shape as the main process — no IPC code, no manual serialization.
+The renderer uses the same `db.users.find(...)` / `db.users.live(...)` shape as the main process, with no IPC code and no manual serialization.
 
 ```ts
 // main.ts
@@ -160,32 +162,62 @@ import { schema } from './shared/schema';
 const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });
 for await (const list of db.users.live({ role: 'admin' })) render(list);
+
+await db.transaction(async (tx) => {
+  await tx.users.update({ id: 'u1' }, { role: 'user' });
+  await tx.users.insert({ email: 'new@example.com', role: 'admin' });
+}); // all or nothing
 ```
 
-A schema handshake rejects a renderer whose schema differs from the main process's at connect time (throws `NookSchemaError`). Every renderer operation goes through an `Authorizer`; without one, `openHost` refuses them all — see the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/).
+A schema handshake rejects a renderer whose schema differs from the main process's at connect time (`NookSchemaError`). Every renderer operation goes through an `Authorizer`; without one, `openHost` refuses them all. `openUtilityHost` from `@nookdb/electron/utility` runs the same host in an Electron utility process. See the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/).
+
+### Tauri
+
+```rust
+// src-tauri/src/main.rs
+tauri::Builder::default()
+    .plugin(tauri_plugin_nookdb::Builder::new().path("app.db").build())
+```
+
+```ts
+// src/main.ts
+import { connectNook } from '@nookdb/tauri';
+import { schema } from './schema'; // built with `s` from 'nookdb/schema'
+
+const db = await connectNook({ schema });
+const admins = await db.users.find({ role: 'admin' });
+```
+
+See the [Tauri guide](https://nookdb.pages.dev/guides/tauri/) for permissions, collection scopes and what the plugin does not support yet.
 
 ### CLI: `nookdb`
 
 ```
 nookdb backup ./app.db ./snapshot.nbkp
 nookdb restore ./snapshot.nbkp ./app.db --allow-overwrite
-nookdb migrate status ./app.db
-nookdb migrate up ./app.db --versions 1,2,3
+nookdb migrate run ./app.db --migrations ./dist/migrations.js
+nookdb export ./app.db --collection users --out users.csv
+nookdb import ./app.db users.csv --collection users --schema ./dist/schema.js
+nookdb studio ./app.db --schema ./dist/schema.js
 nookdb inspect ./app.db
 ```
 
 ## Packages
 
-| Package             | Purpose                                                   |
-| ------------------- | --------------------------------------------------------- |
-| `nookdb`            | Core TypeScript API (schema, queries, reactive)           |
-| `@nookdb/react`     | `useLive` hook for React                                  |
-| `@nookdb/vue`       | `useLive` composable for Vue                              |
-| `@nookdb/svelte`    | `liveStore` for Svelte 4 and 5                            |
-| `@nookdb/solid`     | `createLive` for Solid                                    |
-| `@nookdb/electron`  | Multi-process bridge — `/main`, `/preload`, `/renderer`   |
-| `@nookdb/cli`       | `nookdb` CLI — `backup`, `restore`, `migrate`, `inspect`, `mcp` |
-| `@nookdb/mcp`       | MCP server — query a database from an MCP client, read-only by default |
+| Package                 | Purpose                                                                 |
+| ----------------------- | ----------------------------------------------------------------------- |
+| `nookdb`                | Core TypeScript API: schema, queries, live queries, transactions        |
+| `@nookdb/electron`      | Electron bridge: `/main`, `/preload`, `/renderer`, `/utility`           |
+| `@nookdb/tauri`         | Tauri 2 webview client, used with the `tauri-plugin-nookdb` crate       |
+| `@nookdb/react`         | `useLive` and `useUndo` for React                                       |
+| `@nookdb/vue`           | `useLive` and `useUndo` for Vue                                         |
+| `@nookdb/svelte`        | `liveStore` and `undoStore` for Svelte 4 and 5                          |
+| `@nookdb/solid`         | `createLive` and `createUndo` for Solid                                 |
+| `@nookdb/cli`           | `nookdb` CLI: `backup`, `restore`, `migrate`, `inspect`, `export`, `import`, `studio`, `mcp` |
+| `@nookdb/studio`        | Development tool to browse, filter, edit and explain a database         |
+| `@nookdb/mcp`           | MCP server: query a database file from an MCP client, read-only by default |
+| `nookdb-core` (crate)   | The Rust storage engine                                                 |
+| `tauri-plugin-nookdb` (crate) | The Tauri 2 plugin that runs the core in the app process          |
 
 ## Development
 

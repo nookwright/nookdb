@@ -1,9 +1,33 @@
 ---
 title: 'Reactive: live()'
-description: Snapshot semantics, subscribe vs AsyncIterator, liveOne and liveCount, and helpers for React, Vue, Svelte and Solid.
+description: Snapshot semantics, subscribe vs AsyncIterator, liveOne, liveCount, liveAggregate and liveSearch, and helpers for React, Vue, Svelte and Solid.
 ---
 
 Every collection has a `.live(filter?, options?)` sibling of `find` that emits a new snapshot on every committed write that touches a matching document. It takes the same [filters and options](/guides/queries/) as `find`, including `sort`, `limit` and `offset`.
+
+## A runnable example
+
+```ts
+import { open, s } from 'nookdb';
+
+const db = await open(':memory:', {
+  schema: {
+    users: s.collection({ id: s.id(), email: s.string(), role: s.enum(['admin', 'user']) }).index('role'),
+  },
+});
+await db.users.insert({ email: 'ali@example.com', role: 'admin' });
+
+const admins = db.users.live({ role: 'admin' }, { sort: { email: 'asc' } });
+const stop = admins.subscribe((rows) => console.log('admins:', rows.map((u) => u.email)));
+await admins.ready(); // admins: [ 'ali@example.com' ]
+
+await db.users.insert({ email: 'can@example.com', role: 'admin' });
+// admins: [ 'ali@example.com', 'can@example.com' ]  (shortly after the commit)
+
+stop();
+admins.dispose();
+db.close();
+```
 
 ## Subscribe pattern
 
@@ -67,7 +91,7 @@ The count is computed in the core and only the number crosses into JavaScript: w
 
 ## Aggregations: `liveAggregate`
 
-`liveAggregate(spec)` keeps the rows of an [aggregation](/guides/queries/#aggregations) up to date:
+`liveAggregate(spec)` keeps the rows of an [aggregation](/guides/aggregations/) up to date:
 
 ```ts
 const totals = db.orders.liveAggregate({ groupBy: 'status', count: true, sum: 'total' });
