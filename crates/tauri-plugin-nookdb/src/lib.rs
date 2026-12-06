@@ -108,7 +108,8 @@ pub fn resolve_webview_path(data_dir: &Path, path: &str, any_path: bool) -> Resu
     }
     let outside = || {
         Error::Forbidden(
-            "backup and restore paths must stay inside the app data directory (see              Builder::allow_any_backup_path)"
+            "backup and restore paths must stay inside the app data directory (see \
+             Builder::allow_any_backup_path)"
                 .to_string(),
         )
     };
@@ -339,11 +340,9 @@ mod tests {
         let dir = std::env::temp_dir().join("nook-app-data");
         let ok = |p: &str| resolve_webview_path(&dir, p, false).unwrap();
         let refused = |p: &str| {
-            assert_eq!(
-                resolve_webview_path(&dir, p, false).unwrap_err().kind(),
-                "forbidden",
-                "{p}"
-            );
+            let err = resolve_webview_path(&dir, p, false).unwrap_err();
+            assert_eq!(err.kind(), "forbidden", "{p}");
+            assert!(!err.to_string().contains("  "), "{err}");
         };
         assert_eq!(ok("snap.nbkp"), dir.join("snap.nbkp"));
         assert_eq!(ok("backups/today.nbkp"), dir.join("backups/today.nbkp"));

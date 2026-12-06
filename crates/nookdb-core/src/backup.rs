@@ -530,6 +530,19 @@ pub fn read_backup<R: std::io::Read>(
     read_backup_with_schema(db, r, opts, None)
 }
 
+/// Why a restore refuses a backup made with another schema.
+const SCHEMA_MISMATCH: &str =
+    "backup schema hash mismatch: the backup was made with another schema \
+     than this database's. Restore it into a database opened with that \
+     schema, or pass skipSchemaCheck (CLI: --skip-schema-check) to restore \
+     it anyway";
+
+/// Why a restore refuses a target that already holds documents.
+const TARGET_NOT_EMPTY: &str =
+    "restore target not empty: the database already holds documents. Pass \
+     allowOverwrite (CLI: --allow-overwrite) to replace them, or restore into \
+     a new database";
+
 /// [`read_backup`] for a database opened with `schema`: the indexes and
 /// full-text indexes `schema` declares are rebuilt, and its references
 /// verified, in the restore's own write transaction.
@@ -573,8 +586,7 @@ pub fn read_backup_with_schema<R: std::io::Read>(
         if let (Some(bh), Some(ch)) = (header.schema_hash, current_schema_hash) {
             if bh != ch {
                 return Err(NookError::Schema {
-                    msg: "backup schema hash mismatch: the backup was made with another schema                           than this database's. Restore it into a database opened with that                           schema, or pass skipSchemaCheck (CLI: --skip-schema-check) to restore                           it anyway"
-                        .into(),
+                    msg: SCHEMA_MISMATCH.into(),
                 });
             }
         }
@@ -605,8 +617,7 @@ pub fn read_backup_with_schema<R: std::io::Read>(
             tx.clear_entries()?;
         } else if tx.has_any_entry()? {
             return Err(NookError::Conflict {
-                msg: "restore target not empty: the database already holds documents. Pass                       allowOverwrite (CLI: --allow-overwrite) to replace them, or restore into                       a new database"
-                    .into(),
+                msg: TARGET_NOT_EMPTY.into(),
             });
         } else {
             // No documents, but the index table may still record indexes

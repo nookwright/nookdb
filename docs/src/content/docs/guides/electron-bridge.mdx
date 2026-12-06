@@ -324,6 +324,8 @@ If the utility process crashes or is killed, every renderer connected to it sees
 With `restart: true` (3 restarts) or `restart: { maxRestarts }`, a new utility process is started, and every attached window is given a fresh port. A page reconnects by calling `connectNook()` again; its live queries do not resume on their own, so subscribe again after reconnecting (or reload the window):
 
 ```ts
+import { connectNook, NookClosedError } from '@nookdb/electron/renderer';
+
 async function connect() {
   const db = await connectNook({ schema });
   db.todos.live().subscribe(render, (err) => {
@@ -332,13 +334,14 @@ async function connect() {
 }
 ```
 
-Without `restart`, the host stays down: windows that connect get a port that closes at once. `host.close()` closes the database cleanly and ends the utility process; it does not count as a crash.
+Without `restart`, the host stays down: windows that connect get a port that closes at once. `host.close()` closes the database cleanly and ends the utility process; it does not count as a crash. Neither does quitting the app: Electron ends every utility process right after the app's `quit` event, and the host neither calls `onExit` listeners nor restarts. Every committed write is already on disk by then.
 
 ### Packaging
 
 - **Build the host module as its own entry** (for example a second `input` in electron-vite's main build). It runs in another process, so it cannot be inlined into `main.js`.
 - **Keep `nookdb` and `@nookdb/electron` out of the bundle**, as for `openHost`: the utility process loads `@nookdb/electron/utility`'s process script and nookdb's native binding from `node_modules`.
-- **Unpack the native binding from the asar archive.** A `.node` file cannot be loaded from inside `app.asar`. electron-builder unpacks native modules on its own; otherwise add `asarUnpack: ['**/*.node']` (electron-builder) or `unpack: '**/*.node'` (Electron Forge's asar option). The binding lives in the per-platform package (`@nookdb/core-win32-x64-msvc` and so on), which nookdb resolves the same way in the utility process as in the main process.
+- **Package the host module with the app.** It can stay inside `app.asar`, like `@nookdb/electron`'s own process script: the utility process starts from inside the archive.
+- **Unpack the native binding from the asar archive.** The binding is a `.node` file in the per-platform package (`@nookdb/binding-win32-x64-msvc`, `@nookdb/binding-darwin-arm64` and so on), which nookdb resolves the same way in the utility process as in the main process. Electron can load a `.node` file from inside `app.asar` only by copying it to a temporary file first, on every start, which is slower and can trip antivirus software; unpack it instead. electron-builder does that on its own for native modules (`app.asar.unpacked/node_modules/@nookdb/binding-…`); to be explicit, or with `smartUnpack` off, add `asarUnpack: ['**/*.node']`. With Electron Forge or `@electron/packager`, set `asar: { unpack: '**/*.node' }` in the packager config.
 
 ## Encrypted database
 
@@ -364,7 +367,7 @@ const host = await openUtilityHost(join(app.getPath('userData'), 'app.db'), {
 
 - **Every renderer call has a timeout**, 30 seconds by default. A call the host does not answer in time rejects with `NookTimeoutError` (from `@nookdb/electron/renderer`). Change it with `connectNook({ schema, timeoutMs })`; `0` waits forever.
 - **`connectNook` waits 10 seconds for the bridge port.** If none arrives (the preload does not call `exposeNookBridge()`, or the main process never attached the window with `host.attach(win)`), it rejects with a `NookTimeoutError` that says so. Change it with `connectNook({ schema, portTimeoutMs })`; `0` waits forever.
-- **When the host goes away** (`host.close()`, the window is detached, the main process ends the port, or the utility process exits), pending calls reject with `NookClosedError`, live queries call their `onError` with it, and later calls reject with it at once.
+- **When the host goes away** (`host.close()`, the window is detached, the main process ends the port, or the utility process exits), pending calls reject with `NookClosedError` (from `@nookdb/electron/renderer`), live queries call their `onError` with it, and later calls reject with it at once.
 
 ## Attachments
 

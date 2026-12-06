@@ -169,3 +169,21 @@ test('utility host: with restart, a new process starts and the page reconnects',
     await app.close();
   }
 });
+
+// ─── Quitting the app ────────────────────────────────────────────────────────
+
+test('utility host: quitting the app is not reported as a crash or restarted', async () => {
+  const app = await launchApp({ host: 'utility', restart: true });
+  let output = '';
+  app.process().stderr?.on('data', (d: Buffer) => (output += d.toString()));
+  app.process().stdout?.on('data', (d: Buffer) => (output += d.toString()));
+  const win = await connectedWindow(app);
+  await win.evaluate(() => window.__app.db.todos.insert({ id: 'a', title: 'before quitting' }));
+  const exited = new Promise<void>((resolve) => app.process().once('exit', () => resolve()));
+  // Electron ends the utility process right after the app's `quit` event.
+  await app.evaluate(({ app: electronApp }) => {
+    electronApp.quit();
+  });
+  await exited;
+  expect(output).not.toContain('exited unexpectedly');
+});

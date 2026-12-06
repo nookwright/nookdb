@@ -147,7 +147,8 @@ impl SearchOptions {
 }
 
 /// Why a search refuses `include`: its hits carry the documents alone.
-const INCLUDE_UNSUPPORTED: &str = "search does not take 'include': read the related documents      with find or findOne on the ids of the hits";
+const INCLUDE_UNSUPPORTED: &str = "search does not take 'include': read the related documents \
+     with find or findOne on the ids of the hits";
 
 /// The searchable fields `opts` asks for, checked against `ir`.
 pub(crate) fn resolve_fields(

@@ -14,7 +14,12 @@ import {
 } from 'nookdb';
 import { Host, type ServerTransport, type SenderInfo } from '../main/host.js';
 import { PermissiveAuthorizer } from '../shared/authorizer.js';
-import { connectNook, NookTimeoutError, type RemoteDatabase } from '../renderer/index.js';
+import {
+  connectNook,
+  NookClosedError as RendererClosedError,
+  NookTimeoutError,
+  type RemoteDatabase,
+} from '../renderer/index.js';
 import type { Envelope, Transport } from '../shared/wire.js';
 import { eventually, quietPeriod } from './helpers/wait.js';
 
@@ -328,6 +333,10 @@ describe('connectNook robustness', () => {
       await eventually(() => expect(errors).toHaveLength(1));
       expect(errors[0]).toBeInstanceOf(NookClosedError);
       await expect(remote.people.find()).rejects.toBeInstanceOf(NookClosedError);
+      // The renderer entry exports the same class, for pages that import
+      // nothing else from nookdb.
+      expect(RendererClosedError).toBe(NookClosedError);
+      expect(errors[0]).toBeInstanceOf(RendererClosedError);
     } finally {
       release?.();
       db.close();

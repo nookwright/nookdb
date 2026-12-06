@@ -11,11 +11,11 @@
  */
 
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import type * as ElectronApi from 'electron';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { Authorizer, BridgeOp, HostHandle, SenderInfo } from '@nookdb/electron/main';
 import { toDescriptor, type SchemaShape } from 'nookdb/schema';
+import { distAsset } from '../assets.js';
 import { toWireError, type WireError } from '../source/errors.js';
 import { studioMayRun } from './access.js';
 
@@ -162,11 +162,6 @@ function makeSession(
   };
 }
 
-/** The built Studio UI and window preload, shipped in the package. */
-function assetPath(rel: string): string {
-  return fileURLToPath(new URL(rel, import.meta.url));
-}
-
 /**
  * Opens nookdb Studio in a new window, connected to `host` (the handle of
  * `openHost`) with `host.attach(win)`. The window loads the Studio UI from
@@ -211,7 +206,7 @@ export function openStudio(host: HostHandle, options: OpenStudioOptions = {}): S
     backgroundColor: '#f3efe3',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: assetPath('./preload.cjs'),
+      preload: distAsset('electron/preload.cjs'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -230,7 +225,7 @@ export function openStudio(host: HostHandle, options: OpenStudioOptions = {}): S
     sessions.delete(webContentsId);
     detach();
   });
-  void win.loadFile(assetPath('../ui/index.html'));
+  void win.loadFile(distAsset('ui/index.html'));
 
   return {
     window: win,

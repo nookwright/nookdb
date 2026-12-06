@@ -11,7 +11,7 @@ import { DEFAULT_PORT_TIMEOUT_MS, electronPortTransport } from './port.js';
 import type { Envelope, Transport } from '../shared/wire.js';
 
 export { NookForbiddenError, NookTimeoutError } from '../shared/errors.js';
-export { NookChangeLogTrimmedError, NookUndoConflictError } from 'nookdb/schema';
+export { NookChangeLogTrimmedError, NookClosedError, NookUndoConflictError } from 'nookdb/schema';
 export type { Transport } from '../shared/wire.js';
 export type {
   RemoteAttachmentData,
