@@ -205,10 +205,34 @@ impl ReadTx {
         };
         let lower = collection_prefix_lower(collection)?;
         let upper = collection_prefix_upper(collection)?;
-        let iter = table
-            .range::<&[u8]>(lower.as_slice()..upper.as_slice())
-            .map_err(map_redb_storage_error)?;
-        open_collection(self.crypto(), collection, collect_entries(iter)?)
+        let raw = collect_visit(|f| visit_table(table, &lower, &upper, f))?;
+        open_collection(self.crypto(), collection, raw)
+    }
+
+    /// Calls `f` with every document of `collection` as `(id, stored
+    /// value)`, in id order, like [`Self::list_collection`] but without
+    /// collecting them first on an unencrypted database. `f` returns
+    /// `Ok(false)` to stop.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::list_collection`], and any error of `f`.
+    pub(crate) fn visit_collection(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
+        let lower = collection_prefix_lower(collection)?;
+        let upper = collection_prefix_upper(collection)?;
+        visit_documents(
+            self.crypto(),
+            collection,
+            |g| self.raw_visit(TableSel::Entries, &lower, &upper, g),
+            f,
+        )
+    }
+
+    /// Calls `f` with every raw secondary-index `(key, value)` pair in
+    /// `[lo, hi)`, in key order, without copying them. The value is the
+    /// document id, sealed on an encrypted database.
+    pub(crate) fn index_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        self.raw_visit(TableSel::Index, lo, hi, f)
     }
 
     /// Returns every `(composite_key, value)` pair across the entire
@@ -277,15 +301,74 @@ impl ReadTx {
     }
 }
 
-fn collect_entries(
-    iter: redb::Range<'_, &'static [u8], &'static [u8]>,
+/// A visitor over `(key, value)` pairs, borrowed from storage for the
+/// duration of the call. Returns `Ok(false)` to stop the walk early.
+pub(crate) type Visit<'f> = &'f mut dyn FnMut(&[u8], &[u8]) -> Result<bool, NookError>;
+
+/// Calls `f` with every `(key, value)` pair of the redb table `t` in
+/// `[lo, hi)`, in key order, without copying them, until `f` returns
+/// `Ok(false)`.
+fn visit_table<T: ReadableTable<&'static [u8], &'static [u8]>>(
+    t: &T,
+    lo: &[u8],
+    hi: &[u8],
+    f: Visit<'_>,
+) -> Result<(), NookError> {
+    if lo >= hi {
+        return Ok(());
+    }
+    for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
+        let (k, v) = r.map_err(map_redb_storage_error)?;
+        if !f(k.value(), v.value())? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Collects what a visit over `[lo, hi)` yields into owned pairs.
+fn collect_visit(
+    visit: impl FnOnce(Visit<'_>) -> Result<(), NookError>,
 ) -> Result<Vec<Entry>, NookError> {
     let mut out = Vec::new();
-    for r in iter {
-        let (k, v) = r.map_err(map_redb_storage_error)?;
-        out.push((k.value().to_vec(), v.value().to_vec()));
-    }
+    visit(&mut |k, v| {
+        out.push((k.to_vec(), v.to_vec()));
+        Ok(true)
+    })?;
     Ok(out)
+}
+
+/// Visits the documents of `collection` as `(id, stored value)` pairs in id
+/// order, given `raw`, a visit over the collection's stored key range.
+///
+/// Unencrypted, the stored keys are the ids and the walk streams straight
+/// from storage. Encrypted, the stored keys are tokens: every document is
+/// opened and the pairs are sorted by id first, as [`open_collection`]
+/// does for a list.
+fn visit_documents(
+    crypto: Option<&Keyring>,
+    collection: &str,
+    raw: impl FnOnce(Visit<'_>) -> Result<(), NookError>,
+    f: Visit<'_>,
+) -> Result<(), NookError> {
+    if crypto.is_none() {
+        return raw(&mut |composite, v| {
+            let id = strip_collection_prefix(composite, collection).ok_or_else(|| {
+                NookError::Corruption {
+                    msg: format!(
+                        "composite key missing expected prefix for collection {collection:?}"
+                    ),
+                }
+            })?;
+            f(id, v)
+        });
+    }
+    for (id, v) in open_collection(crypto, collection, collect_visit(raw)?)? {
+        if !f(&id, &v)? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Which of the two tables a raw key belongs to.
@@ -359,13 +442,26 @@ impl ReadTx {
 
     /// Every raw `(key, value)` pair of table `sel` in `[lo, hi)`.
     fn raw_range(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
-        let Some(t) = self.table_for(sel) else {
-            return Ok(vec![]);
-        };
-        if lo >= hi {
-            return Ok(vec![]);
-        }
-        collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
+        collect_visit(|f| self.raw_visit(sel, lo, hi, f))
+    }
+
+    /// Calls `f` with every raw `(key, value)` pair of table `sel` in
+    /// `[lo, hi)`, in key order, until it returns `Ok(false)`.
+    fn raw_visit(
+        &self,
+        sel: TableSel,
+        lo: &[u8],
+        hi: &[u8],
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        self.table_for(sel)
+            .map_or(Ok(()), |t| visit_table(t, lo, hi, f))
+    }
+
+    /// Calls `f` with every raw search-table `(key, value)` pair in
+    /// `[lo, hi)`, in key order, until it returns `Ok(false)`.
+    pub(crate) fn search_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        self.raw_visit(TableSel::Search, lo, hi, f)
     }
 
     /// Number of keys of table `sel` in `[lo, hi)`, without copying them.
@@ -476,40 +572,46 @@ impl OverlayData {
             .range::<[u8], _>((Bound::Included(lo), Bound::Excluded(hi)))
     }
 
-    /// The snapshot's entries in `[lo, hi)` with the buffered writes
-    /// applied, in key order.
-    fn range(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+    /// Calls `f` with the snapshot's entries in `[lo, hi)` with the
+    /// buffered writes applied, in key order, until it returns `Ok(false)`.
+    /// The snapshot is streamed and merged with the buffer as it goes.
+    fn visit(&self, sel: TableSel, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
         if lo >= hi {
-            return Ok(vec![]);
+            return Ok(());
         }
-        let base = self.base.raw_range(sel, lo, hi)?;
         let mut buffered = self.buffered_range(sel, lo, hi).peekable();
-        let mut out = Vec::with_capacity(base.len());
-        let mut base = base.into_iter().peekable();
-        loop {
-            let take_base = match (base.peek(), buffered.peek()) {
-                (None, None) => break,
-                (Some(_), None) => true,
-                (None, Some(_)) => false,
-                (Some((bk, _)), Some((ok, _))) => bk.as_slice() < ok.as_slice(),
-            };
-            if take_base {
-                if let Some(entry) = base.next() {
-                    out.push(entry);
-                }
-                continue;
-            }
-            if let Some((k, v)) = buffered.next() {
-                // A buffered write shadows the snapshot's value for its key.
-                if base.peek().is_some_and(|(bk, _)| bk == k) {
-                    base.next();
-                }
+        let mut stopped = false;
+        let mut merge = |bk: &[u8], bv: &[u8]| -> Result<bool, NookError> {
+            // Buffered keys before this snapshot key come first.
+            while let Some((k, v)) = buffered.next_if(|(k, _)| k.as_slice() < bk) {
                 if let Some(v) = v {
-                    out.push((k.clone(), v.clone()));
+                    if !f(k, v)? {
+                        stopped = true;
+                        return Ok(false);
+                    }
+                }
+            }
+            // A buffered write shadows the snapshot's value for its key.
+            let go = match buffered.next_if(|(k, _)| k.as_slice() == bk) {
+                Some((k, Some(v))) => f(k, v)?,
+                Some((_, None)) => true,
+                None => f(bk, bv)?,
+            };
+            stopped = !go;
+            Ok(go)
+        };
+        self.base.raw_visit(sel, lo, hi, &mut merge)?;
+        if stopped {
+            return Ok(());
+        }
+        for (k, v) in buffered {
+            if let Some(v) = v {
+                if !f(k, v)? {
+                    break;
                 }
             }
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Number of keys in `[lo, hi)` once the buffered writes are applied.
@@ -819,6 +921,19 @@ impl<'tx> WriteTx<'tx> {
     }
 
     fn raw_range(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
+        collect_visit(|f| self.raw_visit(sel, lo, hi, f))
+    }
+
+    /// Calls `f` with every raw `(key, value)` pair of table `sel` in
+    /// `[lo, hi)` in the uncommitted state of this transaction, in key
+    /// order, until it returns `Ok(false)`.
+    fn raw_visit(
+        &self,
+        sel: TableSel,
+        lo: &[u8],
+        hi: &[u8],
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
         match &self.store {
             Store::Redb {
                 table,
@@ -826,19 +941,29 @@ impl<'tx> WriteTx<'tx> {
                 search_table,
                 attach_table,
             } => {
-                if lo >= hi {
-                    return Ok(vec![]);
-                }
                 let t = match sel {
                     TableSel::Entries => table,
                     TableSel::Index => index_table,
                     TableSel::Search => search_table,
                     TableSel::Attach => attach_table,
                 };
-                collect_entries(t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?)
+                visit_table(t, lo, hi, f)
             }
-            Store::Overlay(o) => o.range(sel, lo, hi),
+            Store::Overlay(o) => o.visit(sel, lo, hi, f),
         }
+    }
+
+    /// Calls `f` with every raw secondary-index `(key, value)` pair in
+    /// `[lo, hi)` in the uncommitted state of this transaction (see
+    /// [`ReadTx::index_visit`]).
+    pub(crate) fn index_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        self.raw_visit(TableSel::Index, lo, hi, f)
+    }
+
+    /// Calls `f` with every raw search-table `(key, value)` pair in
+    /// `[lo, hi)` in the uncommitted state of this transaction.
+    pub(crate) fn search_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        self.raw_visit(TableSel::Search, lo, hi, f)
     }
 
     fn raw_count(&self, sel: TableSel, lo: &[u8], hi: &[u8]) -> Result<usize, NookError> {
@@ -1247,6 +1372,23 @@ impl<'tx> WriteTx<'tx> {
         let upper = collection_prefix_upper(collection)?;
         let raw = self.raw_range(TableSel::Entries, &lower, &upper)?;
         open_collection(self.crypto(), collection, raw)
+    }
+
+    /// Same semantics as `ReadTx::visit_collection`, but reads from the
+    /// current uncommitted state of this write transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::list_collection`], and any error of `f`.
+    pub(crate) fn visit_collection(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
+        let lower = collection_prefix_lower(collection)?;
+        let upper = collection_prefix_upper(collection)?;
+        visit_documents(
+            self.crypto(),
+            collection,
+            |g| self.raw_visit(TableSel::Entries, &lower, &upper, g),
+            f,
+        )
     }
 
     /// Same semantics as `ReadTx::count_collection`, but counts the

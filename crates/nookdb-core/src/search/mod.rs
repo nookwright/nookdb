@@ -46,7 +46,7 @@ use crate::crypto::Keyring;
 use crate::error::NookError;
 use crate::index::engine::{escape_into, id_ref, prefix_successor};
 use crate::schema::ir::CollectionIr;
-use crate::storage::{Entry, ReadTx, WriteTx};
+use crate::storage::{ReadTx, Visit, WriteTx};
 
 pub mod exec;
 pub mod query;
@@ -71,7 +71,9 @@ const ITEM_GAP: u32 = 1;
 /// The storage a search reads: a committed snapshot or a write transaction.
 pub(crate) trait SearchSource {
     fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError>;
-    fn search_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError>;
+    /// Calls `f` with every raw `(key, value)` pair in `[lo, hi)`, in key
+    /// order, without copying them, until it returns `Ok(false)`.
+    fn search_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError>;
     /// The keys the source reads with (`None`: unencrypted database).
     fn search_crypto(&self) -> Option<&Keyring>;
 }
@@ -83,8 +85,8 @@ impl SearchSource for ReadTx {
     fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         Self::search_get(self, k)
     }
-    fn search_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
-        Self::search_range(self, lo, hi)
+    fn search_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        Self::search_visit(self, lo, hi, f)
     }
 }
 
@@ -95,8 +97,8 @@ impl SearchSource for WriteTx<'_> {
     fn search_get(&self, k: &[u8]) -> Result<Option<Vec<u8>>, NookError> {
         Self::search_get(self, k)
     }
-    fn search_range(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError> {
-        Self::search_range(self, lo, hi)
+    fn search_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        Self::search_visit(self, lo, hi, f)
     }
 }
 

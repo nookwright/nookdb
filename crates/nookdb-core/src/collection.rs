@@ -15,7 +15,7 @@ use crate::planner::{self, Access, PlanKind};
 use crate::query::{QueryOptions, SortDir};
 use crate::schema::ir::{CollectionIr, SchemaIr};
 use crate::schema::validate::validate_document;
-use crate::storage::{Entry, ReadTx, WriteTx};
+use crate::storage::{Entry, ReadTx, Visit, WriteTx};
 use crate::timestamps::Clock;
 
 mod aggregate;
@@ -44,7 +44,52 @@ trait DocSource {
     fn index_entries(&self, lo: &[u8], hi: &[u8]) -> Result<Vec<Entry>, NookError>;
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError>;
     fn count_docs(&self, collection: &str) -> Result<usize, NookError>;
+
+    /// Calls `f` with every document of `collection` as `(id, stored
+    /// bytes)`, in id order, until it returns `Ok(false)`. Like
+    /// [`Self::list_docs`] without holding every document at once.
+    fn visit_docs(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
+        for (id, v) in self.list_docs(collection)? {
+            if !f(&id, &v)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Calls `f` with every index entry in `[lo, hi)` as `(key, document
+    /// id)`, in key order, until it returns `Ok(false)`: the entries of
+    /// [`Self::index_entries`] without collecting them first.
+    fn visit_index(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        for (k, id) in self.index_entries(lo, hi)? {
+            if !f(&k, &id)? {
+                break;
+            }
+        }
+        Ok(())
+    }
 }
+
+/// [`DocSource::visit_index`] over a raw index walk `raw`: entry values are
+/// handed over as they are stored when unencrypted, and opened (and so
+/// authenticated) one by one when encrypted.
+fn visit_opened_index(
+    crypto: Option<&Keyring>,
+    raw: impl FnOnce(Visit<'_>) -> Result<(), NookError>,
+    f: Visit<'_>,
+) -> Result<(), NookError> {
+    match crypto {
+        None => raw(f),
+        Some(_) => raw(&mut |k, v| {
+            let id = open_entry_id(crypto, k, v.to_vec())?;
+            f(k, &id)
+        }),
+    }
+}
+
+/// A visitor over documents' JSON text, borrowed from storage when
+/// possible; returns `Ok(false)` to stop.
+type JsonVisit<'f> = &'f mut dyn FnMut(Cow<'_, [u8]>) -> Result<bool, NookError>;
 
 /// Opens the ids stored as the values of index `entries`.
 fn open_index_entries(
@@ -95,6 +140,12 @@ impl DocSource for ReadTx {
     fn count_docs(&self, collection: &str) -> Result<usize, NookError> {
         self.count_collection(collection)
     }
+    fn visit_docs(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
+        self.visit_collection(collection, f)
+    }
+    fn visit_index(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        visit_opened_index(Self::crypto(self), |g| self.index_visit(lo, hi, g), f)
+    }
 }
 
 impl DocSource for WriteTx<'_> {
@@ -128,6 +179,12 @@ impl DocSource for WriteTx<'_> {
     }
     fn count_docs(&self, collection: &str) -> Result<usize, NookError> {
         self.count_collection(collection)
+    }
+    fn visit_docs(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
+        self.visit_collection(collection, f)
+    }
+    fn visit_index(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+        visit_opened_index(Self::crypto(self), |g| self.index_visit(lo, hi, g), f)
     }
 }
 
@@ -304,6 +361,23 @@ impl<'a> Collection<'a> {
         self.codec.decode(bytes)
     }
 
+    /// [`Self::stored_json`] borrowing `bytes` when they already are the
+    /// JSON text (the identity codec).
+    fn stored_json_ref<'b>(&self, bytes: &'b [u8]) -> Result<Cow<'b, [u8]>, NookError> {
+        self.codec.decode_borrowed(bytes)
+    }
+
+    /// [`Self::stored_json`] of bytes the caller owns: returns them as they
+    /// are when they already are the JSON text, without a copy.
+    fn owned_json(&self, bytes: Vec<u8>) -> Result<Vec<u8>, NookError> {
+        let decoded = match self.codec.decode_borrowed(&bytes)? {
+            Cow::Owned(v) => Some(v),
+            Cow::Borrowed(b) if b.as_ptr() == bytes.as_ptr() && b.len() == bytes.len() => None,
+            Cow::Borrowed(b) => Some(b.to_vec()),
+        };
+        Ok(decoded.unwrap_or(bytes))
+    }
+
     /// Decodes one stored document.
     fn decode(&self, bytes: &[u8]) -> Result<Value, NookError> {
         parse_json(&self.stored_json(bytes)?)
@@ -317,35 +391,65 @@ impl<'a> Collection<'a> {
         src: &S,
         access: &Access<'_>,
     ) -> Result<Vec<Vec<u8>>, NookError> {
+        let mut out = Vec::new();
+        self.for_each_candidate(src, access, &mut |json| {
+            out.push(json.into_owned());
+            Ok(true)
+        })?;
+        Ok(out)
+    }
+
+    /// Calls `f` with the JSON text of each candidate of an unordered plan,
+    /// in the order [`Self::candidates`] returns them, until it returns
+    /// `Ok(false)`. Documents are handed over one at a time, borrowed from
+    /// storage when the codec allows it, so nothing but the current
+    /// document is held.
+    fn for_each_candidate<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        access: &Access<'_>,
+        f: JsonVisit<'_>,
+    ) -> Result<(), NookError> {
         match access {
-            Access::Id(id) => src
-                .get_doc(&self.name, id.as_bytes())?
-                .map(|b| self.stored_json(&b))
-                .transpose()
-                .map(|d| d.into_iter().collect()),
-            Access::Index { ranges, .. } => {
+            Access::Id(id) => {
+                if let Some(bytes) = src.get_doc(&self.name, id.as_bytes())? {
+                    f(Cow::Owned(self.owned_json(bytes)?))?;
+                }
+                Ok(())
+            }
+            Access::Index { ranges, .. } if src.crypto().is_some() => {
                 let mut ids = Vec::new();
                 for (lo, hi) in ranges {
                     ids.extend(src.index_values(lo, hi)?);
                 }
-                if src.crypto().is_some() {
-                    // Entries end with id tokens, not ids: return id order,
-                    // like a scan, instead of an order that depends on the key.
-                    ids.sort();
-                }
-                let mut out = Vec::new();
+                // Entries end with id tokens, not ids: return id order,
+                // like a scan, instead of an order that depends on the key.
+                ids.sort();
                 for id in ids {
                     if let Some(bytes) = src.get_doc(&self.name, &id)? {
-                        out.push(self.stored_json(&bytes)?);
+                        if !f(Cow::Owned(self.owned_json(bytes)?))? {
+                            break;
+                        }
                     }
                 }
-                Ok(out)
+                Ok(())
             }
-            Access::Scan => src
-                .list_docs(&self.name)?
-                .iter()
-                .map(|(_, v)| self.stored_json(v))
-                .collect(),
+            Access::Index { ranges, .. } => {
+                let mut go = true;
+                for (lo, hi) in ranges {
+                    if !go {
+                        break;
+                    }
+                    src.visit_index(lo, hi, &mut |_, id| {
+                        if let Some(bytes) = src.get_doc(&self.name, id)? {
+                            go = f(Cow::Owned(self.owned_json(bytes)?))?;
+                        }
+                        Ok(go)
+                    })?;
+                }
+                Ok(())
+            }
+            Access::Scan => src.visit_docs(&self.name, &mut |_, v| f(self.stored_json_ref(v)?)),
         }
     }
 
@@ -578,11 +682,12 @@ impl<'a> Collection<'a> {
         );
         let total = if plan.residual {
             let mut n = 0;
-            for json in self.candidates(src, &plan.access)? {
+            self.for_each_candidate(src, &plan.access, &mut |json| {
                 if matches(&parse_json(&json)?, filter) {
                     n += 1;
                 }
-            }
+                Ok(true)
+            })?;
             n
         } else {
             match &plan.access {

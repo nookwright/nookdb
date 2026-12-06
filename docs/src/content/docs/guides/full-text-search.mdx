@@ -120,7 +120,7 @@ await db.notes.explainSearch('nook* -draft', { fields: ['title'] });
 // }
 ```
 
-`terms` lists the stored words a clause read, which for a prefix are its expansions. A search reads only the index entries of its terms: a word is one lookup and a prefix is one range scan. It never scans the collection.
+`terms` lists the stored words a clause read, which for a prefix are its expansions. A search reads only the index entries of its terms: a word is one lookup and a prefix is one range scan. It never scans the collection. Results are scored best first and only as far as needed: with a `limit`, a candidate whose term counts alone show it cannot reach the page is never fully scored.
 
 ## Transactions
 

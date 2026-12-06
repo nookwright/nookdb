@@ -222,17 +222,17 @@ There is deliberately no `--key <value>` option: command lines are saved in shel
 
 ## Performance
 
-Measured with the benchmark harness (`NOOK_BENCH_SEEDS=10000 NOOK_BENCH_CASES=encryption pnpm --filter @nookdb/benchmarks run run`), release build, Windows 11, Node 24, a collection of 10,000 documents of three short fields with one index:
+Measured with the benchmark harness (`NOOK_BENCH_SEEDS=10000 NOOK_BENCH_CASES=encryption pnpm --filter @nookdb/benchmarks run run`), release build, Windows 11, Node 22, a collection of 10,000 documents of three short fields with one index:
 
 | Operation | Unencrypted | Encrypted |
 | --- | --- | --- |
-| find by id | 0.044 ms | 0.048 ms |
-| find by an indexed field (2,000 matches) | 1.5 ms | 4.5 ms |
-| full scan (10,000 documents) | 5.8 ms | 11.8 ms |
-| single insert (one commit) | 2.54 ms | 2.38 ms |
-| `insertMany` of 100 (one commit) | 2.9 ms | 9.7 ms |
+| find by id | 0.038 ms | 0.037 ms |
+| find by an indexed field (2,000 matches) | 1.2 ms | 3.5 ms |
+| full scan (10,000 documents) | 3.6 ms | 9.6 ms |
+| single insert (one commit) | 2.34 ms | 2.32 ms |
+| `insertMany` of 100 (one commit) | 2.7 ms | 9.8 ms |
 
-A single write is dominated by the commit's fsync, so encryption barely shows. Reads of many documents pay the per-document cost of an AES-GCM open, and indexed reads also sort the matches by id. Batched writes are slower mostly because id tokens are random: documents with neighbouring ids land on different pages of the storage tree, so a commit of 100 new documents rewrites many more pages than it would for ids that sort together. Queries that fall back from an index to a scan (ranges on encrypted fields) cost what a scan costs. Each stored document grows by 33 bytes plus the length of its id (nonce, authentication tag and the encrypted id). Each index entry ends with a 32-byte id token and holds the id encrypted (29 bytes plus its length), and an encrypted field's value in it is a 33-byte hash.
+A single write is dominated by the commit's fsync, so encryption barely shows. Reads of many documents pay the per-document cost of an AES-GCM open, and indexed reads also sort the matches by id. Batched writes are slower mostly because id tokens are random: documents with neighbouring ids land on different pages of the storage tree, so a commit of 100 new documents rewrites many more pages than it would for ids that sort together. The same batch with scattered ids on an unencrypted database costs about as much; the encryption work itself is under a millisecond per 100 documents. Queries that fall back from an index to a scan (ranges on encrypted fields) cost what a scan costs. Each stored document grows by 33 bytes plus the length of its id (nonce, authentication tag and the encrypted id). Each index entry ends with a 32-byte id token and holds the id encrypted (29 bytes plus its length), and an encrypted field's value in it is a 33-byte hash.
 
 ## Limits
 

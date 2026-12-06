@@ -113,9 +113,12 @@ pub struct Keyring {
     seal: Aes256Gcm,
     log: Aes256Gcm,
     attach: Aes256Gcm,
-    id_mac: Zeroizing<[u8; 32]>,
-    index_mac: Zeroizing<[u8; 32]>,
-    attach_mac: Zeroizing<[u8; 32]>,
+    /// HMAC instances already keyed with their subkey: computing a token
+    /// clones one instead of keying a new HMAC (two SHA-256 blocks) per
+    /// call.
+    id_mac: HmacSha256,
+    index_mac: HmacSha256,
+    attach_mac: HmacSha256,
     check: Zeroizing<[u8; 32]>,
 }
 
@@ -151,9 +154,19 @@ fn auth_failed(what: &str) -> NookError {
     }
 }
 
-fn hmac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
+/// An HMAC-SHA256 instance keyed with `key`.
+fn keyed(key: &[u8; 32]) -> HmacSha256 {
     // `new_from_slice` accepts any key length for HMAC; 32 bytes never fails.
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length")
+}
+
+fn hmac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
+    mac_with(&keyed(key), parts)
+}
+
+/// `HMAC(key, parts...)` from an instance already keyed with `key`.
+fn mac_with(keyed: &HmacSha256, parts: &[&[u8]]) -> [u8; 32] {
+    let mut mac = keyed.clone();
     for p in parts {
         mac.update(p);
     }
@@ -189,9 +202,9 @@ impl Keyring {
             seal: aead(INFO_SEAL),
             log: aead(INFO_LOG),
             attach: aead(INFO_ATTACH),
-            id_mac: sub(INFO_ID_MAC),
-            index_mac: sub(INFO_INDEX_MAC),
-            attach_mac: sub(INFO_ATTACH_MAC),
+            id_mac: keyed(&sub(INFO_ID_MAC)),
+            index_mac: keyed(&sub(INFO_INDEX_MAC)),
+            attach_mac: keyed(&sub(INFO_ATTACH_MAC)),
             check: sub(INFO_CHECK),
         }
     }
@@ -269,7 +282,7 @@ impl Keyring {
     /// keys: `HMAC(id_mac, len(collection) | collection | id)`.
     #[must_use]
     pub(crate) fn doc_token(&self, collection: &str, id: &[u8]) -> [u8; TOKEN_LEN] {
-        hmac(
+        mac_with(
             &self.id_mac,
             &[&len32(collection.len()), collection.as_bytes(), id],
         )
@@ -279,7 +292,7 @@ impl Keyring {
     /// equal values still match, but it reveals nothing else.
     #[must_use]
     pub(crate) fn index_hash(&self, collection: &str, field: &str, encoded: &[u8]) -> [u8; 32] {
-        hmac(
+        mac_with(
             &self.index_mac,
             &[
                 &len32(collection.len()),
@@ -298,7 +311,7 @@ impl Keyring {
     /// hashing it.
     #[must_use]
     pub(crate) fn attachment_id(&self, sha256: &[u8; 32]) -> [u8; TOKEN_LEN] {
-        hmac(&self.attach_mac, &[b"nookdb attachment", sha256])
+        mac_with(&self.attach_mac, &[b"nookdb attachment", sha256])
     }
 
     // ── sealing ──────────────────────────────────────────────────────────
@@ -529,6 +542,36 @@ mod tests {
         assert_eq!(again.doc_token("c", b"x"), ring.doc_token("c", b"x"));
         let e = Keyring::from_header(&key(2), &header).unwrap_err();
         assert_eq!(e.kind(), crate::NookErrorKind::Encryption);
+    }
+
+    #[test]
+    fn keyed_instances_give_the_plain_hmac_of_each_subkey() {
+        let k = key(5);
+        let salt = [9; SALT_LEN];
+        let r = Keyring::derive(&k, salt);
+        let hk = Hkdf::<Sha256>::new(Some(&salt), k.bytes());
+        let sub = |info: &[u8]| {
+            let mut okm = [0u8; 32];
+            hk.expand(info, &mut okm).unwrap();
+            okm
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                r.doc_token("c", b"x"),
+                hmac(&sub(INFO_ID_MAC), &[&len32(1), b"c", b"x"])
+            );
+            assert_eq!(
+                r.index_hash("c", "f", b"v"),
+                hmac(
+                    &sub(INFO_INDEX_MAC),
+                    &[&len32(1), b"c", &len32(1), b"f", b"v"]
+                )
+            );
+            assert_eq!(
+                r.attachment_id(&[1; 32]),
+                hmac(&sub(INFO_ATTACH_MAC), &[b"nookdb attachment", &[1; 32]])
+            );
+        }
     }
 
     #[test]

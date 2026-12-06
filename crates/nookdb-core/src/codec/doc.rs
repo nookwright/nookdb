@@ -4,6 +4,8 @@
 //! (JSON bytes <-> stored bytes). The default is identity (plain JSON on
 //! disk). An alternate codec (e.g. at-rest encryption) can be injected
 //! here without modifying this crate.
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use crate::error::NookError;
@@ -43,6 +45,16 @@ pub trait ValueCodec: Send + Sync {
     /// # Errors
     /// Returns `NookError::Corruption` if stored bytes cannot be decoded.
     fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, NookError>;
+
+    /// Like [`Self::decode`], but may return `stored` itself when the stored
+    /// bytes already are the JSON text, which spares a copy on every read.
+    /// The default copies through [`Self::decode`].
+    ///
+    /// # Errors
+    /// As [`Self::decode`].
+    fn decode_borrowed<'a>(&self, stored: &'a [u8]) -> Result<Cow<'a, [u8]>, NookError> {
+        self.decode(stored).map(Cow::Owned)
+    }
 }
 
 /// The default codec: bytes pass through unchanged → plain JSON on disk.
@@ -53,6 +65,9 @@ impl ValueCodec for IdentityCodec {
     }
     fn decode(&self, stored: &[u8]) -> Result<Vec<u8>, NookError> {
         Ok(stored.to_vec())
+    }
+    fn decode_borrowed<'a>(&self, stored: &'a [u8]) -> Result<Cow<'a, [u8]>, NookError> {
+        Ok(Cow::Borrowed(stored))
     }
 }
 

@@ -26,7 +26,7 @@
 //!   document.
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fmt;
 
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
@@ -436,6 +436,19 @@ struct Acc {
     max: Vec<Option<Value>>,
 }
 
+impl Acc {
+    /// Empty accumulators for `[sum, avg, min, max]` fields of these counts.
+    fn empty([sum, avg, min, max]: [usize; 4]) -> Self {
+        Self {
+            count: 0,
+            sum: vec![SumAcc::default(); sum],
+            avg: vec![SumAcc::default(); avg],
+            min: vec![None; min],
+            max: vec![None; max],
+        }
+    }
+}
+
 /// The spec resolved to column positions, ready to fold rows.
 struct Folder<'s> {
     spec: &'s AggregateSpec,
@@ -445,7 +458,42 @@ struct Folder<'s> {
     avg: Vec<usize>,
     min: Vec<usize>,
     max: Vec<usize>,
-    groups: BTreeMap<Vec<u8>, Acc>,
+    groups: Groups,
+}
+
+/// The groups of an aggregation: every group's encoded key and
+/// accumulators, in first-seen order ([`Folder::finish`] orders them by
+/// key).
+#[derive(Default)]
+struct Groups {
+    list: Vec<(Vec<u8>, Acc)>,
+    /// Position in `list` of each key.
+    lookup: HashMap<Vec<u8>, usize>,
+    /// Position in `list` of the group used last: consecutive rows often
+    /// share a group (an index read in group order), and then no lookup is
+    /// needed.
+    last: Option<usize>,
+}
+
+impl Groups {
+    /// The accumulators of group `key`, created with `fresh` when new.
+    fn get_or_insert(&mut self, key: &[u8], fresh: impl FnOnce() -> Acc) -> &mut Acc {
+        let at = match self.last {
+            Some(i) if self.list[i].0 == key => i,
+            _ => {
+                let i = if let Some(&i) = self.lookup.get(key) {
+                    i
+                } else {
+                    self.list.push((key.to_vec(), fresh()));
+                    self.lookup.insert(key.to_vec(), self.list.len() - 1);
+                    self.list.len() - 1
+                };
+                self.last = Some(i);
+                i
+            }
+        };
+        &mut self.list[at].1
+    }
 }
 
 fn present(v: Option<&Value>) -> Option<&Value> {
@@ -469,73 +517,80 @@ impl<'s> Folder<'s> {
             max: pos(&spec.max),
             cols,
             spec,
-            groups: BTreeMap::new(),
+            groups: Groups::default(),
         }
     }
 
+    /// How many accumulators of each operator a group has.
+    fn shape(&self) -> [usize; 4] {
+        [
+            self.sum.len(),
+            self.avg.len(),
+            self.min.len(),
+            self.max.len(),
+        ]
+    }
+
     fn fresh(&self) -> Acc {
-        Acc {
-            count: 0,
-            sum: vec![SumAcc::default(); self.sum.len()],
-            avg: vec![SumAcc::default(); self.avg.len()],
-            min: vec![None; self.min.len()],
-            max: vec![None; self.max.len()],
-        }
+        Acc::empty(self.shape())
+    }
+
+    /// The accumulators of the group `key`, created empty when new.
+    fn group_mut(&mut self, key: &[u8]) -> &mut Acc {
+        let shape = self.shape();
+        self.groups.get_or_insert(key, || Acc::empty(shape))
     }
 
     /// Folds one row: `key` is the encoded group key, `values` the row's
     /// value per column (`None` when missing).
-    fn fold(&mut self, key: &[u8], values: &[Option<&Value>]) {
-        if !self.groups.contains_key(key) {
-            let fresh = self.fresh();
-            self.groups.insert(key.to_vec(), fresh);
-        }
-        let Some(acc) = self.groups.get_mut(key) else {
-            return;
-        };
+    fn fold(&mut self, key: &[u8], values: &[Option<Value>]) {
+        let shape = self.shape();
+        let acc = self.groups.get_or_insert(key, || Acc::empty(shape));
+        let (sum, avg, min, max) = (&self.sum, &self.avg, &self.min, &self.max);
         acc.count += 1;
-        let num = |c: usize| match present(values[c]) {
+        let num = |c: usize| match present(values[c].as_ref()) {
             Some(Value::Number(n)) => Some(n),
             _ => None,
         };
-        for (a, &c) in acc.sum.iter_mut().zip(&self.sum) {
+        for (a, &c) in acc.sum.iter_mut().zip(sum) {
             if let Some(n) = num(c) {
                 a.add(n);
             }
         }
-        for (a, &c) in acc.avg.iter_mut().zip(&self.avg) {
+        for (a, &c) in acc.avg.iter_mut().zip(avg) {
             if let Some(n) = num(c) {
                 a.add(n);
             }
         }
-        for (slot, &c) in acc.min.iter_mut().zip(&self.min) {
-            keep(slot, present(values[c]), Ordering::Less);
+        for (slot, &c) in acc.min.iter_mut().zip(min) {
+            keep(slot, present(values[c].as_ref()), Ordering::Less);
         }
-        for (slot, &c) in acc.max.iter_mut().zip(&self.max) {
-            keep(slot, present(values[c]), Ordering::Greater);
+        for (slot, &c) in acc.max.iter_mut().zip(max) {
+            keep(slot, present(values[c].as_ref()), Ordering::Greater);
         }
     }
 
-    /// Folds a document (or projection) by reading each column from it.
-    /// `key` is a scratch buffer for the group key.
-    fn fold_doc(&mut self, doc: &Map<String, Value>, key: &mut Vec<u8>) {
-        let values: Vec<Option<&Value>> = self.cols.iter().map(|c| doc.get(*c)).collect();
+    /// Folds a row whose column values are in `values`. `key` is a scratch
+    /// buffer for the group key.
+    fn fold_values(&mut self, values: &[Option<Value>], key: &mut Vec<u8>) {
         key.clear();
         for &g in &self.group {
-            encode_component(present(values[g]), key);
+            encode_component(present(values[g].as_ref()), key);
         }
-        self.fold(key, &values);
+        self.fold(key, values);
     }
 
     /// The result rows, sorted and limited.
     fn finish(self) -> Result<(Vec<Value>, usize), NookError> {
         let spec = self.spec;
         // Without groups there is always one row, also over no document.
-        let empty = (spec.group_by.is_empty() && self.groups.is_empty()).then(|| self.fresh());
-        let mut groups = self.groups;
+        let empty = (spec.group_by.is_empty() && self.groups.list.is_empty()).then(|| self.fresh());
+        let mut groups = self.groups.list;
         if let Some(fresh) = empty {
-            groups.insert(Vec::new(), fresh);
+            groups.push((Vec::new(), fresh));
         }
+        // Group keys are distinct: an unstable sort gives the key order.
+        groups.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let n_groups = groups.len();
         let mut rows = Vec::with_capacity(n_groups);
         for (key, acc) in groups {
@@ -756,6 +811,52 @@ impl<'de> Deserialize<'de> for Key<'de> {
     }
 }
 
+/// Decodes only the values of `cols` from a JSON object into `slots` (one
+/// per column, `None` when missing), skipping every other value without
+/// building it. A key given twice keeps its last value, as a [`Map`] does.
+struct SlotProjection<'p> {
+    cols: &'p [&'p str],
+    slots: &'p mut [Option<Value>],
+}
+
+impl<'de> DeserializeSeed<'de> for SlotProjection<'_> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for SlotProjection<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON object")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<(), A::Error> {
+        while let Some(Key(k)) = m.next_key::<Key<'de>>()? {
+            if let Some(i) = self.cols.iter().position(|c| *c == k.as_ref()) {
+                self.slots[i] = Some(m.next_value::<Value>()?);
+            } else {
+                m.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Fills `slots` with the values of `cols` in the document `json` (see
+/// [`SlotProjection`]).
+fn project_slots(json: &[u8], cols: &[&str], slots: &mut [Option<Value>]) -> Result<(), NookError> {
+    for s in slots.iter_mut() {
+        *s = None;
+    }
+    let mut de = serde_json::Deserializer::from_slice(json);
+    SlotProjection { cols, slots }
+        .deserialize(&mut de)
+        .map_err(|e| NookError::Corruption {
+            msg: format!("corrupt document json: {e}"),
+        })
+}
+
 fn project(json: &[u8], fields: &[&str]) -> Result<Map<String, Value>, NookError> {
     let mut de = serde_json::Deserializer::from_slice(json);
     Projection(fields)
@@ -868,7 +969,8 @@ impl Collection<'_> {
     }
 
     /// Folds every entry of the index-only read `walk`; returns the number
-    /// of entries read.
+    /// of entries read. Entries are streamed from storage: only their keys
+    /// are read (and, encrypted, their sealed ids authenticated).
     fn fold_index<S: DocSource + ?Sized>(
         &self,
         src: &S,
@@ -893,37 +995,40 @@ impl Collection<'_> {
                     .any(|ops| ops.contains(&c))
             })
             .collect();
-        let mut decoded: Vec<Option<Value>> = Vec::with_capacity(at.len());
+        let mut decoded: Vec<Option<Value>> = vec![None; at.len()];
+        // `(start, len)` of each index component within the current key.
+        let mut comps: Vec<(usize, usize)> = Vec::with_capacity(idx_fields.len());
         let mut group_key = Vec::new();
         let mut examined = 0;
         for (lo, hi) in ranges {
             if lo >= hi {
                 continue;
             }
-            for (key, _) in src.index_entries(lo, hi)? {
+            src.visit_index(lo, hi, &mut |key, _| {
                 examined += 1;
-                let mut comps: Vec<&[u8]> = Vec::with_capacity(idx_fields.len());
-                let mut rest = key.get(prefix_len..).ok_or_else(corrupt_key)?;
+                comps.clear();
+                let mut pos = prefix_len;
                 for _ in idx_fields {
+                    let rest = key.get(pos..).ok_or_else(corrupt_key)?;
                     let len = component_len(rest).ok_or_else(corrupt_key)?;
-                    comps.push(&rest[..len]);
-                    rest = &rest[len..];
+                    comps.push((pos, len));
+                    pos += len;
                 }
+                let comp = |i: usize| &key[comps[i].0..comps[i].0 + comps[i].1];
                 group_key.clear();
                 for &g in &group_at {
-                    group_key.extend_from_slice(comps[g]);
+                    group_key.extend_from_slice(comp(g));
                 }
-                decoded.clear();
                 for (c, &a) in at.iter().enumerate() {
-                    decoded.push(if used[c] {
-                        Some(decode_component(comps[a]).ok_or_else(corrupt_key)?.0)
+                    decoded[c] = if used[c] {
+                        Some(decode_component(comp(a)).ok_or_else(corrupt_key)?.0)
                     } else {
                         None
-                    });
+                    };
                 }
-                let values: Vec<Option<&Value>> = decoded.iter().map(Option::as_ref).collect();
-                folder.fold(&group_key, &values);
-            }
+                folder.fold(&group_key, &decoded);
+                Ok(true)
+            })?;
         }
         Ok(examined)
     }
@@ -937,50 +1042,34 @@ impl Collection<'_> {
         plan: &planner::Plan<'_>,
         filter: &Value,
     ) -> Result<usize, NookError> {
-        let mut fields = folder.cols.clone();
+        let cols = folder.cols.clone();
+        let mut fields = cols.clone();
         if plan.residual {
             filter_fields(filter, &mut fields);
         }
         let mut examined = 0;
         let mut key = Vec::new();
-        let mut fold = |json: &[u8]| -> Result<(), NookError> {
+        let mut slots: Vec<Option<Value>> = vec![None; cols.len()];
+        // One document at a time, streamed from storage: nothing but the
+        // current document's JSON is held besides the accumulators.
+        self.for_each_candidate(src, &plan.access, &mut |json| {
             examined += 1;
-            let doc = project(json, &fields)?;
             if plan.residual {
-                let doc = Value::Object(doc);
-                if let Value::Object(map) = &doc {
-                    if matches(&doc, filter) {
-                        folder.fold_doc(map, &mut key);
+                let mut doc = Value::Object(project(&json, &fields)?);
+                if !matches(&doc, filter) {
+                    return Ok(true);
+                }
+                if let Value::Object(map) = &mut doc {
+                    for (slot, c) in slots.iter_mut().zip(&cols) {
+                        *slot = map.remove(*c);
                     }
                 }
             } else {
-                folder.fold_doc(&doc, &mut key);
+                project_slots(&json, &cols, &mut slots)?;
             }
-            Ok(())
-        };
-        // One document at a time: nothing but the current document's JSON
-        // is held besides the accumulators.
-        match &plan.access {
-            Access::Scan => {
-                for (_, bytes) in src.list_docs(&self.name)? {
-                    fold(&self.stored_json(&bytes)?)?;
-                }
-            }
-            Access::Index { ranges, .. } => {
-                for (lo, hi) in ranges {
-                    for id in src.index_values(lo, hi)? {
-                        if let Some(bytes) = src.get_doc(&self.name, &id)? {
-                            fold(&self.stored_json(&bytes)?)?;
-                        }
-                    }
-                }
-            }
-            Access::Id(_) => {
-                for json in self.candidates(src, &plan.access)? {
-                    fold(&json)?;
-                }
-            }
-        }
+            folder.fold_values(&slots, &mut key);
+            Ok(true)
+        })?;
         Ok(examined)
     }
 
@@ -1008,14 +1097,7 @@ impl Collection<'_> {
             // Only `count`, no groups: count without reading documents.
             let n = self.count_from(src, &spec.filter, &QueryOptions::default())?;
             if n > 0 {
-                let acc = folder.fresh();
-                folder.groups.insert(
-                    Vec::new(),
-                    Acc {
-                        count: u64::try_from(n).unwrap_or(u64::MAX),
-                        ..acc
-                    },
-                );
+                folder.group_mut(&[]).count = u64::try_from(n).unwrap_or(u64::MAX);
             }
             index_only = !matches!(plan.access, Access::Id(_));
             examined = if index_only { n } else { usize::from(n > 0) };

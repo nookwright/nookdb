@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::{json_array, parse_json, Collection, DocSource};
 use crate::error::NookError;
 use crate::filter::{matches, validate_filter};
-use crate::search::exec::{rank, resolve_fields};
+use crate::search::exec::{rank_lazily, resolve_fields};
 use crate::search::{Query, SearchOptions, SearchPlan, SearchSource};
 use crate::storage::WriteTx;
 
@@ -66,17 +66,19 @@ impl Collection<'_> {
         validate_filter(&opts.filter)?;
         let fields = resolve_fields(&self.name, self.ir, opts.fields.as_deref())?;
         let query = Query::parse(query);
-        let (ranked, clauses) = rank(src, &self.name, &query, &fields)?;
+        // Candidates are handed out best first, scored as they are needed:
+        // the read stops once `offset + limit` results passed the filter.
+        let (mut ranking, clauses) = rank_lazily(src, &self.name, &query, &fields)?;
         let filtered = opts.filter.as_object().is_some_and(|m| !m.is_empty());
         let mut hits = Vec::new();
         let mut examined = 0;
         let mut skipped = 0;
         if opts.limit != Some(0) {
-            for r in &ranked {
+            while let Some(r) = ranking.next(src)? {
                 let Some(bytes) = src.get_doc(&self.name, &r.id)? else {
                     continue;
                 };
-                let json = self.stored_json(&bytes)?;
+                let json = self.owned_json(bytes)?;
                 examined += 1;
                 if filtered && !matches(&parse_json(&json)?, &opts.filter) {
                     continue;
@@ -98,7 +100,7 @@ impl Collection<'_> {
             fields,
             clauses,
             filtered,
-            candidates: ranked.len(),
+            candidates: ranking.candidates(),
             examined,
             returned: hits.len(),
         };

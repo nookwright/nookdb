@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1c36ddf0e64099c4643d74e6e2269673f971122a0f2cc22d22bce5670bde3cd1 # shrinks to committed = [(0, None, None), (0, None, None)], pending = [(0, Some(2), Some(Some(2))), (0, None, Some(None)), (1, Some(0), Some(None))], removed = [true, false, true, false, true, false, true, false, false, false, true, false, false, true, false, true, false, false, true, true, true, false, false, false, false, false, true, true, false, false], encrypted = true
