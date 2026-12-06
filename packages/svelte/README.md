@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # @nookdb/svelte
 
 Svelte stores for [`nookdb`](https://www.npmjs.com/package/nookdb): `liveStore` holds the current result of a live query, and `undoStore` drives undo and redo buttons. Works with Svelte 4 and 5, and with a database from `open()`, an Electron renderer handle or a Tauri webview handle.

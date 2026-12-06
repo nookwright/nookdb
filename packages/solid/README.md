@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # @nookdb/solid
 
 Solid primitives for [`nookdb`](https://www.npmjs.com/package/nookdb): `createLive` keeps accessors on the current result of a live query, and `createUndo` drives undo and redo buttons. Works with a database from `open()`, an Electron renderer handle or a Tauri webview handle.

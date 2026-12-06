@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/nookwright/nookdb/main/.github/assets/nookdb-icon.png" alt="" width="48" height="48" />
+
 # @nookdb/tauri
 
 [nookdb](https://nookdb.pages.dev/) in a Tauri 2 webview. Pairs with the

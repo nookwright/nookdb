@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="./.github/assets/nookdb-logo.png" alt="NookDB" width="128" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/nookdb-mark-dark.png" />
+    <img src="./.github/assets/nookdb-mark.png" alt="NookDB" width="112" />
+  </picture>
 </p>
 
 <h1 align="center">NookDB</h1>

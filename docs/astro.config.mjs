@@ -1,12 +1,24 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import sitemap from '@astrojs/sitemap';
+import { ExpressiveCodeTheme } from '@astrojs/starlight/expressive-code';
+import { readFileSync } from 'node:fs';
 
 // One build serves the whole site. The landing page is plain HTML in public/
 // (index.html, tr/index.html, site.css, site.js, img/, llms.txt; see
 // landing/README.md) and is copied to / and /tr/ as it is. Starlight renders the
 // docs at /quick-start/ and below, and its site title links back to / .
 const site = 'https://nookdb.pages.dev';
+
+// Code blocks: navy paper and cream ink, the same colours as the landing page's
+// code samples. One theme serves both the light and the dark docs.
+const codeTheme = ExpressiveCodeTheme.fromJSONString(
+  readFileSync(new URL('./src/styles/nookdb-code-theme.json', import.meta.url), 'utf8'),
+);
+const fontStack = {
+  text: "'IBM Plex Sans', 'Segoe UI', sans-serif",
+  mono: "'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace",
+};
 
 export default defineConfig({
   site,
@@ -18,16 +30,80 @@ export default defineConfig({
     starlight({
       title: 'nookdb',
       description: 'Schema-first, reactive, local-first database for Electron and Tauri apps.',
-      logo: { src: './src/assets/logo.png' },
+      logo: {
+        light: './src/assets/logo-light.svg',
+        dark: './src/assets/logo-dark.svg',
+        alt: '',
+      },
+      favicon: '/favicon.svg',
       head: [
+        // Brand fonts are self-hosted from public/fonts/ (no third-party requests).
         {
-          tag: 'meta',
-          attrs: { property: 'og:image', content: 'https://nookdb.pages.dev/img/og.png' },
+          tag: 'link',
+          attrs: {
+            rel: 'preload',
+            href: '/fonts/ibm-plex-sans-latin.woff2',
+            as: 'font',
+            type: 'font/woff2',
+            crossorigin: '',
+          },
         },
+        { tag: 'link', attrs: { rel: 'stylesheet', href: '/fonts/fonts.css' } },
+        {
+          tag: 'link',
+          attrs: { rel: 'icon', href: '/favicon-32.png', sizes: '32x32', type: 'image/png' },
+        },
+        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
+        { tag: 'link', attrs: { rel: 'manifest', href: '/site.webmanifest' } },
+        { tag: 'meta', attrs: { name: 'theme-color', content: '#f3efe3' } },
+        // Share card: source is landing/tools/og-card.html (render-brand.cjs).
+        { tag: 'meta', attrs: { property: 'og:image', content: `${site}/img/og.png` } },
         { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
         { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+        {
+          tag: 'meta',
+          attrs: {
+            property: 'og:image:alt',
+            content:
+              'Floor plan of an Electron or Tauri app: three windows as rooms, the database in a nook in the wall, with the words One database. Every window.',
+          },
+        },
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: `${site}/img/og.png` } },
       ],
+      expressiveCode: {
+        themes: [codeTheme],
+        useStarlightUiThemeColors: false,
+        useStarlightDarkModeSwitch: false,
+        styleOverrides: {
+          borderRadius: '0',
+          borderWidth: '2px',
+          borderColor: 'var(--nook-code-border)',
+          codeBackground: 'var(--nook-code-bg)',
+          codeFontFamily: fontStack.mono,
+          uiFontFamily: fontStack.text,
+          codeFontSize: '0.86rem',
+          frames: {
+            shadowColor: 'transparent',
+            editorTabBarBackground: '#0f1f3f',
+            editorActiveTabBackground: 'var(--nook-code-bg)',
+            editorActiveTabForeground: '#f3efe3',
+            editorActiveTabIndicatorTopColor: '#f0a08c',
+            editorActiveTabIndicatorBottomColor: 'transparent',
+            editorTabBarBorderBottomColor: 'rgba(233, 228, 212, 0.18)',
+            editorTabBorderRadius: '0',
+            terminalTitlebarBackground: '#0f1f3f',
+            terminalTitlebarForeground: '#e9e4d4',
+            terminalTitlebarDotsForeground: 'rgba(233, 228, 212, 0.45)',
+            terminalTitlebarBorderBottomColor: 'rgba(233, 228, 212, 0.18)',
+            terminalBackground: 'var(--nook-code-bg)',
+            inlineButtonBackground: '#e9e4d4',
+            inlineButtonForeground: '#e9e4d4',
+            inlineButtonBorder: 'rgba(233, 228, 212, 0.5)',
+            tooltipSuccessBackground: '#24603a',
+          },
+        },
+      },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/nookwright/nookdb' }],
       sidebar: [
         {

@@ -62,8 +62,8 @@ const T = [
     `content="Electron ve Tauri uygulamaları için veritabanı. Kullanıcının bilgisayarında tek dosya; bütün pencereler kendiliğinden güncel kalır."`,
   ],
   [
-    'content="Floor plan of an Electron app: three windows as rooms, the database in a nook in the wall, with the words One database. Every window."',
-    'content="Bir Electron uygulamasının kat planı: odalar olarak üç pencere, duvardaki gömme dolapta veritabanı ve One database. Every window. yazısı."',
+    'content="Floor plan of an Electron or Tauri app: three windows as rooms, the database in a nook in the wall, with the words One database. Every window."',
+    'content="Bir Electron ya da Tauri uygulamasının kat planı: odalar olarak üç pencere, duvardaki gömme dolapta veritabanı ve One database. Every window. yazısı."',
   ],
   [
     '<link rel="canonical" href="https://nookdb.pages.dev/">',

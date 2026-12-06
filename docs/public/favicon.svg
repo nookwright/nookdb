@@ -1,16 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-  <!-- NookDB favicon. Matte black tile + cream n-mark with data-stack lines.
-       Background matches icon.svg (#0B0A09, the site bg palette token) so the
-       favicon and the social/avatar icon read as one identity. -->
-
-  <rect width="48" height="48" fill="#0B0A09" />
-
-  <g stroke="#F2EFEA" stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
-    <path d="M10 10 L10 38" />
-    <path d="M10 17 C10 11 20 10 26 16 L26 28 C26 33 30 34 34 34" />
-    <path d="M34 34 L34 38" />
-    <line x1="18" y1="24" x2="29" y2="24" stroke-width="2.5" />
-    <line x1="18" y1="29" x2="27" y2="29" stroke-width="2.5" />
-    <line x1="18" y1="34" x2="25" y2="34" stroke-width="2.5" opacity="0.6" />
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="0" y="0" width="24" height="24" fill="#f3efe3"/><path d="M3 3H21V21H15V17A3 3 0 0 0 9 17V21H3Z" fill="none" stroke="#1c3767" stroke-width="2.4"/></svg>
