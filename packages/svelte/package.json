@@ -2,7 +2,10 @@
   "name": "@nookdb/svelte",
   "version": "2.0.0",
   "description": "Svelte stores for nookdb — reactive live queries for Svelte apps.",
-  "homepage": "https://github.com/nookwright/nookdb/tree/main/packages/svelte#readme",
+  "homepage": "https://nookdb.pages.dev/guides/svelte/",
+  "bugs": {
+    "url": "https://github.com/nookwright/nookdb/issues"
+  },
   "keywords": [
     "nookdb",
     "svelte",

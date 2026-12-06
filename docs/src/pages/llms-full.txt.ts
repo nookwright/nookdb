@@ -54,10 +54,13 @@ const rank = (id: string) => {
 };
 
 // Strip MDX scaffolding that isn't useful as prose to an LLM: import statements
-// and Starlight component tags (keeping their inner text content).
+// and Starlight component tags (keeping their inner text content). Images
+// point at source assets that are not served under those paths, so only their
+// alt text is kept.
 function toPlainMarkdown(raw: string): string {
   return raw
     .replace(/^import\s.+?;?\s*$/gm, '') // import lines
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '(Screenshot: $1)') // images: keep the description
     .replace(
       /<\/?(Steps|Aside|Tabs|TabItem|Card|CardGrid|LinkCard|Badge|FileTree|Icon)\b[^>]*>/g,
       '',

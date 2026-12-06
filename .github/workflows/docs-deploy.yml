@@ -17,21 +17,29 @@ jobs:
       contents: read
       deployments: write
     steps:
+      # Fail before checkout/install when the deploy credentials are missing,
+      # so the error says what to fix instead of surfacing deep in wrangler.
       - name: Check Cloudflare secrets
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
-            echo "::error::Set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets in this repository (Settings > Secrets and variables > Actions)."
-            exit 1
+          missing=0
+          if [ -z "$CF_TOKEN" ]; then
+            echo "::error title=Missing secret::CLOUDFLARE_API_TOKEN is not set. Create an API token with the 'Cloudflare Pages: Edit' permission and add it under Settings > Secrets and variables > Actions."
+            missing=1
           fi
+          if [ -z "$CF_ACCOUNT" ]; then
+            echo "::error title=Missing secret::CLOUDFLARE_ACCOUNT_ID is not set. Add the id of the Cloudflare account that owns the 'nookdb' Pages project under Settings > Secrets and variables > Actions."
+            missing=1
+          fi
+          exit "$missing"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -43,11 +51,21 @@ jobs:
         run: pnpm --filter @nookdb/docs build
 
       # Run wrangler from outside the pnpm workspace: wrangler-action cannot
-      # install it into this repo's workspace root.
+      # install it into this repo's workspace root. The account id is passed
+      # explicitly so wrangler never guesses an account from the token.
       - name: Publish to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DIST: ${{ github.workspace }}/docs/dist
         working-directory: ${{ runner.temp }}
-        run: npx --yes wrangler@4 pages deploy "$DIST" --project-name=nookdb --branch=main
+        run: |
+          set -o pipefail
+          if ! npx --yes wrangler@4 pages deploy "$DIST" --project-name=nookdb --branch=main 2>&1 | tee wrangler.log; then
+            if grep -qi "does not exist" wrangler.log; then
+              echo "::error title=Pages project not found::The account in CLOUDFLARE_ACCOUNT_ID has no Pages project named 'nookdb'. Check that CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN belong to the account that owns the project."
+            elif grep -qiE "authentication|10000|unauthori[sz]ed" wrangler.log; then
+              echo "::error title=Cloudflare authentication failed::CLOUDFLARE_API_TOKEN was rejected for this account. It needs the 'Cloudflare Pages: Edit' permission on the account in CLOUDFLARE_ACCOUNT_ID."
+            fi
+            exit 1
+          fi

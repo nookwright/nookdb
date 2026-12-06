@@ -12,7 +12,7 @@ Studio is **opened from outside your app**. It is not an admin panel you embed i
 
 Both modes are **read-only unless you ask for write access**.
 
-> Screenshot: the Documents tab at 1280 × 800. On the left, the collections `notes 160`, `todos 3` and `users 48`, with an `fts` tag on the searchable ones. On top, chips reading `offline · file`, `change log` and a red `write`. The table shows `users` with typed columns (`role` as enum tags, `age` right-aligned, dates shortened) under a filter box holding `{ "role": "admin" }`.
+![Studio's Documents tab on the users collection. The sidebar lists notes (160), todos (3) and users (48), with an fts tag on the searchable ones. The top bar shows the offline · file, change log and write chips. The filter box asks for role "admin" and the table shows the ten matching users with typed columns: role as enum tags, age right-aligned, dates shortened.](../../../assets/studio/documents.png)
 
 ## Offline: from the CLI
 
@@ -101,17 +101,23 @@ Press `?` in Studio for the full list of keys. Everything works without the mous
 
 Studio checks it as you type and says what is wrong before running it: invalid JSON, an unknown field, an unknown operator, or an operand of the wrong type (`$in` needs an array, `$contains` works on array fields only). Click a column header to sort by it, Shift+click to add a second sort key. `[` and `]` page, `j` / `k` move through rows and `Enter` opens one. For collections with `.searchable()` fields, a search box (`s`) runs a full-text search with the usual query syntax (`local first`, `nook*`, `"exact phrase"`, `-draft`), ranked best first.
 
-> Screenshot: the table right after the app inserted a document. The new row at the bottom is briefly highlighted in pencil red, the `todos` count in the sidebar has gone from 3 to 4 and bumped, and the status bar reads `INSERT todos 01a2… just now`.
+![A full-text search for "local first" on the notes collection: rows ranked by relevance with a score column, then the id, the authorId ref links, the title and the body.](../../../assets/studio/search.png)
+
+![The todos table right after a document was inserted: the new row "Ship nookdb 2.0" is highlighted at the bottom, the todos count in the sidebar has gone from 3 to 4, the Changes tab shows a badge of 1, and the status bar reads INSERT todos, just now.](../../../assets/studio/live-insert.png)
 
 **Document.** Opens on the right as formatted JSON in schema field order. With write access you can edit it: Studio validates the text against the collection's schema (the same Standard Schema validator that `insert` uses) on every keystroke and lists each problem with its path, and `Save` (`Ctrl+S`) is enabled only when the document is valid. `n` starts a new document from a template of the collection's fields. `Delete` asks for a second click. Read-only Studio shows the document and says how to get write access.
 
+![The document drawer for user u002 with an invalid edit: the email is "grace at example", the role "owner" and the age -3. Under the JSON, Studio lists each problem with its path: email, must be an email address; role, expected one of admin, editor, viewer; age, must be at least 0. Save is disabled.](../../../assets/studio/editor-error.png)
+
 **Explain** (`2`). How the table's current filter and sort run: the index used and how (`id lookup`, `equality lookup`, `lookup of each value`, `range scan`, `prefix scan`, `read in index order`), or a full scan, with how many documents were examined and returned, whether the order came from the index and whether a filter ran on top. For a full scan with a filter, Studio suggests the `.index(...)` that would turn it into a lookup. With a search, the panel shows each search clause, the terms it read and how many documents matched. The collection's indexes are listed alongside, with the one in use circled. An aggregate box runs `aggregate(spec)` and shows the rows together with `explainAggregate`, including whether the result came from the index alone.
 
-> Screenshot: the Explain tab for `{ "stars": { "$gte": 100 } }` on `notes`. A hand-drawn red ellipse circles the word STARS under "index", with "range scan" next to it, above four boxes: examined 26, returned 26, sorted by index no, residual filter no. On the right, the index list with `stars` circled and marked "used".
+![The Explain tab for the filter stars greater than or equal to 100 on notes. A red ellipse circles STARS under "index", with "range scan" next to it, above four boxes: examined 26, returned 26, sorted by index no, residual filter no. Below is the aggregate box; on the right, the list of the collection's indexes with stars circled and marked "used".](../../../assets/studio/explain.png)
 
 **Schema** (`3`). Every field with its type, whether it is optional or nullable, its rules (`min 1`, `int`, `email`, a regex, enum values), whether it is indexed or searchable, where a ref points and what happens on delete, plus the collection's indexes, the collections that reference it, and the fields the database fills in (`.timestamps()`).
 
 **Changes** (`4`). A stream of inserts, updates and deletes as they commit, for the current collection or all of them. Expand an entry to see the document before and after, with the changed fields marked. When the database has a change log, entries come from it, with the history that was recorded before Studio opened. Without one, Studio follows the collections with live queries and shows changes from the moment it opened; for very large collections it reports only that the count changed. The chip in the top bar says which source is in use.
+
+![The Changes tab scoped to todos, reading from the change log with history included. The newest entry, an update, is expanded into before and after JSON with the changed fields done and updatedAt marked; below it are the three inserts from when the database was seeded.](../../../assets/studio/changes.png)
 
 ## Safety
 

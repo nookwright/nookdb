@@ -5,8 +5,13 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
-description = "Core engine for Nook — a schema-first, reactive local-first database for Electron."
+description = "Core engine for nookdb: a schema-first, reactive, local-first database for Electron and Tauri desktop apps."
+documentation = "https://docs.rs/nookdb-core"
+readme = "README.md"
+keywords = ["database", "local-first", "embedded", "reactive", "redb"]
+categories = ["database-implementations", "database"]
 # The crash-safety test spawns `src/bin/crash_worker.rs` and kills it mid-write.
 # Both are dev-only: keep them out of the published crate.
 exclude = ["src/bin/", "tests/crash_safety.rs"]

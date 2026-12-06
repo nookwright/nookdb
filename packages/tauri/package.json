@@ -3,6 +3,9 @@
   "version": "2.0.0",
   "description": "Tauri 2 client for nookdb: the typed database handle, live queries and transactions in the webview, over tauri-plugin-nookdb.",
   "homepage": "https://nookdb.pages.dev/guides/tauri/",
+  "bugs": {
+    "url": "https://github.com/nookwright/nookdb/issues"
+  },
   "keywords": [
     "nookdb",
     "tauri",

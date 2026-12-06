@@ -6,6 +6,7 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/nookwright/nookdb"
 homepage = "https://nookdb.pages.dev/guides/tauri/"
+documentation = "https://docs.rs/tauri-plugin-nookdb"
 rust-version = "1.78"
 description = "Tauri 2 plugin for nookdb: a schema-first, reactive, local-first database, driven from the webview with @nookdb/tauri."
 keywords = ["tauri", "tauri-plugin", "database", "reactive", "local-first"]
