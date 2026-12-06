@@ -5,8 +5,12 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 description = "NAPI-rs binding for nookdb-core."
+readme = "README.md"
+# Shipped to npm as @nookdb/binding, never to crates.io.
+publish = false
 
 [lib]
 crate-type = ["cdylib"]

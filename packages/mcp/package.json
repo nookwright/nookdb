@@ -2,7 +2,10 @@
   "name": "@nookdb/mcp",
   "version": "2.0.0",
   "description": "Model Context Protocol server for nookdb — let an MCP client query a local database, read-only by default.",
-  "homepage": "https://github.com/nookwright/nookdb/tree/main/packages/mcp#readme",
+  "homepage": "https://nookdb.pages.dev/guides/mcp/",
+  "bugs": {
+    "url": "https://github.com/nookwright/nookdb/issues"
+  },
   "keywords": [
     "nookdb",
     "mcp",

@@ -78,7 +78,12 @@ for (let i = 0; i < 48; i++) {
   const doc = {
     id: `u${String(i + 1).padStart(3, '0')}`,
     name,
-    email: `${name.toLowerCase().replace(/[^a-z]+/g, '.')}${i}@example.com`,
+    email: `${name
+      .toLowerCase()
+      .replace(/ı/g, 'i')
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .replace(/[^a-z]+/g, '.')}${i}@example.com`,
     role: roles[i % roles.length],
     age: 19 + ((i * 13) % 47),
   };

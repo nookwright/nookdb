@@ -2,6 +2,13 @@
   "name": "@nookdb/binding",
   "version": "2.0.0",
   "description": "NAPI-rs binding for nookdb-core. Platform-dispatch loader; binary lives in @nookdb/binding-<triple> sibling packages.",
+  "keywords": [
+    "nookdb",
+    "napi",
+    "native",
+    "binding",
+    "database"
+  ],
   "main": "index.js",
   "types": "index.d.ts",
   "files": [
@@ -16,7 +23,10 @@
     "url": "https://github.com/nookwright/nookdb.git",
     "directory": "crates/nookdb-napi"
   },
-  "homepage": "https://github.com/nookwright/nookdb#readme",
+  "homepage": "https://nookdb.pages.dev/",
+  "bugs": {
+    "url": "https://github.com/nookwright/nookdb/issues"
+  },
   "engines": {
     "node": ">= 22"
   },

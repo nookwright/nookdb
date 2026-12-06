@@ -18,6 +18,7 @@ authors = ["Nook contributors"]
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/nookwright/nookdb"
+homepage = "https://nookdb.pages.dev/"
 rust-version = "1.78"
 
 [workspace.lints.rust]

@@ -2,7 +2,10 @@
   "name": "@nookdb/studio",
   "version": "2.0.0",
   "description": "nookdb Studio — a development tool to browse, query, explain and watch a nookdb database, from the CLI or next to a running Electron app.",
-  "homepage": "https://github.com/nookwright/nookdb/tree/main/packages/studio#readme",
+  "homepage": "https://nookdb.pages.dev/guides/studio/",
+  "bugs": {
+    "url": "https://github.com/nookwright/nookdb/issues"
+  },
   "keywords": [
     "nookdb",
     "studio",

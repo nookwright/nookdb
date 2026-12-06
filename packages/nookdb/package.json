@@ -1,7 +1,7 @@
 {
   "name": "nookdb",
   "version": "2.0.0",
-  "description": "Schema-first, reactive, local-first database for Electron desktop apps.",
+  "description": "Schema-first, reactive, local-first database for Electron and Tauri desktop apps.",
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.js",
@@ -53,6 +53,7 @@
   "keywords": [
     "database",
     "electron",
+    "tauri",
     "local-first",
     "reactive",
     "typescript",
@@ -61,7 +62,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/nookwright/nookdb.git"
+    "url": "https://github.com/nookwright/nookdb.git",
+    "directory": "packages/nookdb"
   },
-  "homepage": "https://github.com/nookwright/nookdb#readme"
+  "homepage": "https://nookdb.pages.dev/",
+  "bugs": {
+    "url": "https://github.com/nookwright/nookdb/issues"
+  }
 }

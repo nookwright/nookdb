@@ -2,7 +2,10 @@
   "name": "@nookdb/react",
   "version": "2.0.0",
   "description": "React hooks for nookdb — reactive live queries for React apps.",
-  "homepage": "https://github.com/nookwright/nookdb/tree/main/packages/react#readme",
+  "homepage": "https://nookdb.pages.dev/guides/reactive-live/",
+  "bugs": {
+    "url": "https://github.com/nookwright/nookdb/issues"
+  },
   "keywords": [
     "nookdb",
     "react",
