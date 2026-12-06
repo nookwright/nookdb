@@ -1,6 +1,6 @@
 ---
 title: Electron bridge
-description: Main + preload + renderer setup, schema handshake, Authorizer, timeouts, and what a renderer cannot do yet.
+description: Main + preload + renderer setup, schema handshake, Authorizer, renderer transactions, hosting the database in a utility process, timeouts, and what a renderer cannot do yet.
 ---
 
 The `@nookdb/electron` package lets Electron renderers use the same `db.users.find(...)` / `db.users.live(...)` API as the main process — no IPC code, no manual serialization.
@@ -111,7 +111,7 @@ const host = await openHost(join(app.getPath('userData'), 'app.db'), { schema, a
 ```
 
 - `sender` is `{ frameUrl, origin, webContentsId }` for the window. `attach` fills it in from the page URL; with `connectPort` it is the object you passed.
-- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, include?, search?, liveKind?, aggregate? }`, already parsed: `filter`, `doc`, `docs`, `update`, `options`, `search` and `aggregate` are plain objects (`docs` an array of them), never JSON strings.
+- `op` is `{ collection, kind, filter?, doc?, docs?, update?, options?, include?, search?, liveKind?, aggregate?, txId? }`, already parsed: `filter`, `doc`, `docs`, `update`, `options`, `search` and `aggregate` are plain objects (`docs` an array of them), never JSON strings.
 
 | `kind`       | `filter` | `doc` | `docs` | `update` | `options` (sort / limit / offset) |
 | ------------ | -------- | ----- | ------ | -------- | --------------------------------- |
@@ -183,7 +183,124 @@ When the host is opened with `changeLog` and `undo` (see [Change log and undo](/
 
 `allowCollections([...])` allows one of these when every collection in `op.collections` is listed, and always allows `watchHistory`. A `changes` request reads documents (`before` / `after`) of the listed collections, so treat it like a `find` on each of them; an `undo` writes to them.
 
+An operation made inside a renderer's `db.transaction(cb)` reaches the authorizer like any other, with `op.txId` set to the transaction's id (see [Renderer transactions](#renderer-transactions)).
+
 A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb/electron/renderer`. Requests that are not well-formed (wrong field types, a filter that is not an object, a collection the schema does not declare) are refused with `NookInvalidArgError` before the authorizer is asked.
+
+## Renderer transactions
+
+`db.transaction(cb, options)` works in a renderer with the same API and types as in the main process:
+
+```ts
+const db = await connectNook({ schema });
+
+await db.transaction(async (tx) => {
+  const list = await tx.lists.findOne({ id: listId });
+  if (list === null) throw new Error('the list is gone');
+  await tx.todos.insert({ title, listId });
+  await tx.lists.update({ id: listId }, { $inc: { open: 1 } });
+});
+```
+
+- **`tx.<collection>`** has `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete` and `search`. Reads see the transaction's own writes; nobody else sees them before the commit.
+- **Everything commits together** when the callback resolves, and `transaction` resolves with the callback's result. **When the callback throws**, the transaction is rolled back and `transaction` rejects with the callback's error. As in the main process, a commit fails (and writes nothing) if another writer's commit made one of the transaction's operations fail in the meantime, such as a unique value taken while it was open.
+- **Undo and the change log:** one renderer transaction is one undo step, and `{ undoable: false }` keeps it out of the history, as in the main process. Its changes are recorded in the change log as one commit.
+- **Transactions do not nest.** A `db.transaction` started inside the callback is a separate transaction.
+
+The callback runs in the renderer; the transaction lives on the host. The renderer asks the host to begin one, every `tx` call carries its id, and the renderer sends one commit or rollback at the end. The host keeps the transaction's writes in memory and **holds no write lock while the renderer works**, so a slow or stuck window never blocks other windows or main-process writes. Its reads keep seeing their commits.
+
+**The authorizer checks every operation** inside a transaction, like any other operation, with `op.txId` set. A refused operation rejects that one call with `NookForbiddenError` and leaves the transaction open: catch it to go on, or let it propagate to roll everything back. Beginning, committing and rolling back are not passed to the authorizer: they reach no data, and a commit only writes operations it already allowed one by one.
+
+**The host bounds what a renderer can leave open**, with the `transactions` option of `openHost` (and of `openUtilityHost`):
+
+```ts
+const host = await openHost(path, {
+  schema,
+  authorizer,
+  transactions: { timeoutMs: 10_000, maxOpen: 4 },
+});
+```
+
+| Option      | Default | Meaning                                                                                                                                       |
+| ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeoutMs` | 30 000  | How long a transaction may stay open, from begin to commit. It is then rolled back, and its next call or its commit rejects with `NookTransactionError`. `0` never times out. |
+| `maxOpen`   | 16      | How many transactions one window may have open at once. One more rejects with `NookTransactionError`.                                         |
+
+A transaction is also rolled back when its window closes, reloads or navigates, or its port is dropped. Keep transactions short: read, decide, write. Don't wait for the user inside one.
+
+## Main process or utility process?
+
+`openHost` runs the database in the Electron main process. That is the simplest setup and fits most apps: queries and commits are fast, and they run on the native binding's own threads.
+
+But the main process also handles every window's input, menus and IPC. A large import, a heavy aggregation re-run by many live queries, or a migration over many documents still costs main-process time, and the windows feel it. `openUtilityHost` from `@nookdb/electron/utility` runs the same host in an Electron [utility process](https://www.electronjs.org/docs/latest/api/utility-process) instead, so database work never runs in the main process:
+
+| | `openHost` (main process) | `openUtilityHost` (utility process) |
+| --- | --- | --- |
+| Setup | One call | One call plus a host module |
+| Main process during database work | Busy | Free |
+| Renderer code | `connectNook` | The same `connectNook`, unchanged |
+| A crash in the database host | Takes the app down | Only the utility process; optional restart |
+| Main-process code queries the database | No (renderers only) | No (renderers only) |
+| Authorizer | In the main process | In the utility process, or in main with one round trip per operation |
+
+Use `openHost` unless main-process responsiveness matters for your workload; switching later only changes the main process.
+
+### Setup
+
+Everything that is code (the schema, migrations, usually the authorizer) cannot be sent to another process, so it goes in a **host module** that the utility process imports:
+
+```ts
+// db-host.ts: built as its own entry; runs in the utility process
+import { allowCollections } from '@nookdb/electron/main';
+export { schema } from '../shared/schema';
+export const authorizer = allowCollections(['todos']);
+export const migrations = [/* … */];
+```
+
+```ts
+// main.ts
+import { openUtilityHost } from '@nookdb/electron/utility';
+
+const host = await openUtilityHost(join(app.getPath('userData'), 'app.db'), {
+  module: join(here, 'db-host.js'), // absolute path or file: URL
+  changeLog: true,
+  undo: true,
+  restart: true,
+});
+host.attach(win);
+```
+
+The module exports `schema` (required), and optionally `authorizer` and `migrations`, as named exports or on its default export. The other options (`changeLog`, `undo`, `transactions`) are plain data and are passed to `openUtilityHost`. It resolves once the database is open, and rejects with the error the utility process hit, such as `NookMigrationError`. The handle has `attach(win)`, `connectPort(port, sender)` and `close()`, as with `openHost`, plus `pid` and `onExit(listener)`. The main process only hands each window's port over once; after that the renderer talks to the utility process directly. Preload and renderer code do not change.
+
+### The authorizer
+
+- **Exported from the host module** (recommended): it runs in the utility process, next to the database, with no extra cost.
+- **Passed as `openUtilityHost(path, { module, authorizer })`**: it runs in the main process, where it can use main-process state (which window belongs to which user, for example). Each renderer operation then waits for a round trip through the main process, so this costs a little latency and a little main-process time per operation.
+
+Giving both is an error. With neither, every renderer operation is refused and a warning is logged, as with `openHost`.
+
+### When the utility process exits
+
+If the utility process crashes or is killed, every renderer connected to it sees `NookClosedError`: pending calls reject with it and live queries call `onError` with it. `host.onExit(listener)` is called with `{ code, restarting, restarts }`, and the main process logs the exit.
+
+With `restart: true` (3 restarts) or `restart: { maxRestarts }`, a new utility process is started, and every attached window is given a fresh port. A page reconnects by calling `connectNook()` again; its live queries do not resume on their own, so subscribe again after reconnecting (or reload the window):
+
+```ts
+async function connect() {
+  const db = await connectNook({ schema });
+  db.todos.live().subscribe(render, (err) => {
+    if (err instanceof NookClosedError) setTimeout(connect, 500);
+  });
+}
+```
+
+Without `restart`, the host stays down: windows that connect get a port that closes at once. `host.close()` closes the database cleanly and ends the utility process; it does not count as a crash.
+
+### Packaging
+
+- **Build the host module as its own entry** (for example a second `input` in electron-vite's main build). It runs in another process, so it cannot be inlined into `main.js`.
+- **Keep `nookdb` and `@nookdb/electron` out of the bundle**, as for `openHost`: the utility process loads `@nookdb/electron/utility`'s process script and nookdb's native binding from `node_modules`.
+- **Unpack the native binding from the asar archive.** A `.node` file cannot be loaded from inside `app.asar`. electron-builder unpacks native modules on its own; otherwise add `asarUnpack: ['**/*.node']` (electron-builder) or `unpack: '**/*.node'` (Electron Forge's asar option). The binding lives in the per-platform package (`@nookdb/core-win32-x64-msvc` and so on), which nookdb resolves the same way in the utility process as in the main process.
 
 ## In-memory host
 
@@ -192,7 +309,7 @@ A denied op throws `NookForbiddenError` in the renderer. Import it from `@nookdb
 ## Timeouts and closing
 
 - **Every renderer call has a timeout**, 30 seconds by default. A call the host does not answer in time rejects with `NookTimeoutError` (from `@nookdb/electron/renderer`). Change it with `connectNook({ schema, timeoutMs })`; `0` waits forever.
-- **When the host goes away** (`host.close()`, the window is detached, or the main process ends the port), pending calls reject with `NookClosedError`, live queries call their `onError` with it, and later calls reject with it at once.
+- **When the host goes away** (`host.close()`, the window is detached, the main process ends the port, or the utility process exits), pending calls reject with `NookClosedError`, live queries call their `onError` with it, and later calls reject with it at once.
 
 ## What about live() across windows?
 
@@ -200,13 +317,12 @@ Yes — open the same app in two windows and writes from one render live updates
 
 ## What a renderer cannot do yet
 
-The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete`, `search`, `live`, `liveOne`, `liveCount`, `liveAggregate` and `liveSearch`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. Beyond that:
+The renderer proxy covers the collection methods: `insert`, `insertMany`, `find`, `findOne`, `count`, `aggregate`, `update`, `upsert`, `delete`, `search`, `live`, `liveOne`, `liveCount`, `liveAggregate` and `liveSearch`, with the same [filters, options and update operators](/guides/queries/) as in the main process. `insertMany`, `update` and `upsert` are one request each and atomic, as in the main process. [`db.transaction()`](#renderer-transactions) and the [change log and undo members](#change-log-and-undo) are there too. Beyond that:
 
-- **`db.transaction()` is not on the renderer handle.** The change log and undo members are; see [above](#change-log-and-undo).
 - **`backup`, `restore` and the `migrate*` methods are not on the renderer handle.** Pass `migrations` to `openHost` to run them in the main process.
 - **`explain()`, `explainAggregate()` and `explainSearch()` are not on the renderer handle.** Call them in the main process.
 
 Two limits on the main-process side belong here too:
 
-- **`openHost` does not hand you the database.** Its return value has `attach`, `connectPort` and `close` only, so main-process code cannot query the database it hosts.
+- **`openHost` does not hand you the database.** Its return value has `attach`, `connectPort` and `close` only, so main-process code cannot query the database it hosts. The same goes for `openUtilityHost`.
 - **The file is locked while the Host is open.** A second `open()` of the same file, including by the `nookdb` CLI, fails with a `NookStorageError`. Run `nookdb backup` and the other CLI commands while the app is closed.

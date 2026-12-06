@@ -221,7 +221,7 @@ describe('renderer update and upsert', () => {
 });
 
 describe('RemoteDatabase surface', () => {
-  it('exposes collections, close, disconnect and the history members only', async () => {
+  it('exposes collections, close, disconnect, transaction and the history members only', async () => {
     await withBridge(peopleSchema, (remote) => {
       expect(Object.keys(remote).sort()).toEqual(
         [
@@ -235,6 +235,7 @@ describe('RemoteDatabase surface', () => {
           'onUndoChange',
           'people',
           'redo',
+          'transaction',
           'undo',
         ].sort(),
       );
@@ -246,7 +247,7 @@ describe('RemoteDatabase surface', () => {
     type Remote = RemoteDatabase<typeof peopleSchema>;
     expectTypeOf<Remote>().not.toHaveProperty('backup');
     expectTypeOf<Remote>().not.toHaveProperty('restore');
-    expectTypeOf<Remote>().not.toHaveProperty('transaction');
+    expectTypeOf<Remote>().toHaveProperty('transaction');
     expectTypeOf<Remote>().not.toHaveProperty('listCollectionNames');
     expectTypeOf<Remote>().toHaveProperty('disconnect');
     expectTypeOf<Remote>().toHaveProperty('people');

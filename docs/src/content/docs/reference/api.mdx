@@ -38,6 +38,10 @@ import {
   NookUndoConflictError,      // undo() / redo() refused (extends NookConflictError)
   NookChangeLogTrimmedError,  // db.changes({ since }) resumed past retained entries
 
+  // Integrations (process bridges)
+  beginTransaction,           // (db, { undoable? }) → { tx, commit(), rollback() }, no callback; many may be open
+  watchCommits,               // (db, onCommit) → stop; called after every commit
+
   // Relations
   relationName,               // 'authorId' → 'author', the default relation name of a reference field
   relationsOf,                // collection builder → Map<relation, { field, collection }>
@@ -56,6 +60,7 @@ import type {
   OnDelete, RefOptions,       // s.ref(collection, { onDelete, as })
   SearchOptions, SearchHit, SearchPlan, // collection.search / liveSearch / explainSearch
   TxProxy, TxCollection,      // what db.transaction(cb) passes to cb
+  OpenTransaction,            // what beginTransaction resolves to
   UpdateOps, UpdateOperators, UpdatePatch, UpsertResult, // update / upsert arguments and result
   TimestampsOptions,          // .timestamps({ createdAt?, updatedAt? })
   Migration, MigrationStatus, // open(path, { schema, migrations })
@@ -308,9 +313,53 @@ class LiveQuery<Doc, Value = Doc[]> {
 
 `liveOne(id)` follows the document with that id, `liveOne(filter, options)` the first match after sort and offset; anything other than a string or a filter object throws `NookInvalidArgError`. `liveCount` is counted in the core and emits only when the number changes. `liveSearch` emits when the matching documents or their order change, not when only scores move. See [Reactive: live()](/guides/reactive-live/#kinds-and-placeholders).
 
+## Electron bridge
+
+The [Electron bridge guide](/guides/electron-bridge/) explains each of these in context.
+
+```ts
+// Main process: the host in the main process
+import { openHost, allowCollections, PermissiveAuthorizer } from '@nookdb/electron/main';
+const host = await openHost(path, {
+  schema,
+  authorizer?,                     // Authorizer; without one every renderer op is refused
+  migrations?, changeLog?, undo?,  // as for open()
+  transactions?: { timeoutMs?, maxOpen? }, // renderer transactions: 30 000 ms, 16 per window
+});
+host.attach(win);                  // → detach()
+host.connectPort(port, sender);
+await host.close();
+
+// Main process: the host in an Electron utility process
+import { openUtilityHost } from '@nookdb/electron/utility';
+const host = await openUtilityHost(path, {
+  module,                          // absolute path or file: URL; exports schema, authorizer?, migrations?
+  authorizer?,                     // runs in the main process instead (one round trip per op)
+  changeLog?, undo?, transactions?,
+  restart?: boolean | { maxRestarts? }, // true = 3 restarts
+});
+host.attach(win); host.connectPort(port, sender); await host.close();
+host.pid;                          // the utility process id, while one runs
+host.onExit(({ code, restarting, restarts }) => {}); // → remove()
+
+// Preload
+import { exposeNookBridge } from '@nookdb/electron/preload';
+exposeNookBridge(ipcRenderer);
+
+// Renderer
+import { connectNook, NookForbiddenError, NookTimeoutError } from '@nookdb/electron/renderer';
+const db = await connectNook({ schema, timeoutMs? }); // RemoteDatabase<typeof schema>
+db.todos.find(filter, options);    // every Collection method except explain*
+await db.transaction(async (tx) => { … }, { undoable? }); // runs on the host, as in main
+db.changes(); db.changeLog; db.undo(); db.redo(); db.canUndo; db.onUndoChange(fn);
+db.close();                        // = db.disconnect()
+```
+
+In the renderer, `transaction` rejects with `NookTransactionError` when the host rolled the transaction back first (timeout, `maxOpen` reached), and with `NookForbiddenError` when an uncaught `tx` call was refused. A crashed utility process closes every renderer connection with `NookClosedError`.
+
 ## Other packages
 
-- `@nookdb/electron/main` (`openHost`, the `Authorizer` type), `@nookdb/electron/preload` (`exposeNookBridge`), `@nookdb/electron/renderer` (`connectNook`, `NookForbiddenError`, the `RemoteDatabase` type) — the [multi-process bridge](/guides/electron-bridge/).
+- `@nookdb/electron/main` (`openHost`, the `Authorizer` type), `@nookdb/electron/preload` (`exposeNookBridge`), `@nookdb/electron/renderer` (`connectNook`, `NookForbiddenError`, the `RemoteDatabase` type with [`transaction`](/guides/electron-bridge/#renderer-transactions)), `@nookdb/electron/utility` ([`openUtilityHost`](/guides/electron-bridge/#main-process-or-utility-process), which runs the host in an Electron utility process) — the [multi-process bridge](/guides/electron-bridge/).
 - `@nookdb/react` — the `useLive` and [`useUndo`](/guides/change-log-undo/#undo-buttons) hooks.
 - `@nookdb/vue` — the [`useLive` composable](/guides/vue/) and `useUndo`.
 - `@nookdb/svelte` — the [`liveStore` store](/guides/svelte/) and `undoStore`.

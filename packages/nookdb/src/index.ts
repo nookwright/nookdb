@@ -219,13 +219,19 @@ export async function open<TSchema extends SchemaShape>(
   );
 }
 
-export { assertCollectionNamesAllowed, Database, RESERVED_COLLECTION_NAMES } from './database.js';
+export {
+  assertCollectionNamesAllowed,
+  beginTransaction,
+  Database,
+  RESERVED_COLLECTION_NAMES,
+} from './database.js';
 export type {
   DbEntry,
   TransactionOptions,
   Migration,
   MigrationStatus,
   NativeDatabase,
+  OpenTransaction,
   SchemaDatabase,
   SchemaShape,
   TxCollection,

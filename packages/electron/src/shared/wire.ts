@@ -35,6 +35,9 @@ export type QueryOp =
 /** Database-level history operations a renderer can request. */
 export type HistoryAction = 'read' | 'undo' | 'redo' | 'clearUndo';
 
+/** The steps of a renderer transaction (`db.transaction(cb)` in a renderer). */
+export type TxAction = 'begin' | 'commit' | 'rollback';
+
 export type BridgeOpKind =
   | QueryOp
   | 'subscribe'
@@ -148,6 +151,12 @@ export interface BridgeOp {
    * `watchHistory`.
    */
   collections?: string[];
+  /**
+   * Set when the operation runs inside a renderer's `db.transaction(cb)`:
+   * the host's id for that transaction. The operation's writes become
+   * visible only if the transaction commits. Absent outside a transaction.
+   */
+  txId?: string;
 }
 
 /** The full-text part of a `search` operation. */
@@ -180,6 +189,8 @@ export type Envelope =
       argsJson: string;
       /** Query options, or for `aggregate` the aggregation without its filter. */
       optionsJson?: string | undefined;
+      /** The transaction the op runs in (from a `tx` `begin`); absent outside one. */
+      txId?: string | undefined;
     }
   | {
       type: 'subscribe';
@@ -210,6 +221,17 @@ export type Envelope =
   | { type: 'history-unwatch' }
   /** Host to renderer: something was committed; the current undo state. */
   | { type: 'history-ping'; state: UndoState }
+  /**
+   * Renderer to host: a transaction step. `begin` (with `undoable`) is
+   * answered with `{ txId }`; `commit` and `rollback` name the `txId`.
+   */
+  | {
+      type: 'tx';
+      id: string;
+      action: TxAction;
+      txId?: string | undefined;
+      undoable?: boolean | undefined;
+    }
   | { type: 'response'; id: string; ok: true; value: unknown }
   | { type: 'response'; id: string; ok: false; error: SerializedError }
   | {

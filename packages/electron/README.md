@@ -10,7 +10,7 @@ npm install @nookdb/electron nookdb
 
 Peer deps: `nookdb ^2.0.0`, `electron >= 28`.
 
-There is no root (`@nookdb/electron`) import: each entry point targets one Electron process, so import from `/main`, `/preload` or `/renderer` explicitly. This keeps main-process code out of preload and renderer bundles.
+There is no root (`@nookdb/electron`) import: each entry point targets one Electron process, so import from `/main`, `/preload`, `/renderer` or `/utility` explicitly. This keeps main-process code out of preload and renderer bundles.
 
 ## Three-process layout
 
@@ -53,11 +53,41 @@ const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });
 ```
 
-`connectNook` returns a `RemoteDatabase`: the schema's collections (`insert`, `find`, `findOne`, `count`, `delete`, `update`, `upsert`, `live`) plus `close()` and `disconnect()`, which close the bridge. Database-level operations (`backup`, `restore`, migrations, `transaction`) are main-process only.
+`connectNook` returns a `RemoteDatabase`: the schema's collections (`insert`, `find`, `findOne`, `count`, `delete`, `update`, `upsert`, `live`, ...), `transaction(cb, options)`, the change log and undo members, plus `close()` and `disconnect()`, which close the bridge. `backup`, `restore` and migrations are main-process only.
+
+```ts
+await db.transaction(async (tx) => {
+  await tx.todos.insert({ title: 'ship' });
+  await tx.lists.update({ id: listId }, { $inc: { open: 1 } });
+}); // commits together; a throw rolls back
+```
+
+Renderer transactions run on the host without holding a write lock. The host rolls back one that stays open longer than `transactions.timeoutMs` (30 s) or whose window closes or reloads, and allows `transactions.maxOpen` (16) per window: `openHost(path, { schema, authorizer, transactions: { timeoutMs, maxOpen } })`.
 
 The renderer entry imports nothing from Node.js; it depends only on `nookdb/schema`, the browser-safe part of `nookdb`. Build the shared schema with `import { s } from 'nookdb/schema'`.
 
 A schema handshake rejects a renderer whose schema differs from the main process's (`NookSchemaError`). Every renderer operation goes through an `Authorizer`, which gets `(sender, op)` with `op = { collection, kind, filter?, doc?, update?, options? }` already parsed (`update` and `upsert` arrive as one op each). **Without an `authorizer`, `openHost` refuses every operation** and warns once; pass `allowCollections([...])`, your own `Authorizer`, or `new PermissiveAuthorizer()` to allow everything.
+
+## Hosting the database in a utility process
+
+`openUtilityHost` from `@nookdb/electron/utility` runs the same host in an Electron `utilityProcess`, so database work never runs in the main process. Renderer and preload code stay the same.
+
+```ts
+// db-host.ts, built as its own entry: imported by the utility process
+import { allowCollections } from '@nookdb/electron/main';
+export { schema } from './shared/schema';
+export const authorizer = allowCollections(['users']);
+
+// main.ts
+import { openUtilityHost } from '@nookdb/electron/utility';
+const host = await openUtilityHost(join(app.getPath('userData'), 'app.db'), {
+  module: join(here, 'db-host.js'),
+  restart: true,
+});
+host.attach(win);
+```
+
+If the utility process exits, renderers see `NookClosedError`; with `restart`, a new process starts and pages reconnect with `connectNook()`. Unpack `.node` files from the asar archive when packaging.
 
 Calls time out after 30 s (`connectNook({ schema, timeoutMs })`) with `NookTimeoutError`; when the host closes, pending calls reject and live queries fail with `NookClosedError`.
 

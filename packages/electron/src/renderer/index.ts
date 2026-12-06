@@ -14,6 +14,7 @@ export { NookForbiddenError, NookTimeoutError } from '../shared/errors.js';
 export { NookChangeLogTrimmedError, NookUndoConflictError } from 'nookdb/schema';
 export type { Transport } from '../shared/wire.js';
 export type { RemoteCollection, RemoteDatabase } from './proxy.js';
+export type { RemoteTransaction } from './transaction.js';
 export { DEFAULT_RPC_TIMEOUT_MS };
 
 export interface ConnectNookOptions<TSchema extends SchemaShape> {
@@ -35,9 +36,9 @@ let nextClientId = 1;
  * Electron `MessagePort` relayed by the preload's `exposeNookBridge`) or
  * accepts an injected `Transport`, runs the handshake, and returns a typed
  * {@link RemoteDatabase} handle: the schema's collections, the change log
- * and undo members, plus `close()` / `disconnect()`, which close the
- * transport. Other database-level operations (`backup`, `restore`,
- * migrations, `transaction`) are main-process only.
+ * and undo members, `transaction(cb, options)`, plus `close()` /
+ * `disconnect()`, which close the transport. Other database-level
+ * operations (`backup`, `restore`, migrations) are main-process only.
  *
  * A collection named like a handle member (`close`, `disconnect`, or any
  * main-process database method) is rejected with `NookSchemaError` before

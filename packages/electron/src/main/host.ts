@@ -8,6 +8,9 @@
  * success the port is promoted to "hello seen" and query/subscribe
  * requests are authorized and routed.
  *
+ * Renderer transactions (`tx` envelopes, and queries carrying a `txId`)
+ * are kept per port by `PortTransactions` (see `transactions.ts`).
+ *
  * Subscriptions use `Collection.live()` on the main side, with the same
  * coalesce + dispose semantics. Each live query's snapshots are forwarded
  * as `subscribe-emit` envelopes.
@@ -40,6 +43,11 @@ import type {
   SerializedError,
 } from '../shared/wire.js';
 import { parseRequest, type ParsedRequest } from './validate.js';
+import {
+  PortTransactions,
+  resolveTransactionOptions,
+  type HostTransactionOptions,
+} from './transactions.js';
 
 /**
  * The server-side transport interface. Same shape as the renderer-side
@@ -72,6 +80,8 @@ interface PortState {
   closed: boolean;
   /** Stops this port's `history-ping`s, while it watches. */
   unwatchHistory: (() => void) | undefined;
+  /** The renderer transactions this port has open. */
+  txs: PortTransactions;
 }
 
 /** What the host knows about the database's undo setup. */
@@ -209,13 +219,16 @@ export class Host<TSchema extends SchemaShape> {
   readonly #authorizer: Authorizer;
   readonly #ports = new Set<PortState>();
   readonly #undoCollections: string[];
+  readonly #txLimits: Required<HostTransactionOptions>;
 
   constructor(
     db: SchemaDatabase<TSchema>,
     schema: TSchema,
     authorizer: Authorizer,
     history?: HostHistoryOptions,
+    transactions?: HostTransactionOptions,
   ) {
+    this.#txLimits = resolveTransactionOptions(transactions);
     this.#db = db;
     this.#schema = schema;
     this.#expectedDescriptor = canonicalize(JSON.parse(toDescriptor(schema as never)) as unknown);
@@ -234,6 +247,7 @@ export class Host<TSchema extends SchemaShape> {
       helloSeen: false,
       closed: false,
       unwatchHistory: undefined,
+      txs: new PortTransactions(this.#db as never, this.#txLimits),
     };
     this.#ports.add(state);
     transport.onmessage((env) => {
@@ -337,6 +351,28 @@ export class Host<TSchema extends SchemaShape> {
         state.unwatchHistory?.();
         state.unwatchHistory = undefined;
         return;
+      case 'tx':
+        await this.#handleTx(state, req);
+        return;
+    }
+  }
+
+  /**
+   * A renderer transaction step. Not authorized: `begin` and `rollback`
+   * reach no data, and `commit` writes only operations the authorizer
+   * already allowed one by one.
+   */
+  async #handleTx(state: PortState, req: Extract<ParsedRequest, { kind: 'tx' }>): Promise<void> {
+    try {
+      let value: unknown;
+      if (req.action === 'begin') value = { txId: await state.txs.begin(req.undoable) };
+      else if (req.action === 'commit') await state.txs.commit(req.txId ?? '');
+      else await state.txs.rollback(req.txId ?? '');
+      if (state.closed) return;
+      state.transport.postMessage({ type: 'response', id: req.id, ok: true, value });
+    } catch (err) {
+      if (state.closed) return;
+      this.#respondError(state, req.id, serializeError(err));
     }
   }
 
@@ -462,7 +498,10 @@ export class Host<TSchema extends SchemaShape> {
     req: Extract<ReturnType<typeof parseRequest>, { kind: 'query' }>,
   ): Promise<void> {
     try {
-      const coll = this.#getCollection(req.collection);
+      let coll = this.#getCollection(req.collection);
+      if (req.txId !== undefined) {
+        coll = state.txs.collection(req.txId, req.collection) as CollectionHandle;
+      }
       const op = bridgeOp(
         req.collection,
         req.op,
@@ -475,6 +514,7 @@ export class Host<TSchema extends SchemaShape> {
         req.aggregate,
         req.search,
       );
+      if (req.txId !== undefined) op.txId = req.txId;
       if (!(await this.#authorize(state, op))) {
         this.#respondError(state, req.id, {
           kind: 'forbidden',
@@ -523,11 +563,9 @@ export class Host<TSchema extends SchemaShape> {
       else if (req.liveKind === 'count') lq = coll.liveCount(req.filter);
       else if (req.liveKind === 'aggregate') {
         lq = coll.liveAggregate({ ...op.aggregate, filter: req.filter });
-      }
-      else if (req.liveKind === 'search') {
+      } else if (req.liveKind === 'search') {
         lq = coll.liveSearch(op.search?.query ?? '', searchCall(op));
-      }
-      else lq = coll.live(req.filter, req.options);
+      } else lq = coll.live(req.filter, req.options);
 
       // The native registration is async: wait for the real initial snapshot,
       // otherwise a slow registration hands the renderer an empty result.
@@ -663,6 +701,7 @@ export class Host<TSchema extends SchemaShape> {
     state.closed = true;
     state.unwatchHistory?.();
     state.unwatchHistory = undefined;
+    state.txs.dispose();
     for (const [, handle] of state.subs) handle.dispose();
     state.subs.clear();
     this.#ports.delete(state);

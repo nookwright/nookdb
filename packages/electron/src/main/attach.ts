@@ -77,6 +77,25 @@ export function attachWindow<P extends AttachPort>(
   win: AttachableWindow,
   deps: AttachDeps<P>,
 ): () => void {
+  return attachWindowControl(win, deps).detach;
+}
+
+/** An attached window, as {@link attachWindowControl} returns it. */
+export interface AttachedWindow {
+  /** Disconnects the window and stops watching it. */
+  detach: () => void;
+  /**
+   * Gives the loaded page a fresh port now, dropping the current one (used
+   * after the database process restarted). Does nothing once detached.
+   */
+  reconnect: () => void;
+}
+
+/** {@link attachWindow}, also able to reconnect the window on demand. */
+export function attachWindowControl<P extends AttachPort>(
+  win: AttachableWindow,
+  deps: AttachDeps<P>,
+): AttachedWindow {
   const wc = win.webContents;
   if (wc.isDestroyed()) {
     throw new Error('[invalid_arg] attach: the window has already been destroyed');
@@ -111,5 +130,10 @@ export function attachWindow<P extends AttachPort>(
   // Attached after the page finished loading: no did-finish-load is coming.
   if (!wc.isLoading() && wc.getURL() !== '') hookUp();
 
-  return detach;
+  return {
+    detach,
+    reconnect: () => {
+      if (!detached && !wc.isDestroyed() && !wc.isLoading()) hookUp();
+    },
+  };
 }

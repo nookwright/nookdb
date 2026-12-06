@@ -50,6 +50,12 @@ export interface SenderInfo {
  * `watchHistory`) arrive with `collection: '*'` and the collections they
  * reach in `collections` (see {@link BridgeOp}).
  *
+ * An operation made inside a renderer's `db.transaction(cb)` arrives like
+ * any other, with `txId` set; refusing it rejects that call only, and the
+ * renderer may go on or roll back. Beginning, committing and rolling back
+ * a transaction are not authorized: they reach no data, and a commit only
+ * writes operations that were allowed one by one.
+ *
  * `openHost` refuses every operation when no authorizer is given. Pass
  * {@link allowCollections} for the common case, a class of your own for
  * anything finer, or {@link PermissiveAuthorizer} to allow everything.

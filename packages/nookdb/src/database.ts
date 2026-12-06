@@ -1,6 +1,7 @@
 import {
   mapNativeError,
   NookError,
+  NookInvalidArgError,
   NookMigrationError,
   NookSchemaError,
   NookTransactionError,
@@ -479,6 +480,90 @@ async function runTransaction<TSchema extends SchemaShape, T>(
   }
 }
 
+/**
+ * A write transaction opened with {@link beginTransaction}: run operations
+ * on `tx`, then end it with exactly one `commit()` or `rollback()`.
+ */
+export interface OpenTransaction<TSchema extends SchemaShape> {
+  /** The same proxy `db.transaction` passes to its callback. */
+  readonly tx: TxProxy<TSchema>;
+  /**
+   * Writes every operation in one durable write. Rejects with the
+   * operation's error if another writer's commit made one of them fail
+   * (nothing is written then), and with {@link NookTransactionError} when
+   * the transaction already ended.
+   */
+  commit(): Promise<void>;
+  /** Discards the transaction. Does nothing once it has ended. */
+  rollback(): Promise<void>;
+}
+
+type TransactionOpener = (undoable: boolean) => Promise<OpenTransaction<SchemaShape>>;
+
+const transactionOpeners = new WeakMap<object, TransactionOpener>();
+
+/**
+ * Opens a write transaction on `db` (a handle returned by
+ * `open(path, { schema })`) without a callback, for integrations that
+ * drive a transaction from somewhere else, such as a renderer process
+ * over a bridge. Application code uses `db.transaction(cb)`.
+ *
+ * Unlike `db.transaction`, any number of these may be open at the same
+ * time; each one is independent. An open transaction holds no lock: other
+ * writers keep committing, and its reads see their commits (see
+ * `db.transaction`). Its writes stay in memory until `commit()`. A
+ * transaction that is never ended keeps that memory, so always end it.
+ *
+ * @throws {NookInvalidArgError} when `db` is not a database handle.
+ */
+export async function beginTransaction<TSchema extends SchemaShape>(
+  db: SchemaDatabase<TSchema>,
+  options?: TransactionOptions,
+): Promise<OpenTransaction<TSchema>> {
+  const opener = transactionOpeners.get(db);
+  if (opener === undefined) {
+    throw new NookInvalidArgError('beginTransaction: not a database handle');
+  }
+  return (await opener(options?.undoable !== false)) as unknown as OpenTransaction<TSchema>;
+}
+
+/** The {@link TransactionOpener} of the handle over `native`. */
+function transactionOpener<TSchema extends SchemaShape>(
+  native: NativeSchemaDatabase,
+  schema: TSchema,
+): (undoable: boolean) => Promise<OpenTransaction<TSchema>> {
+  return async (undoable) => {
+    let txHandle: number;
+    try {
+      txHandle = undoable ? await native.beginWriteTxn() : await native.beginWriteTxn(false);
+    } catch (err) {
+      throw mapNativeError(err);
+    }
+    let ended = false;
+    return {
+      tx: makeTxProxy<TSchema>(native, txHandle, schema),
+      async commit(): Promise<void> {
+        if (ended) throw new NookTransactionError('the transaction has already ended');
+        ended = true;
+        try {
+          await native.commitWriteTxn(txHandle);
+        } catch (err) {
+          throw err instanceof NookError ? err : mapNativeError(err);
+        }
+      },
+      async rollback(): Promise<void> {
+        if (ended) return;
+        ended = true;
+        try {
+          await native.rollbackWriteTxn(txHandle);
+        } catch {
+          // Already gone on the native side: nothing left to discard.
+        }
+      },
+    };
+  };
+}
+
 /** Largest migration version the ledger can store (`u32`). */
 const MAX_MIGRATION_VERSION = 0xffff_ffff;
 
@@ -658,6 +743,7 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
   };
   defineHistoryMembers(handle, history.members);
   registerCommitWatch(handle, (onCommit) => backend.watch(onCommit));
+  transactionOpeners.set(handle, transactionOpener(native, schema) as TransactionOpener);
 
   // Checked against the handle's actual members so a newly added db-level
   // method can never be silently overwritten by a collection.

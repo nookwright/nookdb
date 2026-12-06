@@ -9,7 +9,7 @@
  */
 
 import type { QueryOptions } from 'nookdb/schema';
-import type { BridgeSearch, HistoryAction, LiveKind, QueryOp } from '../shared/wire.js';
+import type { BridgeSearch, HistoryAction, LiveKind, QueryOp, TxAction } from '../shared/wire.js';
 
 const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
   'insert',
@@ -45,6 +45,8 @@ export type ParsedRequest =
       aggregate: Record<string, unknown> | undefined;
       /** The query of a `search`; otherwise undefined. */
       search?: BridgeSearch | undefined;
+      /** The renderer transaction the op runs in; undefined outside one. */
+      txId?: string | undefined;
     }
   | {
       kind: 'subscribe';
@@ -68,6 +70,15 @@ export type ParsedRequest =
       read: { since: number; limit: number; collections: string[] | undefined } | undefined;
     }
   | { kind: 'watch'; id: string }
+  | {
+      kind: 'tx';
+      id: string;
+      action: TxAction;
+      /** The transaction to end; undefined for `begin`. */
+      txId: string | undefined;
+      /** For `begin`: `false` keeps the transaction out of the undo history. */
+      undoable: boolean;
+    }
   | { kind: 'unwatch' }
   /** A host-to-renderer envelope type; never sent by a well-behaved renderer. */
   | { kind: 'ignore' }
@@ -133,7 +144,8 @@ const LIVE_KINDS: ReadonlySet<string> = new Set<LiveKind>([
  * core).
  */
 function aggregationJson(env: Record<string, unknown>): Record<string, unknown> {
-  if (env.optionsJson === undefined) throw new Invalid('an aggregation needs its spec in optionsJson');
+  if (env.optionsJson === undefined)
+    throw new Invalid('an aggregation needs its spec in optionsJson');
   const spec = objectJson(env, 'optionsJson', 'the aggregation');
   if (Object.hasOwn(spec, 'filter')) {
     throw new Invalid("the aggregation's filter belongs in the filter argument");
@@ -226,8 +238,43 @@ function liveKindOf(env: Record<string, unknown>): LiveKind {
   return kind as LiveKind;
 }
 
+const TX_ACTIONS: ReadonlySet<string> = new Set<TxAction>(['begin', 'commit', 'rollback']);
+
+/** Parses a `tx` envelope (a renderer transaction step). */
+function parseTx(raw: Record<string, unknown>): ParsedRequest {
+  const action = str(raw, 'action');
+  if (!TX_ACTIONS.has(action)) throw new Invalid(`unknown transaction action '${action}'`);
+  if (raw.undoable !== undefined && typeof raw.undoable !== 'boolean') {
+    throw new Invalid("'undoable' must be a boolean");
+  }
+  return {
+    kind: 'tx',
+    id: str(raw, 'id'),
+    action: action as TxAction,
+    txId: action === 'begin' ? undefined : str(raw, 'txId'),
+    undoable: raw.undoable !== false,
+  };
+}
+
 /** Checks and parses one raw value received from a renderer. */
 export function parseRequest(raw: unknown): ParsedRequest {
+  const req = parseEnvelope(raw);
+  // A query may run inside a renderer transaction.
+  if (req.kind === 'query' && isRecord(raw) && raw.txId !== undefined) {
+    if (typeof raw.txId !== 'string') {
+      return {
+        kind: 'invalid',
+        type: 'query',
+        id: req.id,
+        message: "malformed query envelope: 'txId' must be a string",
+      };
+    }
+    req.txId = raw.txId;
+  }
+  return req;
+}
+
+function parseEnvelope(raw: unknown): ParsedRequest {
   if (!isRecord(raw) || typeof raw.type !== 'string') {
     return { kind: 'invalid', type: undefined, id: undefined, message: 'not an envelope' };
   }
@@ -375,6 +422,8 @@ export function parseRequest(raw: unknown): ParsedRequest {
       }
       case 'history-watch':
         return { kind: 'watch', id: str(raw, 'id') };
+      case 'tx':
+        return parseTx(raw);
       case 'history-unwatch':
         return { kind: 'unwatch' };
       case 'hello-ack':

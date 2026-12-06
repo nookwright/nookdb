@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>nook e2e app</title>
+    <script type="importmap">
+      { "imports": { "nookdb/schema": "../../../node_modules/nookdb/dist/schema-entry.js" } }
+    </script>
+    <script type="module">
+      import('./app.mjs').catch((err) => {
+        window.__nookLoadError = String((err && err.stack) || err);
+      });
+    </script>
+  </head>
+  <body></body>
+</html>

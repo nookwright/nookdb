@@ -30,6 +30,12 @@ import {
 } from '../shared/authorizer.js';
 import type { Envelope } from '../shared/wire.js';
 import { attachWindow, type AttachableWindow, type AttachableWebContents } from './attach.js';
+import {
+  DEFAULT_MAX_OPEN_TRANSACTIONS,
+  DEFAULT_TRANSACTION_TIMEOUT_MS,
+  resolveTransactionOptions,
+  type HostTransactionOptions,
+} from './transactions.js';
 
 export interface OpenHostOptions<TSchema extends SchemaShape> {
   schema: TSchema;
@@ -56,6 +62,12 @@ export interface OpenHostOptions<TSchema extends SchemaShape> {
    * belongs to the main-process database and is shared by every renderer.
    */
   undo?: boolean | UndoOptions<keyof TSchema & string>;
+  /**
+   * Limits on renderer transactions (`db.transaction(cb)` in a renderer):
+   * how long one may stay open (`timeoutMs`, 30 s by default) and how many
+   * one window may have open at once (`maxOpen`, 16 by default).
+   */
+  transactions?: HostTransactionOptions;
 }
 
 export interface HostHandle {
@@ -186,6 +198,8 @@ export async function openHost<TSchema extends SchemaShape>(
   path: string,
   options: OpenHostOptions<TSchema>,
 ): Promise<HostHandle> {
+  // Checked before the file is opened, so a bad option leaves nothing open.
+  resolveTransactionOptions(options.transactions);
   const db = await open(path, {
     schema: options.schema,
     ...(options.migrations === undefined ? {} : { migrations: options.migrations }),
@@ -205,7 +219,13 @@ export async function openHost<TSchema extends SchemaShape>(
     typeof options.undo === 'object' && options.undo.collections !== undefined
       ? [...options.undo.collections]
       : Object.keys(options.schema);
-  const host = new Host<TSchema>(db, options.schema, authorizer, { undoCollections });
+  const host = new Host<TSchema>(
+    db,
+    options.schema,
+    authorizer,
+    { undoCollections },
+    options.transactions,
+  );
   const attached = new Set<() => void>();
   const connect = (port: ElectronMessagePortMain, sender: SenderInfo): (() => void) => {
     const { transport, drop } = wrapPort(port);
@@ -238,6 +258,8 @@ export async function openHost<TSchema extends SchemaShape>(
 export { Host };
 export type { ServerTransport };
 export type { HostHistoryOptions } from './host.js';
+export type { HostTransactionOptions };
+export { DEFAULT_MAX_OPEN_TRANSACTIONS, DEFAULT_TRANSACTION_TIMEOUT_MS };
 export type { SenderInfo, Authorizer, BridgeOp, BridgeOpKind };
 export type { AttachableWindow, AttachableWebContents };
 export { allowCollections, DenyAllAuthorizer, PermissiveAuthorizer };

@@ -37,8 +37,8 @@ export interface RpcDispatcherOptions {
 function closedError(reason?: string): NookClosedError {
   return new NookClosedError(
     reason === undefined
-      ? 'the bridge to the main process is closed'
-      : `the bridge to the main process is closed: ${reason}`,
+      ? 'the connection to the database host is closed'
+      : `the connection to the database host is closed: ${reason}`,
   );
 }
 
@@ -83,7 +83,8 @@ export class RpcDispatcher {
       env.type !== 'query' &&
       env.type !== 'subscribe' &&
       env.type !== 'history' &&
-      env.type !== 'history-watch'
+      env.type !== 'history-watch' &&
+      env.type !== 'tx'
     ) {
       return Promise.reject(new Error(`rpc.send unsupported envelope type: ${env.type}`));
     }
@@ -92,7 +93,9 @@ export class RpcDispatcher {
         ? `history ${env.action}`
         : env.type === 'history-watch'
           ? 'history watch'
-          : `${env.type} on ${env.collection}`;
+          : env.type === 'tx'
+            ? `transaction ${env.action}`
+            : `${env.type} on ${env.collection}`;
     const id = freshId();
     const stamped: Envelope = { ...env, id };
     return new Promise<SendResult>((resolve, reject) => {
@@ -232,6 +235,7 @@ export async function rpc<T>(
   collection: string,
   argsJson: string,
   optionsJson?: string,
+  txId?: string,
 ): Promise<T> {
   const r = await d.send({
     type: 'query',
@@ -240,6 +244,7 @@ export async function rpc<T>(
     op,
     argsJson,
     optionsJson,
+    ...(txId === undefined ? {} : { txId }),
   });
   if (r.ok) return r.value as T;
   throw mapBridgeError(r.error);

@@ -33,9 +33,11 @@ import type {
 } from 'nookdb/schema';
 
 import { rpc } from '../shared/rpc.js';
+import type { QueryOp } from '../shared/wire.js';
 import type { RpcDispatcher } from '../shared/rpc.js';
 import { remoteLiveNative } from './livenative.js';
 import { remoteHistoryBackend } from './history.js';
+import { makeRemoteTransaction, type RemoteTransaction } from './transaction.js';
 import type { Transport } from '../shared/wire.js';
 
 /** Serializes QueryOptions to the wire optionsJson (public object form), or undefined. */
@@ -59,9 +61,9 @@ export type RemoteCollection<TDoc, TRel = Record<never, never>> = Omit<
  * (both close the bridge transport; neither closes the main-process
  * database), and the change log and undo members of the main-process
  * database (`changes`, `changeLog`, `undo`, `redo`, `canUndo`, `canRedo`,
- * `onUndoChange`, `clearUndo`). Other database-level operations such as
- * `backup`, `restore`, migrations and `transaction` run in the main
- * process only and are not part of this type.
+ * `onUndoChange`, `clearUndo`), and `transaction(cb, options)`. Other
+ * database-level operations such as `backup`, `restore` and migrations run
+ * in the main process only and are not part of this type.
  *
  * In a renderer, `canUndo` / `canRedo` are kept current while an
  * `onUndoChange` listener is registered (as `useUndo` does), and after each
@@ -74,6 +76,18 @@ export type RemoteDatabase<TSchema extends SchemaShape> = {
   close(): void;
   /** Closes the bridge transport. The main-process database stays open. */
   disconnect(): void;
+  /**
+   * Runs `cb` in one write transaction on the host, as `db.transaction`
+   * does in the main process: `tx.<collection>` reads see the
+   * transaction's own writes, everything commits together when `cb`
+   * resolves, and nothing is written when it throws. Every `tx` call goes
+   * through the host's authorizer. The host rolls the transaction back on
+   * its own when it stays open longer than its transaction timeout
+   * (30 s by default) or the window closes or reloads. One transaction is
+   * one undo step; `{ undoable: false }` keeps it out of the history.
+   * Transactions do not nest: one started inside `cb` is independent.
+   */
+  transaction: RemoteTransaction<TSchema>;
 } & HistoryMembers<TSchema>;
 
 /** The members of {@link RemoteDatabase} other than its collections. */
@@ -83,6 +97,7 @@ type RemoteDatabaseMember = keyof RemoteDatabase<Record<never, never>>;
 const REMOTE_DATABASE_MEMBERS = [
   'close',
   'disconnect',
+  'transaction',
   ...HISTORY_MEMBER_NAMES,
 ] as const satisfies readonly RemoteDatabaseMember[];
 
@@ -92,10 +107,7 @@ const REMOTE_DATABASE_MEMBERS = [
  * cannot be opened in the main process either).
  */
 export function assertRemoteCollectionNamesAllowed(schema: SchemaShape): void {
-  assertCollectionNamesAllowed(
-    schema,
-    [...RESERVED_COLLECTION_NAMES, ...REMOTE_DATABASE_MEMBERS],
-  );
+  assertCollectionNamesAllowed(schema, [...RESERVED_COLLECTION_NAMES, ...REMOTE_DATABASE_MEMBERS]);
 }
 
 /**
@@ -117,44 +129,7 @@ export function makeRemoteCollection<TDoc>(
   builder: CollectionBuilderLike<TDoc>,
 ): RemoteCollection<TDoc> {
   const impl = {
-    async insert(doc: InsertDoc<TDoc>): Promise<void> {
-      await rpc<void>(dispatcher, 'insert', collName, JSON.stringify(doc));
-    },
-    async insertMany(docs: readonly InsertDoc<TDoc>[]): Promise<string[]> {
-      // One request: the main process inserts the batch in one transaction.
-      try {
-        return await rpc<string[]>(dispatcher, 'insertMany', collName, JSON.stringify(docs));
-      } catch (err) {
-        throw err instanceof NookError ? withDocumentIndex(err) : err;
-      }
-    },
-    async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
-      return rpc<TDoc[]>(dispatcher, 'find', collName, JSON.stringify(filter), serialize(options));
-    },
-    async findOne(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc | null> {
-      return rpc<TDoc | null>(dispatcher, 'findOne', collName, JSON.stringify(filter), serialize(options));
-    },
-    async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {
-      return rpc<number>(dispatcher, 'count', collName, JSON.stringify(filter), serialize(options));
-    },
-    async delete(filter: Filter<TDoc> = {}): Promise<number> {
-      return rpc<number>(dispatcher, 'delete', collName, JSON.stringify(filter));
-    },
-    async aggregate<const S extends AggregateSpec<TDoc>>(
-      spec: ExactAggregateSpec<S>,
-    ): Promise<AggregateRow<TDoc, S>[]> {
-      // The filter travels as the op's argument, the rest as its options.
-      const { filterJson, specJson } = serializeAggregate(spec);
-      return rpc<AggregateRow<TDoc, S>[]>(dispatcher, 'aggregate', collName, filterJson, specJson);
-    },
-    async update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number> {
-      // One request: the main process applies it in a single transaction.
-      const argsJson = `{"filter":${JSON.stringify(filter)},"ops":${serializeUpdate(ops)}}`;
-      return rpc<number>(dispatcher, 'update', collName, argsJson);
-    },
-    async upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult> {
-      return rpc<UpsertResult>(dispatcher, 'upsert', collName, JSON.stringify(doc));
-    },
+    ...remoteQueries<TDoc>(dispatcher, collName),
     live(filter: Filter<TDoc> = {}, options?: QueryOptions): LiveQuery<TDoc> {
       return new LiveQuery<TDoc>(live, collName, filter, serialize(options));
     },
@@ -181,19 +156,6 @@ export function makeRemoteCollection<TDoc>(
         'aggregate',
       );
     },
-    async search(query: string, options?: SearchOptions<TDoc>): Promise<SearchHit<TDoc>[]> {
-      // One request: `{ query, filter }` as arguments, pagination and
-      // fields as options.
-      const { filter, ...rest } = options ?? {};
-      const argsJson = JSON.stringify({ query, filter: filter ?? {} });
-      return rpc<SearchHit<TDoc>[]>(
-        dispatcher,
-        'search',
-        collName,
-        argsJson,
-        serializeSearchOptions(rest as SearchOptions<never>),
-      );
-    },
     liveSearch(query: string, options?: SearchOptions<TDoc>): LiveQuery<TDoc, SearchHit<TDoc>[]> {
       return new LiveQuery<TDoc, SearchHit<TDoc>[]>(
         live,
@@ -206,6 +168,72 @@ export function makeRemoteCollection<TDoc>(
   };
   // The typed signatures (generic over `include`) are on `Collection`.
   return impl as unknown as RemoteCollection<TDoc>;
+}
+
+/**
+ * The one-request methods of a remote collection (everything but the live
+ * queries), each one request to the host. With `txId` every request runs
+ * inside that renderer transaction: these are then the methods of
+ * `tx.<collection>` in a renderer's `db.transaction(cb)`.
+ */
+export function remoteQueries<TDoc>(
+  dispatcher: RpcDispatcher,
+  collName: string,
+  txId?: string,
+): Record<string, (...args: never[]) => Promise<unknown>> {
+  const call = <T>(op: QueryOp, argsJson: string, optionsJson?: string): Promise<T> =>
+    rpc<T>(dispatcher, op, collName, argsJson, optionsJson, txId);
+  return {
+    async insert(doc: InsertDoc<TDoc>): Promise<void> {
+      await call<void>('insert', JSON.stringify(doc));
+    },
+    async insertMany(docs: readonly InsertDoc<TDoc>[]): Promise<string[]> {
+      // One request: the main process inserts the batch in one transaction.
+      try {
+        return await call<string[]>('insertMany', JSON.stringify(docs));
+      } catch (err) {
+        throw err instanceof NookError ? withDocumentIndex(err) : err;
+      }
+    },
+    async find(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc[]> {
+      return call<TDoc[]>('find', JSON.stringify(filter), serialize(options));
+    },
+    async findOne(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<TDoc | null> {
+      return call<TDoc | null>('findOne', JSON.stringify(filter), serialize(options));
+    },
+    async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {
+      return call<number>('count', JSON.stringify(filter), serialize(options));
+    },
+    async delete(filter: Filter<TDoc> = {}): Promise<number> {
+      return call<number>('delete', JSON.stringify(filter));
+    },
+    async aggregate<const S extends AggregateSpec<TDoc>>(
+      spec: ExactAggregateSpec<S>,
+    ): Promise<AggregateRow<TDoc, S>[]> {
+      // The filter travels as the op's argument, the rest as its options.
+      const { filterJson, specJson } = serializeAggregate(spec);
+      return call<AggregateRow<TDoc, S>[]>('aggregate', filterJson, specJson);
+    },
+    async update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number> {
+      // One request: the main process applies it in a single transaction.
+      const argsJson = `{"filter":${JSON.stringify(filter)},"ops":${serializeUpdate(ops)}}`;
+      return call<number>('update', argsJson);
+    },
+    async upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult> {
+      return call<UpsertResult>('upsert', JSON.stringify(doc));
+    },
+    async search(query: string, options?: SearchOptions<TDoc>): Promise<SearchHit<TDoc>[]> {
+      // One request: `{ query, filter }` as arguments, pagination and
+      // fields as options.
+      const { filter, ...rest } = options ?? {};
+      const argsJson = JSON.stringify({ query, filter: filter ?? {} });
+      return call<SearchHit<TDoc>[]>(
+        'search',
+        argsJson,
+        serializeSearchOptions(rest as SearchOptions<never>),
+      );
+    },
+  };
 }
 
 /**
@@ -232,6 +260,9 @@ export function makeRemoteDatabase<TSchema extends SchemaShape>(
     },
   };
   defineHistoryMembers(handle, history.members);
+  handle.transaction = makeRemoteTransaction(dispatcher, schema, (collName, txId) =>
+    remoteQueries(dispatcher, collName, txId),
+  );
   for (const [collName, builder] of Object.entries(schema)) {
     handle[collName] = makeRemoteCollection(dispatcher, live, collName, builder);
   }
