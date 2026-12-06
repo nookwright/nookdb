@@ -7,13 +7,13 @@
 // After a new run, copy each case's operations per second (`hz`) here and
 // update `run`. Rows: [key, nookdb ops/s, better-sqlite3 ops/s, items returned].
 const SPEED = {
-  run: { docs: 10000, os: 'Windows x64', node: 'Node 22', date: '2026-12-05' },
+  run: { docs: 10000, os: 'Windows x64', node: 'Node 22', date: '2026-12-06' },
   rows: [
-    ['insert', 429, 137, 0],          // save one item
-    ['byId', 24806, 28073, 0],        // find one by id
-    ['byIndex', 704, 562, 2000],      // find by an indexed field
-    ['scan', 198, 135, 10000],        // read every item
-    ['count', 7513, 11814, 0],        // count by an indexed field
+    ['insert', 474, 150, 0],          // save one item
+    ['byId', 23924, 27217, 0],        // find one by id
+    ['byIndex', 813, 568, 2000],      // find by an indexed field
+    ['scan', 237, 144, 10000],        // read every item
+    ['count', 7784, 12430, 0],        // count by an indexed field
   ],
 };
 // ═════════════════════════════════════════════════════════════════════════
