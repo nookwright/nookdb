@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A `db.changes()` stream now ends cleanly when the database closes while the stream is still reading, instead of rejecting with `NookClosedError`.
+
 ## [2.0.0] - 2026-12-06
 
 nookdb 2.0 turns the 1.x document store into a fuller local database: atomic updates, migrations, index-backed queries, relations, aggregations, full-text search, a change log with undo, attachments and encryption at rest, with Tauri support and an Electron bridge that denies by default. Upgrading from 1.x? Read [Upgrading from 1.x](https://nookdb.js.org/guides/upgrading-to-2/): it has before and after code for every breaking change below.

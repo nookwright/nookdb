@@ -223,6 +223,13 @@ describe('db.changes()', () => {
     expect((await pending).done).toBe(true);
   });
 
+  it('ends a stream whose first read is still running when the database closes', async () => {
+    const db = await memDb();
+    const pending = db.changes().next();
+    db.close();
+    expect((await pending).done).toBe(true);
+  });
+
   it('works with for await and break', async () => {
     const db = await memDb();
     await db.tags.insertMany([
