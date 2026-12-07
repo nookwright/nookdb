@@ -65,7 +65,7 @@
     "url": "https://github.com/nookwright/nookdb.git",
     "directory": "packages/nookdb"
   },
-  "homepage": "https://nookdb.pages.dev/",
+  "homepage": "https://nookdb.js.org/",
   "bugs": {
     "url": "https://github.com/nookwright/nookdb/issues"
   }

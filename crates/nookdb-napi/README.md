@@ -20,7 +20,7 @@ Do not depend on this package directly: install [`nookdb`](https://www.npmjs.com
 npm install nookdb
 ```
 
-Docs: https://nookdb.pages.dev/quick-start/
+Docs: https://nookdb.js.org/quick-start/
 
 ## License
 

@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 // (index.html, tr/index.html, site.css, site.js, img/, llms.txt; see
 // landing/README.md) and is copied to / and /tr/ as it is. Starlight renders the
 // docs at /quick-start/ and below, and its site title links back to / .
-const site = 'https://nookdb.pages.dev';
+const site = 'https://nookdb.js.org';
 
 // Code blocks: navy paper and cream ink, the same colours as the landing page's
 // code samples. One theme serves both the light and the dark docs.

@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Documentation
-    url: https://nookdb.pages.dev
+    url: https://nookdb.js.org
     about: Guides and API reference. Many questions are answered there.
   - name: Report a security vulnerability
     url: https://github.com/nookwright/nookdb/security/advisories/new

@@ -2,7 +2,7 @@
   "name": "@nookdb/electron",
   "version": "2.0.0",
   "description": "Electron multi-process bindings for nookdb — main/preload/renderer IPC bridge.",
-  "homepage": "https://nookdb.pages.dev/guides/electron-bridge/",
+  "homepage": "https://nookdb.js.org/guides/electron-bridge/",
   "bugs": {
     "url": "https://github.com/nookwright/nookdb/issues"
   },

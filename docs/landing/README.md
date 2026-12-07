@@ -1,6 +1,6 @@
 # nookdb landing page
 
-The home page of nookdb.pages.dev is hand-written static HTML, no build step. It ships in the same build and deploy as the Starlight docs: the files sit in `docs/public/`, and Astro copies them to the site root as they are.
+The home page of nookdb.js.org is hand-written static HTML, no build step. It ships in the same build and deploy as the Starlight docs: the files sit in `docs/public/`, and Astro copies them to the site root as they are.
 
 | File                              | What it is                                                                         |
 | --------------------------------- | ---------------------------------------------------------------------------------- |

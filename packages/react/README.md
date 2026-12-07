@@ -65,9 +65,9 @@ The database must be opened with `undo` enabled (`open(path, { schema, undo: tru
 
 ## Docs
 
-- Live queries: https://nookdb.pages.dev/guides/reactive-live/
-- Change log and undo: https://nookdb.pages.dev/guides/change-log-undo/
-- Upgrading from 1.x: https://nookdb.pages.dev/guides/upgrading-to-2/
+- Live queries: https://nookdb.js.org/guides/reactive-live/
+- Change log and undo: https://nookdb.js.org/guides/change-log-undo/
+- Upgrading from 1.x: https://nookdb.js.org/guides/upgrading-to-2/
 
 ## License
 

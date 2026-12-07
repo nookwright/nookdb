@@ -37,7 +37,7 @@ const { undo, redo, canUndo, canRedo } = useUndo(db);
 
 ## In an Electron renderer
 
-Set up the bridge as described in the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/), then connect once and share the database:
+Set up the bridge as described in the [Electron bridge guide](https://nookdb.js.org/guides/electron-bridge/), then connect once and share the database:
 
 ```ts
 // src/db.ts
@@ -93,9 +93,9 @@ scope.stop();
 
 ## Docs
 
-- Guide: https://nookdb.pages.dev/guides/vue/
-- Live queries: https://nookdb.pages.dev/guides/reactive-live/
-- Change log and undo: https://nookdb.pages.dev/guides/change-log-undo/
+- Guide: https://nookdb.js.org/guides/vue/
+- Live queries: https://nookdb.js.org/guides/reactive-live/
+- Change log and undo: https://nookdb.js.org/guides/change-log-undo/
 
 ## License
 

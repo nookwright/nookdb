@@ -64,13 +64,13 @@ db.close();
 
 ## Docs
 
-- Quick start: https://nookdb.pages.dev/quick-start/
-- Schema DSL: https://nookdb.pages.dev/guides/schema-dsl/
-- Queries: https://nookdb.pages.dev/guides/queries/
-- Live queries: https://nookdb.pages.dev/guides/reactive-live/
-- API reference: https://nookdb.pages.dev/reference/api/
-- Errors: https://nookdb.pages.dev/reference/errors/
-- Upgrading from 1.x: https://nookdb.pages.dev/guides/upgrading-to-2/
+- Quick start: https://nookdb.js.org/quick-start/
+- Schema DSL: https://nookdb.js.org/guides/schema-dsl/
+- Queries: https://nookdb.js.org/guides/queries/
+- Live queries: https://nookdb.js.org/guides/reactive-live/
+- API reference: https://nookdb.js.org/reference/api/
+- Errors: https://nookdb.js.org/reference/errors/
+- Upgrading from 1.x: https://nookdb.js.org/guides/upgrading-to-2/
 
 ## License
 

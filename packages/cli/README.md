@@ -48,10 +48,10 @@ Exit codes: `0` success, `1` runtime failure, `2` usage error (missing argument,
 
 ## Docs
 
-- CLI guide: https://nookdb.pages.dev/guides/cli/
-- Backup and restore: https://nookdb.pages.dev/guides/backup-restore/
-- Migrations: https://nookdb.pages.dev/guides/migrations/
-- Upgrading from 1.x: https://nookdb.pages.dev/guides/upgrading-to-2/
+- CLI guide: https://nookdb.js.org/guides/cli/
+- Backup and restore: https://nookdb.js.org/guides/backup-restore/
+- Migrations: https://nookdb.js.org/guides/migrations/
+- Upgrading from 1.x: https://nookdb.js.org/guides/upgrading-to-2/
 
 ## License
 

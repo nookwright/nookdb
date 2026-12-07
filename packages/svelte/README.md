@@ -41,7 +41,7 @@ A readable store of `{ canUndo, canRedo }`, kept current for undo buttons, with 
 
 ## In an Electron renderer
 
-Set up the bridge as described in the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/), then connect once and share the database:
+Set up the bridge as described in the [Electron bridge guide](https://nookdb.js.org/guides/electron-bridge/), then connect once and share the database:
 
 ```ts
 // src/db.ts
@@ -96,9 +96,9 @@ unsubscribe();
 
 ## Docs
 
-- Guide: https://nookdb.pages.dev/guides/svelte/
-- Live queries: https://nookdb.pages.dev/guides/reactive-live/
-- Change log and undo: https://nookdb.pages.dev/guides/change-log-undo/
+- Guide: https://nookdb.js.org/guides/svelte/
+- Live queries: https://nookdb.js.org/guides/reactive-live/
+- Change log and undo: https://nookdb.js.org/guides/change-log-undo/
 
 ## License
 
