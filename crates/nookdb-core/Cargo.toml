@@ -23,24 +23,24 @@ path = "src/lib.rs"
 [dependencies]
 thiserror = "2"
 crc32fast = "1"
-redb = "2"
+redb = "5"
 regex = { version = "1", default-features = false, features = ["std", "perf-dfa", "unicode-perl"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-sha2 = "0.10"                            # schema_hash digest (SHA-256); HMAC/HKDF hash for encryption
+sha2 = "0.11"                            # schema_hash digest (SHA-256); HMAC/HKDF hash for encryption
 # Encryption at rest (see `src/crypto/`). All audited RustCrypto crates:
 # AES-256-GCM for values, HMAC-SHA256 for deterministic tokens, HKDF-SHA256
 # to derive one subkey per purpose, zeroize to wipe key material on drop,
 # and getrandom for nonces and salts straight from the OS CSPRNG.
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 # Not used directly: listed only to turn on their optional `zeroize`, which
 # aes-gcm's own `zeroize` feature does not forward, so the expanded AES round
 # keys and the GHASH key are wiped when a keyring is dropped.
-aes = { version = "0.8", default-features = false, features = ["zeroize"] }
-ghash = { version = "0.5", default-features = false, features = ["zeroize"] }
-polyval = { version = "0.6", default-features = false, features = ["zeroize"] }
-hmac = "0.12"
-hkdf = "0.12"
+aes = { version = "0.9", default-features = false, features = ["zeroize"] }
+ghash = { version = "0.6", default-features = false, features = ["zeroize"] }
+polyval = { version = "0.7", default-features = false, features = ["zeroize"] }
+hmac = "0.13"
+hkdf = "0.13"
 zeroize = "1"
 getrandom = "0.4"
 # Full-text search tokenizer: UAX #29 word boundaries, and NFKD to fold accents.
