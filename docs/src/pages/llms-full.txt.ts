@@ -70,7 +70,7 @@ function toPlainMarkdown(raw: string): string {
 }
 
 export const GET: APIRoute = async ({ site }) => {
-  const base = (site?.toString() ?? 'https://nookdb.pages.dev/').replace(/\/$/, '');
+  const base = (site?.toString() ?? 'https://nookdb.js.org/').replace(/\/$/, '');
   const docs = (await getCollection('docs')).sort((a: Doc, b: Doc) => rank(a.id) - rank(b.id));
 
   const sections = docs.map((d: Doc) => {

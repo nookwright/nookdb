@@ -2,7 +2,7 @@
 
 # @nookdb/studio
 
-A development tool for looking inside a [nookdb](https://nookdb.pages.dev) database while you build your app: collections with live counts, a document table with a JSON filter, sort, pagination and full-text search, schema-checked document editing, a change stream, the plan of each query with the index it uses, and the schema as nookdb sees it. Keyboard driven.
+A development tool for looking inside a [nookdb](https://nookdb.js.org) database while you build your app: collections with live counts, a document table with a JSON filter, sort, pagination and full-text search, schema-checked document editing, a change stream, the plan of each query with the index it uses, and the schema as nookdb sees it. Keyboard driven.
 
 Studio is opened **from outside your app**. It is not an admin panel to embed in your product. It is read-only unless you ask for write access.
 
@@ -57,7 +57,7 @@ node packages/cli/bin/nookdb.mjs studio packages/studio/demo/demo.db --schema pa
 
 ## Docs
 
-https://nookdb.pages.dev/guides/studio/
+https://nookdb.js.org/guides/studio/
 
 ## License
 

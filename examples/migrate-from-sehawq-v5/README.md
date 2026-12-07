@@ -2,7 +2,7 @@
 
 A standalone TypeScript script that imports a [sehawq.db v5](https://www.npmjs.com/package/sehawq.db) JSON export into a new nookdb database.
 
-This is the **only** v5 migration path. There is no `nookdb import` CLI command — see the [Migrating from sehawq.db v5 guide](https://nookdb.pages.dev/guides/migrating-from-sehawq-v5/) for why.
+This is the **only** v5 migration path. There is no `nookdb import` CLI command — see the [Migrating from sehawq.db v5 guide](https://nookdb.js.org/guides/migrating-from-sehawq-v5/) for why.
 
 ## Usage
 

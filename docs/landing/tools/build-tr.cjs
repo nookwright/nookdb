@@ -50,8 +50,8 @@ const T = [
     `content="nookdb, Electron ve Tauri uygulamaları için bir veritabanı. Veriler kullanıcının bilgisayarında tek bir dosyada durur; her pencere okuyup değiştirebilir, diğer pencereler de kendiliğinden güncellenir."`,
   ],
   [
-    '<meta property="og:url" content="https://nookdb.pages.dev/">',
-    '<meta property="og:url" content="https://nookdb.pages.dev/tr/">\n<meta property="og:locale" content="tr_TR">',
+    '<meta property="og:url" content="https://nookdb.js.org/">',
+    '<meta property="og:url" content="https://nookdb.js.org/tr/">\n<meta property="og:locale" content="tr_TR">',
   ],
   [
     '<meta property="og:title" content="nookdb: one database, every window">',
@@ -66,8 +66,8 @@ const T = [
     'content="Bir Electron ya da Tauri uygulamasının kat planı: odalar olarak üç pencere, duvardaki gömme dolapta veritabanı ve One database. Every window. yazısı."',
   ],
   [
-    '<link rel="canonical" href="https://nookdb.pages.dev/">',
-    '<link rel="canonical" href="https://nookdb.pages.dev/tr/">',
+    '<link rel="canonical" href="https://nookdb.js.org/">',
+    '<link rel="canonical" href="https://nookdb.js.org/tr/">',
   ],
   ['href="site.css?v=', 'href="../site.css?v='],
   ['src="site.js?v=', 'src="../site.js?v='],

@@ -107,9 +107,9 @@ Calls time out after 30 s (`connectNook({ schema, timeoutMs })`) with `NookTimeo
 
 ## Docs
 
-- Electron bridge guide (authorizers, utility process, packaging): https://nookdb.pages.dev/guides/electron-bridge/
-- Quick start: https://nookdb.pages.dev/quick-start/
-- Upgrading from 1.x (deny by default, `attach`, `exposeNookBridge(ipcRenderer)`): https://nookdb.pages.dev/guides/upgrading-to-2/
+- Electron bridge guide (authorizers, utility process, packaging): https://nookdb.js.org/guides/electron-bridge/
+- Quick start: https://nookdb.js.org/quick-start/
+- Upgrading from 1.x (deny by default, `attach`, `exposeNookBridge(ipcRenderer)`): https://nookdb.js.org/guides/upgrading-to-2/
 
 ## License
 

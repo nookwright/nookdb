@@ -2,7 +2,7 @@
 
 # @nookdb/tauri
 
-[nookdb](https://nookdb.pages.dev/) in a Tauri 2 webview. Pairs with the
+[nookdb](https://nookdb.js.org/) in a Tauri 2 webview. Pairs with the
 [`tauri-plugin-nookdb`](https://crates.io/crates/tauri-plugin-nookdb) crate,
 which runs the nookdb core in the app process.
 
@@ -57,7 +57,7 @@ capability does not grant, or a collection outside its `nookdb:scope`, throws
 
 ## Docs
 
-- Tauri guide (permissions, scopes, migrations, differences from Electron): https://nookdb.pages.dev/guides/tauri/
+- Tauri guide (permissions, scopes, migrations, differences from Electron): https://nookdb.js.org/guides/tauri/
 - Plugin crate: [`tauri-plugin-nookdb`](https://crates.io/crates/tauri-plugin-nookdb)
 - Example app: [`examples/tauri-todo`](https://github.com/nookwright/nookdb/tree/main/examples/tauri-todo)
 

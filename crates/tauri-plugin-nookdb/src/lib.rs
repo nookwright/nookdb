@@ -1,4 +1,4 @@
-//! Tauri 2 plugin for [nookdb](https://nookdb.pages.dev): a schema-first,
+//! Tauri 2 plugin for [nookdb](https://nookdb.js.org): a schema-first,
 //! reactive, local-first database.
 //!
 //! The plugin runs the nookdb core in the app process and exposes it to the
@@ -24,7 +24,7 @@
 //! Commands are allowed through the Tauri ACL: add `"nookdb:default"` (or
 //! `"nookdb:read-only"`) to a capability, and restrict collections with
 //! `allow` / `deny` entries such as `{ "collection": "todos" }`. See the
-//! guide at <https://nookdb.pages.dev/guides/tauri/>.
+//! guide at <https://nookdb.js.org/guides/tauri/>.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;

@@ -18,7 +18,7 @@
 
 Define your schema once and types, validation, queries and live updates flow from it. In Electron, renderers talk to the database directly, with no IPC code to write; in Tauri, the webview does the same through a Rust plugin. Durability comes from a Rust core on [redb](https://www.redb.org/), loaded into Node with NAPI-rs.
 
-> **2.0.0.** The public API follows semver. Coming from 1.x? Read [Upgrading from 1.x](https://nookdb.pages.dev/guides/upgrading-to-2/) first.
+> **2.0.0.** The public API follows semver. Coming from 1.x? Read [Upgrading from 1.x](https://nookdb.js.org/guides/upgrading-to-2/) first.
 
 ## Why NookDB?
 
@@ -34,14 +34,14 @@ Define your schema once and types, validation, queries and live updates flow fro
 
 ## Docs & examples
 
-- **Documentation:** <https://nookdb.pages.dev> (built from `docs/`). Start with the [quick start](https://nookdb.pages.dev/quick-start/).
-- **Upgrading from 1.x:** [guide](https://nookdb.pages.dev/guides/upgrading-to-2/), with before and after code for every breaking change.
+- **Documentation:** <https://nookdb.js.org> (built from `docs/`). Start with the [quick start](https://nookdb.js.org/quick-start/).
+- **Upgrading from 1.x:** [guide](https://nookdb.js.org/guides/upgrading-to-2/), with before and after code for every breaking change.
 - **Example apps:**
   - [`examples/electron-todo`](./examples/electron-todo/): minimal CRUD + reactive `live()`
   - [`examples/electron-notes`](./examples/electron-notes/): two windows, live updates and full-text search
   - [`examples/tauri-todo`](./examples/tauri-todo/): Tauri 2 + Vite + React
 - **Benchmarks:** [`benchmarks/`](./benchmarks/), head-to-head against `better-sqlite3` (and SQLite FTS5 for search)
-- **Migrating from sehawq.db v5:** [docs page](https://nookdb.pages.dev/guides/migrating-from-sehawq-v5/) + [example script](./examples/migrate-from-sehawq-v5/)
+- **Migrating from sehawq.db v5:** [docs page](https://nookdb.js.org/guides/migrating-from-sehawq-v5/) + [example script](./examples/migrate-from-sehawq-v5/)
 
 ## Install
 
@@ -140,7 +140,7 @@ const admins = liveStore(() => db.users.live({ role: 'admin' })); // @nookdb/sve
 const [admins] = createLive(() => db.users.live({ role: 'admin' })); // @nookdb/solid
 ```
 
-Each helper disposes the query when the component goes away and rebuilds it when a value it reads changes. See the [Vue](https://nookdb.pages.dev/guides/vue/), [Svelte](https://nookdb.pages.dev/guides/svelte/) and [Solid](https://nookdb.pages.dev/guides/solid/) guides.
+Each helper disposes the query when the component goes away and rebuilds it when a value it reads changes. See the [Vue](https://nookdb.js.org/guides/vue/), [Svelte](https://nookdb.js.org/guides/svelte/) and [Solid](https://nookdb.js.org/guides/solid/) guides.
 
 ### Electron multi-process
 
@@ -178,7 +178,7 @@ await db.transaction(async (tx) => {
 }); // all or nothing
 ```
 
-A schema handshake rejects a renderer whose schema differs from the main process's at connect time (`NookSchemaError`). Every renderer operation goes through an `Authorizer`; without one, `openHost` refuses them all. `openUtilityHost` from `@nookdb/electron/utility` runs the same host in an Electron utility process. See the [Electron bridge guide](https://nookdb.pages.dev/guides/electron-bridge/).
+A schema handshake rejects a renderer whose schema differs from the main process's at connect time (`NookSchemaError`). Every renderer operation goes through an `Authorizer`; without one, `openHost` refuses them all. `openUtilityHost` from `@nookdb/electron/utility` runs the same host in an Electron utility process. See the [Electron bridge guide](https://nookdb.js.org/guides/electron-bridge/).
 
 ### Tauri
 
@@ -197,7 +197,7 @@ const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });
 ```
 
-See the [Tauri guide](https://nookdb.pages.dev/guides/tauri/) for permissions, collection scopes and what the plugin does not support yet.
+See the [Tauri guide](https://nookdb.js.org/guides/tauri/) for permissions, collection scopes and what the plugin does not support yet.
 
 ### CLI: `nookdb`
 

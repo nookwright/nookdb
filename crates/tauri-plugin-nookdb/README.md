@@ -1,6 +1,6 @@
 # tauri-plugin-nookdb
 
-Tauri 2 plugin for [nookdb](https://nookdb.pages.dev/): a schema-first,
+Tauri 2 plugin for [nookdb](https://nookdb.js.org/): a schema-first,
 reactive, local-first database. The plugin runs the nookdb core in the app
 process; the webview uses it through [`@nookdb/tauri`](https://www.npmjs.com/package/@nookdb/tauri),
 with the same typed API as nookdb in Node or an Electron renderer.
@@ -88,7 +88,7 @@ webview's live queries like any other.
 The database opens when the first webview connects (it sends the schema);
 pin a schema with `Builder::schema(descriptor_json)` to refuse any other.
 
-Guide: https://nookdb.pages.dev/guides/tauri/ · Example app: [`examples/tauri-todo`](https://github.com/nookwright/nookdb/tree/main/examples/tauri-todo)
+Guide: https://nookdb.js.org/guides/tauri/ · Example app: [`examples/tauri-todo`](https://github.com/nookwright/nookdb/tree/main/examples/tauri-todo)
 
 ## License
 

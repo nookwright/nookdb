@@ -2,7 +2,7 @@
   "name": "@nookdb/solid",
   "version": "2.0.0",
   "description": "Solid primitives for nookdb — reactive live queries for Solid apps.",
-  "homepage": "https://nookdb.pages.dev/guides/solid/",
+  "homepage": "https://nookdb.js.org/guides/solid/",
   "bugs": {
     "url": "https://github.com/nookwright/nookdb/issues"
   },

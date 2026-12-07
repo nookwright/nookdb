@@ -82,7 +82,7 @@ await server.connect(new StdioServerTransport());
 - The server works on database files; `:memory:` is refused.
 - Opening with a schema brings the file's indexes in line with that schema, the same as your app's `open` does.
 
-See https://nookdb.pages.dev/guides/mcp/.
+See https://nookdb.js.org/guides/mcp/.
 
 ## License
 
