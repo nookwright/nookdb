@@ -43,14 +43,11 @@ jobs:
             setup: |
               cargo install cargo-zigbuild
               pip3 install ziglang
-          # Cross-compiled on the arm64 macos-15 runner, so the binary cannot be
-          # loaded on the build host: no smoke test.
+          # Built natively on the Intel runner. It has its own queue, so it does
+          # not wait behind the arm64 job for a macos-15 runner.
           - target: x86_64-apple-darwin
-            runner: macos-15
-            cross: true
-            setup: |
-              brew install zig
-              cargo install --locked cargo-zigbuild
+            runner: macos-15-intel
+            smoke: true
           - target: aarch64-apple-darwin
             runner: macos-15
             smoke: true
