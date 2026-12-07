@@ -387,7 +387,15 @@ export function makeHistoryMembers<TSchema extends SchemaShape>(
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- rethrows the stored failure as it was raised
         if (failure !== undefined) throw failure;
         const seen = commits;
-        const page = await read(cursor, pageSize, collections);
+        let page: Awaited<ReturnType<typeof read>>;
+        try {
+          page = await read(cursor, pageSize, collections);
+        } catch (err) {
+          // The database closed while this read was in flight: end the
+          // stream as if it had been idle, instead of surfacing the close.
+          if (closed) return { value: undefined, done: true };
+          throw err;
+        }
         if (closed) return { value: undefined, done: true };
         if (cursor < page.oldest - 1) {
           if (strict) throw new NookChangeLogTrimmedError(cursor, page.oldest);
