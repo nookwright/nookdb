@@ -188,11 +188,11 @@
     <p class="hand new2-tag">2.0'da yeni</p>
     <h2 id="h-new" class="sr">2.0'daki yenilikler</h2>
     <ul>
-      <li><small class="new2-g">veri modeli</small><b>Birbirine bağlanan, toplanan, aranan veri</b><code>include</code> ile birlikte okunan <code>s.ref</code> ilişkileri, <code>aggregate</code> ile toplamlar, Türkçedeki İ ve ı'yı doğru eşleştiren tam metin araması (<code>search</code>) ve <code>s.attachment()</code> ile dosyalar.</li>
+      <li><small class="new2-g">veri modeli</small><b>İlişkiler, toplamlar, arama</b><code>s.ref</code> ile ilişkiler ve bunları <code>include</code> ile tek sorguda okuma, <code>aggregate</code> ile toplamlar, Türkçedeki İ ve ı'yı doğru eşleştiren tam metin araması (<code>search</code>) ve <code>s.attachment()</code> ile dosyalar.</li>
       <li><small class="new2-g">canlı veri</small><b>Canlı sayılar, toplamlar ve geri alma</b><code>live()</code>'ın yanında <code>liveOne</code> <code>liveCount</code> <code>liveAggregate</code> <code>liveSearch</code>. Tek çağrıyla geri al ve yinele, bir de her değişikliği sırayla veren bir akış.</li>
-      <li><small class="new2-g">güvenlik</small><b>Varsayılan olarak kilitli</b>Kendi anahtarınla diskte şifreleme. Pencereler, <code>allowCollections</code> ile koleksiyonları listeleyene kadar hiçbir şey alamaz; yazma işlemlerini <code>db.transaction()</code> ile gruplayabilir.</li>
-      <li><small class="new2-g">yazma ve sorgular</small><b>Yarıda kalmayan güncellemeler</b><code>$inc</code> <code>$push</code> <code>upsert</code> <code>insertMany</code>; <code>$or</code>, aralıklar ve birden fazla alanı kapsayan indekslerle sorgular. Nasıl çalıştıklarını <code>explain()</code> gösterir.</li>
-      <li><small class="new2-g">şema</small><b>Uygulamanla birlikte değişen veri</b>Açılışta, kendi transaction'ı içinde bir kez çalışan migration'lar. <code>.timestamps()</code>, bir de <code>s.from()</code> ile Zod ya da Valibot şemaları.</li>
+      <li><small class="new2-g">güvenlik</small><b>Varsayılan olarak kilitli</b>Kendi anahtarınla diskte şifreleme. Pencereler, <code>allowCollections</code> ile izin verdiğin koleksiyonlar dışında hiçbir şeye erişemez; birden fazla yazmayı <code>db.transaction()</code> ile tek seferde yapabilir.</li>
+      <li><small class="new2-g">yazma ve sorgular</small><b>Atomik güncellemeler</b><code>$inc</code> <code>$push</code> <code>upsert</code> <code>insertMany</code>; <code>$or</code>, aralıklar ve birden fazla alanı kapsayan indekslerle sorgular. Nasıl çalıştıklarını <code>explain()</code> gösterir.</li>
+      <li><small class="new2-g">şema</small><b>Uygulamanla birlikte büyüyen şema</b>Açılışta, kendi transaction'ı içinde bir kez çalışan migration'lar. <code>.timestamps()</code>, bir de <code>s.from()</code> ile Zod ya da Valibot şemaları.</li>
       <li><small class="new2-g">platformlar ve araçlar</small><b>Electron'dan fazlası</b>Tauri 2, ayrı bir utility process'te çalışan host, Vue, Svelte ve Solid yardımcıları, dosyanın içine bakmak için Studio, bir MCP sunucusu ve CSV ile JSON dışa aktarma.</li>
     </ul>
     <p class="new2-foot">1.x'ten mi yükseltiyorsun? Bazı şeyler bilerek değişti. <a href="/guides/upgrading-to-2/">Yükseltme rehberi</a> (İngilizce) her birini önceki ve sonraki koduyla gösteriyor.</p>
@@ -339,11 +339,11 @@
   <section class="sec" id="why" aria-labelledby="h-why">
     <p class="label"><b>03</b> Neden</p>
     <h2 id="h-why">nookdb olmasa ne yazardın?</h2>
-    <p class="intro">Pencere dosya açamadığı için genelde şöyle yapılır: veritabanı ana süreçte açılır, pencerenin sorabileceği her soru için de elle bir mesaj yazılır. Aşağıda bu yöntemle yazılmış bir görev listesi, yanında da aynı listenin nookdb'li hali var.</p>
+    <p class="intro">Pencere dosya açamadığı için genelde şöyle yapılır: veritabanı ana süreçte açılır, pencerenin ihtiyaç duyduğu her sorgu için de elle bir IPC mesajı yazılır. Aşağıda bu yöntemle yazılmış bir görev listesi, yanında da aynı listenin nookdb'li hali var.</p>
 
     <div class="ba">
       <div>
-        <h3><b>nookdb olmadan</b> · birbirine uyumlu tutulması gereken üç dosya</h3>
+        <h3><b>nookdb olmadan</b> · senkron tutman gereken üç dosya</h3>
         <p class="ba-hint">Diğer iki dosya kapalı, gerisini görmek için aç.</p>
         <details class="gone" open>
           <summary><span>electron/main.ts</span><span class="tag">17 SATIR</span></summary>
@@ -405,7 +405,7 @@ await db.todos.update({ id }, { done: true });</code></pre>
         </figure>
         <div class="sum">
           <div class="num"><s>32</s></div>
-          <p><b>Üç soru için 32 satır ara kod</b>, her yeni soru için de üç dosyaya dağılan altı satır kadar daha. nookdb'de aşağıdaki kurulumu bir kez yaparsın; sonrasında her yeni soru tek satır.</p>
+          <p><b>Üç sorgu için 32 satır ara kod</b>, her yeni sorgu için de üç dosyaya dağılmış altı satır daha. nookdb'de aşağıdaki kurulumu bir kez yaparsın; sonrasında her yeni sorgu tek satır.</p>
         </div>
       </div>
     </div>
@@ -486,7 +486,7 @@ export const schema = {
             <span class="n">3</span>
             <div>
               <h3>Veritabanını ana süreçte aç</h3>
-              <p>Dosya yalnızca burada açılır. <code>allowCollections</code> pencerelerin neyi kullanabileceğini belirler: bir koleksiyonu listeye eklemediğin sürece pencere ondan hiçbir şey alamaz. <code>host.attach(win)</code> pencereyi veritabanına bağlar, sayfa yenilenince de bağlantıyı tazeler.</p>
+              <p>Dosya yalnızca burada açılır. <code>allowCollections</code> pencerelerin neyi kullanabileceğini belirler: bir koleksiyonu listeye eklemediğin sürece pencere ondan hiçbir şey alamaz. <code>host.attach(win)</code> pencereyi veritabanına bağlar, sayfa yenilendiğinde bağlantıyı da yeniden kurar.</p>
               <figure class="code">
                 <figcaption>electron/main.ts</figcaption>
 <pre><code>import { app, BrowserWindow } from 'electron';
@@ -849,7 +849,7 @@ Encrypted files: add --key-file &lt;path&gt; or set NOOKDB_KEY.
         <figure class="code bare"><pre><code>await db.todos.delete({ id });</code></pre></figure>
       </li>
       <li>
-        <div><b>Birkaç değişikliği birlikte yap</b><small>İçindekilerin ya hepsi olur ya hiçbiri. Pencereden de çalışır.</small></div>
+        <div><b>Birkaç değişikliği birlikte yap</b><small>İçindeki işlemlerin ya hepsi uygulanır ya hiçbiri. Pencereden de çalışır.</small></div>
         <figure class="code bare"><pre><code>await db.transaction(async (tx) =&gt; {
   await tx.todos.update({ id }, { done: true });
   await tx.todos.insert({ title: 'Sonraki adım' });
@@ -870,7 +870,7 @@ Encrypted files: add --key-file &lt;path&gt; or set NOOKDB_KEY.
     </ul>
 
     <details class="sheet-all">
-      <summary>Gerisini göster<span>sayaçlar ve listeler, ekle ya da yerine koy, tek kayıt, sıralama ve sayfalama, karşılaştırma ve "ya o ya bu", bağlantılar, toplamlar ve arama, canlı sayılar, geri alma, Vue, Svelte ve Solid, hatalar, migration'lar, şifreleme, yedekleme ve dışa aktarma, alan tipleri</span></summary>
+      <summary>Gerisini göster<span>sayaçlar ve listeler, upsert, tek kayıt, sıralama ve sayfalama, karşılaştırma ve "veya" koşulları, bağlantılar, toplamlar ve arama, canlı sayılar, geri alma, Vue, Svelte ve Solid, hatalar, migration'lar, şifreleme, yedekleme ve dışa aktarma, alan tipleri</span></summary>
 
     <h3 class="sheet-group">Diğer güncelleme yöntemleri</h3>
     <ul class="rows">
@@ -879,7 +879,7 @@ Encrypted files: add --key-file &lt;path&gt; or set NOOKDB_KEY.
         <figure class="code bare"><pre><code>await db.posts.update({ id }, { $inc: { views: 1 }, $push: { tags: 'taslak' } });</code></pre></figure>
       </li>
       <li>
-        <div><b>Ekle, varsa yerine koy</b><small>id üzerinden eşleşir. Var olan kaydın tamamı değiştirilir: vermediğin alanlar varsayılan değerlerine döner.</small></div>
+        <div><b>Ekle ya da değiştir (upsert)</b><small>id üzerinden eşleşir. Var olan kaydın tamamı değiştirilir: vermediğin alanlar varsayılan değerlerine döner.</small></div>
         <figure class="code bare"><pre><code>const what = await db.todos.upsert({ id, title: 'Süt al' });
 // 'inserted' ya da 'replaced'</code></pre></figure>
       </li>
@@ -903,12 +903,12 @@ Encrypted files: add --key-file &lt;path&gt; or set NOOKDB_KEY.
 );</code></pre></figure>
       </li>
       <li>
-        <div><b>Eşitlik yerine karşılaştırma</b><small>Örnek, sayısal <code>price</code> alanı olan bir <code>products</code> koleksiyonu. Diğer operatörler: <code>$ne</code> <code>$in</code> <code>$nin</code> <code>$gt</code> <code>$gte</code> <code>$lte</code> <code>$exists</code>. Aralık sorguları sayılarda, metinlerde ve tarihlerde çalışır.</small></div>
+        <div><b>Büyüktür, küçüktür, aralık</b><small>Örnek, sayısal <code>price</code> alanı olan bir <code>products</code> koleksiyonu. Diğer operatörler: <code>$ne</code> <code>$in</code> <code>$nin</code> <code>$gt</code> <code>$gte</code> <code>$lte</code> <code>$exists</code>. Aralık sorguları sayılarda, metinlerde ve tarihlerde çalışır.</small></div>
         <figure class="code bare"><pre><code>const cheap = await db.products.find({ price: { $lt: 100 } });
 const recent = await db.todos.find({ createdAt: { $gte: lastWeek.toISOString() } });</code></pre></figure>
       </li>
       <li>
-        <div><b>Ya o ya bu</b><small><code>$or</code> ve <code>$and</code> bir filtre listesi alır, iç içe de kullanılabilir. <code>$startsWith</code> metnin başına bakar; liste alanlarında <code>$contains</code> ve <code>$all</code> listedeki değerleri arar.</small></div>
+        <div><b>Veya / ve koşulları</b><small><code>$or</code> ve <code>$and</code> bir filtre listesi alır, iç içe de kullanılabilir. <code>$startsWith</code> metnin başına bakar; liste alanlarında <code>$contains</code> ve <code>$all</code> listedeki değerleri arar.</small></div>
         <figure class="code bare"><pre><code>const some = await db.todos.find({
   $or: [{ done: false }, { title: { $startsWith: 'Acil' } }],
 });</code></pre></figure>
@@ -923,7 +923,7 @@ const recent = await db.todos.find({ createdAt: { $gte: lastWeek.toISOString() }
     <h3 class="sheet-group">Bağlantılar, toplamlar ve arama</h3>
     <ul class="rows">
       <li>
-        <div><b>Bağlı kayıtları birlikte oku</b><small>Örnek, <code>authorId: s.ref('users')</code> alanı bir kullanıcıyı gösteren <code>posts</code> koleksiyonu. <code>include</code> her gönderiye yazarını ekler. Gönderilerin gösterdiği bir kullanıcıyı silmek reddedilir; istersen silme işlemini zincirleme yaptırabilir ya da bağlantıyı boşaltabilirsin.</small></div>
+        <div><b>Bağlı kayıtları birlikte oku</b><small>Örnek, <code>authorId: s.ref('users')</code> alanı bir kullanıcıyı gösteren <code>posts</code> koleksiyonu. <code>include</code> her gönderiye yazarını ekler. Gönderisi olan bir kullanıcıyı silmek reddedilir; istersen silmeyi gönderilere de yaydırabilir (cascade) ya da bağlantıyı <code>null</code> yaptırabilirsin.</small></div>
         <figure class="code bare"><pre><code>const posts = await db.posts.find({}, { include: ['author'] });
 // posts[0].author.name</code></pre></figure>
       </li>
@@ -991,7 +991,7 @@ try {
 });</code></pre></figure>
       </li>
       <li>
-        <div><b>Dosyayı şifrele</b><small><code>key</code>, veritabanının dışında sakladığın 32 baytlık anahtar; örneğin Electron'un <code>safeStorage</code>'ı ile mühürlenmiş. Pencereler onu hiç görmez. Yanlış anahtar, dosya açılırken reddedilir.</small></div>
+        <div><b>Dosyayı şifrele</b><small><code>key</code>, veritabanının dışında sakladığın 32 baytlık anahtar; örneğin Electron'un <code>safeStorage</code>'ı ile korunarak saklanan. Pencereler onu hiç görmez. Yanlış anahtar, dosya açılırken reddedilir.</small></div>
         <figure class="code bare"><pre><code>const host = await openHost(file, {
   schema,
   authorizer: allowCollections(['todos']),
@@ -1075,7 +1075,7 @@ npx @nookdb/cli studio ./app.db --schema ./dist/schema.js</code></pre></figure>
         <h3>Doğru seçim, eğer…</h3>
         <ul>
           <li><b>Electron ya da Tauri uygulaması geliştiriyorsan</b> ve veriler kullanıcının bilgisayarında kalıyorsa.</li>
-          <li><b>Uygulama ölçeğinde veri tutuyorsan:</b> ayarlar, listeler, notlar, taslaklar, geçmiş, ekranlarının arkasındaki durum.</li>
+          <li><b>Uygulama ölçeğinde veri tutuyorsan:</b> ayarlar, listeler, notlar, taslaklar, geçmiş, ekranlarının durumu.</li>
           <li><b>Birden fazla pencere varsa</b> (ya da olacaksa) ve hepsi aynı veriyi göstermeliyse.</li>
           <li><b>SQL ya da mesajlaşma kodu yazmak istemiyorsan</b> ve verini tanıyan otomatik tamamlamayı seviyorsan.</li>
         </ul>
@@ -1083,9 +1083,9 @@ npx @nookdb/cli studio ./app.db --schema ./dist/schema.js</code></pre></figure>
       <article class="no">
         <h3>Başka bir şey seç, eğer…</h3>
         <ul>
-          <li><b>SQL gerekiyorsa:</b> istediğin alanlar arasında join, anlık raporlar, iç içe veri. nookdb'de bağlantılar ve toplamlar var, bir sorgu dili yok. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>
+          <li><b>SQL gerekiyorsa:</b> istediğin alanlar arasında JOIN, anlık raporlar, alt sorgular. nookdb'de bağlantılar ve toplamlar var, bir sorgu dili yok. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>
           <li><b>Uygulaman masaüstü uygulaması değil de</b> bir web sitesi ya da PWA ise. <a href="https://dexie.org/">Dexie</a> kullan.</li>
-          <li><b>Veriler hazır bir çözümle cihazlar arasında</b> ya da bir sunucuyla eşitlenmeliyse. <a href="https://rxdb.info/">RxDB</a> kullan.</li>
+          <li><b>Veriler hazır bir çözümle cihazlar arasında</b> ya da bir sunucuyla senkronize edilmesi gerekiyorsa. <a href="https://rxdb.info/">RxDB</a> kullan.</li>
           <li><b>Çok büyük koleksiyonları sürekli sayıyorsan.</b> Yukarıdaki hız bölümüne göz at.</li>
         </ul>
       </article>
@@ -1122,8 +1122,8 @@ npx @nookdb/cli studio ./app.db --schema ./dist/schema.js</code></pre></figure>
         <div><p>Hayır. <code>@nookdb/react</code> tek bir küçük hook'tan ibaret: <code>useLive</code>. <code>@nookdb/vue</code>, <code>@nookdb/svelte</code> ve <code>@nookdb/solid</code> de bir o kadar küçük. Hiçbirini kullanmıyorsan canlı sorguda <code>.subscribe()</code> çağır, ekranı da istediğin gibi güncelle.</p></div>
       </details>
       <details>
-        <summary>Bilgisayarlar arasında eşitleme yapıyor mu?</summary>
-        <div><p>Kendiliğinden yapmıyor. Buradaki "canlı", aynı bilgisayardaki bir uygulamanın bütün pencerelerinin güncel kalması demek; nookdb bir eşitleme servisiyle gelmiyor. Ama kendi eşitlemen için zemini hazırlıyor: değişiklik günlüğünü (change log) açarsan <code>db.changes()</code> her değişikliği sırayla, boşluk bırakmadan ve kaldığın yerden verir; sen de bunları sunucuna gönderirsin. Sunucudan geri çektiğin yazma işlemlerini geri alma geçmişinin dışında tutabilirsin. <a href="/guides/change-log-undo/">Change log rehberinde</a> (İngilizce) çalışan bir örnek var.</p></div>
+        <summary>Cihazlar arasında senkronizasyon yapıyor mu?</summary>
+        <div><p>Kendiliğinden yapmıyor. Buradaki "canlı", aynı bilgisayardaki bir uygulamanın bütün pencerelerinin güncel kalması demek; nookdb bir senkronizasyon servisiyle gelmiyor. Ama kendi senkronizasyonunu kurman için zemini hazırlıyor: değişiklik günlüğünü (change log) açarsan <code>db.changes()</code> her değişikliği sırayla, boşluk bırakmadan ve kaldığın yerden verir; sen de bunları sunucuna gönderirsin. Sunucudan gelen değişiklikleri de geri alma geçmişine eklemeden yazabilirsin. <a href="/guides/change-log-undo/">Change log rehberinde</a> (İngilizce) çalışan bir örnek var.</p></div>
       </details>
       <details>
         <summary>Normal bir web sitesinde, Next.js'te ya da React Native'de kullanabilir miyim?</summary>
@@ -1135,7 +1135,7 @@ npx @nookdb/cli studio ./app.db --schema ./dist/schema.js</code></pre></figure>
       </details>
       <details>
         <summary>Verileri şifreleyebilir miyim?</summary>
-        <div><p>Evet. Veritabanını 32 baytlık bir anahtarla açarsan her kayıt diske ulaşmadan AES-256-GCM ile şifrelenir; change log, dosyalar ve yedekler de öyle. Anahtar sende kalır, örneğin Electron'un <code>safeStorage</code>'ı ile mühürlenmiş olarak; yanlış anahtar dosya açılırken reddedilir. Bazı şeyler yine görünür: koleksiyon adları, kayıtların sayısı ve boyutu, bir de <code>.plaintext()</code> ile işaretlediğin alanların indeks ve arama girdileri. Neyin gizlenip neyin gizlenmediği <a href="/guides/encryption/">şifreleme rehberinde</a> (İngilizce) tek tek yazıyor.</p></div>
+        <div><p>Evet. Veritabanını 32 baytlık bir anahtarla açarsan her kayıt diske ulaşmadan AES-256-GCM ile şifrelenir; change log, dosyalar ve yedekler de öyle. Anahtar sende kalır, örneğin Electron'un <code>safeStorage</code>'ı ile korunarak; yanlış anahtar dosya açılırken reddedilir. Bazı şeyler yine görünür: koleksiyon adları, kayıtların sayısı ve boyutu, bir de <code>.plaintext()</code> ile işaretlediğin alanların indeks ve arama girdileri. Neyin gizlenip neyin gizlenmediği <a href="/guides/encryption/">şifreleme rehberinde</a> (İngilizce) tek tek yazıyor.</p></div>
       </details>
       <details>
         <summary>Arama Türkçede ve başka dillerde çalışıyor mu?</summary>
@@ -1186,7 +1186,7 @@ npx @nookdb/cli studio ./app.db --schema ./dist/schema.js</code></pre></figure>
     <div>
       <h3>Sürümler</h3>
       <ul class="rev">
-        <li><b>2.0.0</b><span>6 Aralık 2026 · ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak her şeyi reddeden köprü, yarıda kalmayan güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span></li>
+        <li><b>2.0.0</b><span>6 Aralık 2026 · ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak kapalı köprü, atomik güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span></li>
         <li><b>1.1.0</b><span>30 Mayıs 2026 · tüm okumalarda ve <code>live</code>'da sıralama, limit ve sayfalama.</span></li>
         <li><b>1.0.1</b><span>25 Mayıs 2026 · npm'den kurulamayan paketler düzeltildi.</span></li>
         <li><b>1.0.0</b><span>25 Mayıs 2026 · ilk kararlı sürüm.</span></li>
