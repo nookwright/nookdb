@@ -174,7 +174,7 @@ const T = [
   ],
   [
     `<small class="new2-g">data model</small><b>Data that links, adds up and searches</b><code>s.ref</code> relations with <code>include</code>, totals with <code>aggregate</code>, full-text <code>search</code> that gets Turkish İ and ı right, and files with <code>s.attachment()</code>.`,
-    `<small class="new2-g">veri modeli</small><b>Birbirine bağlanan, toplanan, aranan veri</b><code>include</code> ile birlikte okunan <code>s.ref</code> ilişkileri, <code>aggregate</code> ile toplamlar, Türkçedeki İ ve ı'yı doğru eşleştiren tam metin araması (<code>search</code>) ve <code>s.attachment()</code> ile dosyalar.`,
+    `<small class="new2-g">veri modeli</small><b>İlişkiler, toplamlar, arama</b><code>s.ref</code> ile ilişkiler ve bunları <code>include</code> ile tek sorguda okuma, <code>aggregate</code> ile toplamlar, Türkçedeki İ ve ı'yı doğru eşleştiren tam metin araması (<code>search</code>) ve <code>s.attachment()</code> ile dosyalar.`,
   ],
   [
     `<small class="new2-g">reactivity</small><b>Live counts, totals and undo</b><code>liveOne</code> <code>liveCount</code> <code>liveAggregate</code> <code>liveSearch</code> next to <code>live()</code>. Undo and redo in one call, and a stream of every change.`,
@@ -182,15 +182,15 @@ const T = [
   ],
   [
     `<small class="new2-g">safety</small><b>Locked down by default</b>Encryption at rest with your own key. Windows get nothing until you list collections with <code>allowCollections</code>, and can group writes in <code>db.transaction()</code>.`,
-    `<small class="new2-g">güvenlik</small><b>Varsayılan olarak kilitli</b>Kendi anahtarınla diskte şifreleme. Pencereler, <code>allowCollections</code> ile koleksiyonları listeleyene kadar hiçbir şey alamaz; yazma işlemlerini <code>db.transaction()</code> ile gruplayabilir.`,
+    `<small class="new2-g">güvenlik</small><b>Varsayılan olarak kilitli</b>Kendi anahtarınla diskte şifreleme. Pencereler, <code>allowCollections</code> ile izin verdiğin koleksiyonlar dışında hiçbir şeye erişemez; birden fazla yazmayı <code>db.transaction()</code> ile tek seferde yapabilir.`,
   ],
   [
     `<small class="new2-g">writes and queries</small><b>Updates that can't half-happen</b><code>$inc</code> <code>$push</code> <code>upsert</code> <code>insertMany</code>, and queries with <code>$or</code>, ranges and composite indexes that <code>explain()</code> shows you.`,
-    `<small class="new2-g">yazma ve sorgular</small><b>Yarıda kalmayan güncellemeler</b><code>$inc</code> <code>$push</code> <code>upsert</code> <code>insertMany</code>; <code>$or</code>, aralıklar ve birden fazla alanı kapsayan indekslerle sorgular. Nasıl çalıştıklarını <code>explain()</code> gösterir.`,
+    `<small class="new2-g">yazma ve sorgular</small><b>Atomik güncellemeler</b><code>$inc</code> <code>$push</code> <code>upsert</code> <code>insertMany</code>; <code>$or</code>, aralıklar ve birden fazla alanı kapsayan indekslerle sorgular. Nasıl çalıştıklarını <code>explain()</code> gösterir.`,
   ],
   [
     `<small class="new2-g">schema</small><b>Data that changes with your app</b>Migrations that run once, on open, in their own transaction. <code>.timestamps()</code>, and Zod or Valibot schemas through <code>s.from()</code>.`,
-    `<small class="new2-g">şema</small><b>Uygulamanla birlikte değişen veri</b>Açılışta, kendi transaction'ı içinde bir kez çalışan migration'lar. <code>.timestamps()</code>, bir de <code>s.from()</code> ile Zod ya da Valibot şemaları.`,
+    `<small class="new2-g">şema</small><b>Uygulamanla birlikte büyüyen şema</b>Açılışta, kendi transaction'ı içinde bir kez çalışan migration'lar. <code>.timestamps()</code>, bir de <code>s.from()</code> ile Zod ya da Valibot şemaları.`,
   ],
   [
     `<small class="new2-g">platforms and tools</small><b>More than Electron</b>Tauri 2, a utility process host, helpers for Vue, Svelte and Solid, Studio to look inside the file, an MCP server, and CSV and JSON export.`,
@@ -331,11 +331,11 @@ const T = [
   ['What you would write without it', 'nookdb olmasa ne yazardın?'],
   [
     'A window cannot open a file, so the usual setup is a database in the main process plus a hand-written message for every question a window might ask. Here is one to-do list built that way, next to the same list with nookdb.',
-    "Pencere dosya açamadığı için genelde şöyle yapılır: veritabanı ana süreçte açılır, pencerenin sorabileceği her soru için de elle bir mesaj yazılır. Aşağıda bu yöntemle yazılmış bir görev listesi, yanında da aynı listenin nookdb'li hali var.",
+    "Pencere dosya açamadığı için genelde şöyle yapılır: veritabanı ana süreçte açılır, pencerenin ihtiyaç duyduğu her sorgu için de elle bir IPC mesajı yazılır. Aşağıda bu yöntemle yazılmış bir görev listesi, yanında da aynı listenin nookdb'li hali var.",
   ],
   [
     '<b>Without nookdb</b> · three files to keep in step',
-    '<b>nookdb olmadan</b> · birbirine uyumlu tutulması gereken üç dosya',
+    '<b>nookdb olmadan</b> · senkron tutman gereken üç dosya',
   ],
   [
     'The other two files are folded. Open them to see the rest.',
@@ -352,7 +352,7 @@ const T = [
   ['src/App.tsx · change it', 'src/App.tsx · değiştir'],
   [
     '<b>32 lines of plumbing for three questions</b>, and about six more across the three files for each new one. With nookdb the setup below is written once, and a new question is one line.',
-    "<b>Üç soru için 32 satır ara kod</b>, her yeni soru için de üç dosyaya dağılan altı satır kadar daha. nookdb'de aşağıdaki kurulumu bir kez yaparsın; sonrasında her yeni soru tek satır.",
+    "<b>Üç sorgu için 32 satır ara kod</b>, her yeni sorgu için de üç dosyaya dağılmış altı satır daha. nookdb'de aşağıdaki kurulumu bir kez yaparsın; sonrasında her yeni sorgu tek satır.",
   ],
 
   // ── 04 Setup ──
@@ -397,7 +397,7 @@ const T = [
   ['<h3>Open the database in the main process</h3>', '<h3>Veritabanını ana süreçte aç</h3>'],
   [
     'This is the only place the file is opened. <code>allowCollections</code> says what your windows may use: until you list a collection, a window gets nothing from it. <code>host.attach(win)</code> gives a window its own line to the database, and gives it a fresh one after a reload.',
-    'Dosya yalnızca burada açılır. <code>allowCollections</code> pencerelerin neyi kullanabileceğini belirler: bir koleksiyonu listeye eklemediğin sürece pencere ondan hiçbir şey alamaz. <code>host.attach(win)</code> pencereyi veritabanına bağlar, sayfa yenilenince de bağlantıyı tazeler.',
+    'Dosya yalnızca burada açılır. <code>allowCollections</code> pencerelerin neyi kullanabileceğini belirler: bir koleksiyonu listeye eklemediğin sürece pencere ondan hiçbir şey alamaz. <code>host.attach(win)</code> pencereyi veritabanına bağlar, sayfa yenilendiğinde bağlantıyı da yeniden kurar.',
   ],
   [
     '// Windows may use these collections and nothing else.',
@@ -488,12 +488,12 @@ const T = [
   ],
   [
     `<b>Change several things at once</b><small>Everything inside happens, or none of it does. Works from a window too.</small>`,
-    `<b>Birkaç değişikliği birlikte yap</b><small>İçindekilerin ya hepsi olur ya hiçbiri. Pencereden de çalışır.</small>`,
+    `<b>Birkaç değişikliği birlikte yap</b><small>İçindeki işlemlerin ya hepsi uygulanır ya hiçbiri. Pencereden de çalışır.</small>`,
   ],
   [`{ title: 'Next step' }`, `{ title: 'Sonraki adım' }`],
   [
     `Show the rest<span>counters and lists, add or replace, one item, sorting and paging, comparisons and either-or, links, totals and search, live counts, undo, Vue, Svelte and Solid, errors, migrations, encryption, backups and exports, field types</span>`,
-    `Gerisini göster<span>sayaçlar ve listeler, ekle ya da yerine koy, tek kayıt, sıralama ve sayfalama, karşılaştırma ve "ya o ya bu", bağlantılar, toplamlar ve arama, canlı sayılar, geri alma, Vue, Svelte ve Solid, hatalar, migration'lar, şifreleme, yedekleme ve dışa aktarma, alan tipleri</span>`,
+    `Gerisini göster<span>sayaçlar ve listeler, upsert, tek kayıt, sıralama ve sayfalama, karşılaştırma ve "veya" koşulları, bağlantılar, toplamlar ve arama, canlı sayılar, geri alma, Vue, Svelte ve Solid, hatalar, migration'lar, şifreleme, yedekleme ve dışa aktarma, alan tipleri</span>`,
   ],
   ['>More ways to change</h3>', '>Diğer güncelleme yöntemleri</h3>'],
   [
@@ -503,7 +503,7 @@ const T = [
   ["$push: { tags: 'draft' }", "$push: { tags: 'taslak' }"],
   [
     '<b>Add it, or replace it if it is there</b><small>Matches on the id. A replaced item is replaced whole: fields you leave out get their defaults.</small>',
-    '<b>Ekle, varsa yerine koy</b><small>id üzerinden eşleşir. Var olan kaydın tamamı değiştirilir: vermediğin alanlar varsayılan değerlerine döner.</small>',
+    '<b>Ekle ya da değiştir (upsert)</b><small>id üzerinden eşleşir. Var olan kaydın tamamı değiştirilir: vermediğin alanlar varsayılan değerlerine döner.</small>',
   ],
   ["// 'inserted' or 'replaced'", "// 'inserted' ya da 'replaced'"],
   ['>More ways to read</h3>', '>Diğer okuma yöntemleri</h3>'],
@@ -518,7 +518,7 @@ const T = [
   ],
   [
     '<b>Compare instead of match</b><small>Shown on a <code>products</code> collection with a <code>price</code> number. Also ',
-    '<b>Eşitlik yerine karşılaştırma</b><small>Örnek, sayısal <code>price</code> alanı olan bir <code>products</code> koleksiyonu. Diğer operatörler: ',
+    '<b>Büyüktür, küçüktür, aralık</b><small>Örnek, sayısal <code>price</code> alanı olan bir <code>products</code> koleksiyonu. Diğer operatörler: ',
   ],
   [
     '. Ranges work on numbers, text and dates.</small>',
@@ -526,7 +526,7 @@ const T = [
   ],
   [
     '<b>Match this or that</b><small><code>$or</code> and <code>$and</code> take a list of filters and nest. <code>$startsWith</code> matches the start of a text; on a list field, <code>$contains</code> and <code>$all</code> match items in it.</small>',
-    '<b>Ya o ya bu</b><small><code>$or</code> ve <code>$and</code> bir filtre listesi alır, iç içe de kullanılabilir. <code>$startsWith</code> metnin başına bakar; liste alanlarında <code>$contains</code> ve <code>$all</code> listedeki değerleri arar.</small>',
+    '<b>Veya / ve koşulları</b><small><code>$or</code> ve <code>$and</code> bir filtre listesi alır, iç içe de kullanılabilir. <code>$startsWith</code> metnin başına bakar; liste alanlarında <code>$contains</code> ve <code>$all</code> listedeki değerleri arar.</small>',
   ],
   ["$startsWith: 'Urgent'", "$startsWith: 'Acil'"],
   [
@@ -536,7 +536,7 @@ const T = [
   [`>Links, totals and search</h3>`, `>Bağlantılar, toplamlar ve arama</h3>`],
   [
     `<b>Read linked items together</b><small>Shown on <code>posts</code> whose <code>authorId: s.ref('users')</code> points at a user. <code>include</code> adds the author to each post. Deleting a user is refused while posts point at it, unless you choose to cascade or clear the link.</small>`,
-    `<b>Bağlı kayıtları birlikte oku</b><small>Örnek, <code>authorId: s.ref('users')</code> alanı bir kullanıcıyı gösteren <code>posts</code> koleksiyonu. <code>include</code> her gönderiye yazarını ekler. Gönderilerin gösterdiği bir kullanıcıyı silmek reddedilir; istersen silme işlemini zincirleme yaptırabilir ya da bağlantıyı boşaltabilirsin.</small>`,
+    `<b>Bağlı kayıtları birlikte oku</b><small>Örnek, <code>authorId: s.ref('users')</code> alanı bir kullanıcıyı gösteren <code>posts</code> koleksiyonu. <code>include</code> her gönderiye yazarını ekler. Gönderisi olan bir kullanıcıyı silmek reddedilir; istersen silmeyi gönderilere de yaydırabilir (cascade) ya da bağlantıyı <code>null</code> yaptırabilirsin.</small>`,
   ],
   [
     `<b>Count and add up by group</b><small>Shown on <code>orders</code>. Worked out inside the database; only the totals come back. Also <code>avg</code>, <code>min</code> and <code>max</code>, and <code>liveAggregate</code> for a chart that keeps itself current.</small>`,
@@ -579,7 +579,7 @@ const T = [
   ],
   [
     `<b>Encrypt the file</b><small><code>key</code> is 32 bytes you keep outside the database, for example sealed with Electron's <code>safeStorage</code>. Windows never see it. A wrong key is refused when the file opens.</small>`,
-    `<b>Dosyayı şifrele</b><small><code>key</code>, veritabanının dışında sakladığın 32 baytlık anahtar; örneğin Electron'un <code>safeStorage</code>'ı ile mühürlenmiş. Pencereler onu hiç görmez. Yanlış anahtar, dosya açılırken reddedilir.</small>`,
+    `<b>Dosyayı şifrele</b><small><code>key</code>, veritabanının dışında sakladığın 32 baytlık anahtar; örneğin Electron'un <code>safeStorage</code>'ı ile korunarak saklanan. Pencereler onu hiç görmez. Yanlış anahtar, dosya açılırken reddedilir.</small>`,
   ],
   ["{ title: 'Welcome' }", "{ title: 'Hoş geldin' }"],
   [
@@ -707,7 +707,7 @@ const T = [
   ],
   [
     '<li><b>You store app-sized data:</b> settings, lists, notes, drafts, history, the state behind your screens.</li>',
-    '<li><b>Uygulama ölçeğinde veri tutuyorsan:</b> ayarlar, listeler, notlar, taslaklar, geçmiş, ekranlarının arkasındaki durum.</li>',
+    '<li><b>Uygulama ölçeğinde veri tutuyorsan:</b> ayarlar, listeler, notlar, taslaklar, geçmiş, ekranlarının durumu.</li>',
   ],
   [
     '<li><b>You have more than one window,</b> or expect to, and they should all show the same thing.</li>',
@@ -720,7 +720,7 @@ const T = [
   ['<h3>Pick something else when…</h3>', '<h3>Başka bir şey seç, eğer…</h3>'],
   [
     `<li><b>You need SQL:</b> joins across any fields, ad-hoc reports, nested data. nookdb has links and totals, not a query language. Use <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a>.</li>`,
-    `<li><b>SQL gerekiyorsa:</b> istediğin alanlar arasında join, anlık raporlar, iç içe veri. nookdb'de bağlantılar ve toplamlar var, bir sorgu dili yok. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>`,
+    `<li><b>SQL gerekiyorsa:</b> istediğin alanlar arasında JOIN, anlık raporlar, alt sorgular. nookdb'de bağlantılar ve toplamlar var, bir sorgu dili yok. <a href="https://github.com/WiseLibs/better-sqlite3">better-sqlite3</a> kullan.</li>`,
   ],
   [
     `<li><b>Your app is a website</b> or a PWA, not a desktop app. Use <a href="https://dexie.org/">Dexie</a>.</li>`,
@@ -728,7 +728,7 @@ const T = [
   ],
   [
     `<li><b>Data must sync between devices</b> or to a server, out of the box. Use <a href="https://rxdb.info/">RxDB</a>.</li>`,
-    `<li><b>Veriler hazır bir çözümle cihazlar arasında</b> ya da bir sunucuyla eşitlenmeliyse. <a href="https://rxdb.info/">RxDB</a> kullan.</li>`,
+    `<li><b>Veriler hazır bir çözümle cihazlar arasında</b> ya da bir sunucuyla senkronize edilmesi gerekiyorsa. <a href="https://rxdb.info/">RxDB</a> kullan.</li>`,
   ],
   [
     '<li><b>You count very large collections constantly.</b> See the speed section above.</li>',
@@ -790,11 +790,11 @@ const T = [
   ],
   [
     '<summary>Does it sync between computers?</summary>',
-    '<summary>Bilgisayarlar arasında eşitleme yapıyor mu?</summary>',
+    '<summary>Cihazlar arasında senkronizasyon yapıyor mu?</summary>',
   ],
   [
     `Not by itself. "Live" means every window of one app on one computer stays current, and nookdb ships no sync service. What it gives you is the base for your own: turn on the change log and <code>db.changes()</code> streams every change in order, with no gaps, from where you left off, so you can send it to your server. Writes you pull back in can be kept out of the undo history. The <a href="/guides/change-log-undo/">change log guide</a> has a worked example.`,
-    `Kendiliğinden yapmıyor. Buradaki "canlı", aynı bilgisayardaki bir uygulamanın bütün pencerelerinin güncel kalması demek; nookdb bir eşitleme servisiyle gelmiyor. Ama kendi eşitlemen için zemini hazırlıyor: değişiklik günlüğünü (change log) açarsan <code>db.changes()</code> her değişikliği sırayla, boşluk bırakmadan ve kaldığın yerden verir; sen de bunları sunucuna gönderirsin. Sunucudan geri çektiğin yazma işlemlerini geri alma geçmişinin dışında tutabilirsin. <a href="/guides/change-log-undo/">Change log rehberinde</a> (İngilizce) çalışan bir örnek var.`,
+    `Kendiliğinden yapmıyor. Buradaki "canlı", aynı bilgisayardaki bir uygulamanın bütün pencerelerinin güncel kalması demek; nookdb bir senkronizasyon servisiyle gelmiyor. Ama kendi senkronizasyonunu kurman için zemini hazırlıyor: değişiklik günlüğünü (change log) açarsan <code>db.changes()</code> her değişikliği sırayla, boşluk bırakmadan ve kaldığın yerden verir; sen de bunları sunucuna gönderirsin. Sunucudan gelen değişiklikleri de geri alma geçmişine eklemeden yazabilirsin. <a href="/guides/change-log-undo/">Change log rehberinde</a> (İngilizce) çalışan bir örnek var.`,
   ],
   [
     '<summary>Can I use it in a normal website, Next.js or React Native?</summary>',
@@ -815,7 +815,7 @@ const T = [
   ],
   [
     `Yes. Open the database with a 32-byte key and every item is encrypted with AES-256-GCM before it reaches the disk, along with the change log, files and backups. You keep the key, for example sealed with Electron's <code>safeStorage</code>; a wrong key is refused when the file opens. Some things still show: collection names, how many items there are and how big, and the index or search entries of fields you mark <code>.plaintext()</code>. The <a href="/guides/encryption/">encryption guide</a> spells out what is and is not hidden.`,
-    `Evet. Veritabanını 32 baytlık bir anahtarla açarsan her kayıt diske ulaşmadan AES-256-GCM ile şifrelenir; change log, dosyalar ve yedekler de öyle. Anahtar sende kalır, örneğin Electron'un <code>safeStorage</code>'ı ile mühürlenmiş olarak; yanlış anahtar dosya açılırken reddedilir. Bazı şeyler yine görünür: koleksiyon adları, kayıtların sayısı ve boyutu, bir de <code>.plaintext()</code> ile işaretlediğin alanların indeks ve arama girdileri. Neyin gizlenip neyin gizlenmediği <a href="/guides/encryption/">şifreleme rehberinde</a> (İngilizce) tek tek yazıyor.`,
+    `Evet. Veritabanını 32 baytlık bir anahtarla açarsan her kayıt diske ulaşmadan AES-256-GCM ile şifrelenir; change log, dosyalar ve yedekler de öyle. Anahtar sende kalır, örneğin Electron'un <code>safeStorage</code>'ı ile korunarak; yanlış anahtar dosya açılırken reddedilir. Bazı şeyler yine görünür: koleksiyon adları, kayıtların sayısı ve boyutu, bir de <code>.plaintext()</code> ile işaretlediğin alanların indeks ve arama girdileri. Neyin gizlenip neyin gizlenmediği <a href="/guides/encryption/">şifreleme rehberinde</a> (İngilizce) tek tek yazıyor.`,
   ],
   [
     `<summary>Does search work in Turkish and other languages?</summary>`,
@@ -908,7 +908,7 @@ const T = [
   ['<h3>Versions</h3>', '<h3>Sürümler</h3>'],
   [
     `<span>6 December 2026 · relations, totals, search, undo, encryption, files, Tauri, a bridge that refuses by default, atomic updates, migrations and faster queries. <a href="/guides/upgrading-to-2/">Upgrading</a>.</span>`,
-    `<span>6 Aralık 2026 · ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak her şeyi reddeden köprü, yarıda kalmayan güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span>`,
+    `<span>6 Aralık 2026 · ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak kapalı köprü, atomik güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span>`,
   ],
   [
     '30 May 2026 · sorting, limits and paging on every read and on <code>live</code>.',
