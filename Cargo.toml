@@ -19,7 +19,10 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/nookwright/nookdb"
 homepage = "https://nookdb.js.org/"
-rust-version = "1.78"
+# Minimum supported Rust version of nookdb-core: the highest `rust-version`
+# in its dependency tree (redb 2.6, zeroize 1.9, getrandom 0.4). Checked by
+# the "Rust MSRV (nookdb-core)" CI job.
+rust-version = "1.85"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

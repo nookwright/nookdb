@@ -617,7 +617,11 @@ impl RestoreHarness {
                 assert!(
                     matches!(
                         e.kind(),
-                        NookErrorKind::Corruption | NookErrorKind::Schema | NookErrorKind::Conflict
+                        NookErrorKind::Corruption
+                            | NookErrorKind::Schema
+                            | NookErrorKind::Conflict
+                            // An encrypted backup restored without its key.
+                            | NookErrorKind::Encryption
                     ),
                     "unexpected restore error kind: {e}"
                 );

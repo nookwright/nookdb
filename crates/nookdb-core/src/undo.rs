@@ -112,7 +112,7 @@ pub(crate) struct Stacks {
 impl Stacks {
     /// `true` when changes to `collection` are undoable.
     pub(crate) fn covers(&self, collection: &str) -> bool {
-        self.scope.as_ref().map_or(true, |s| s.contains(collection))
+        self.scope.as_ref().is_none_or(|s| s.contains(collection))
     }
 
     /// `true` when a document image of a step on either stack contains

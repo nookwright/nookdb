@@ -535,7 +535,7 @@ impl OverlayData {
         }
     }
 
-    fn map_mut(&mut self, sel: TableSel) -> &mut BTreeMap<Vec<u8>, Option<Vec<u8>>> {
+    const fn map_mut(&mut self, sel: TableSel) -> &mut BTreeMap<Vec<u8>, Option<Vec<u8>>> {
         match sel {
             TableSel::Entries => &mut self.entries,
             TableSel::Index => &mut self.index,
@@ -847,7 +847,7 @@ impl<'tx> WriteTx<'tx> {
     }
 
     /// The redb table behind `sel`.
-    fn redb_table<'s>(
+    const fn redb_table<'s>(
         store: &'s mut Store<'tx>,
         sel: TableSel,
     ) -> Option<&'s mut Table<'tx, &'static [u8], &'static [u8]>> {

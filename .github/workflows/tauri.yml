@@ -73,7 +73,8 @@ jobs:
         run: cargo fmt --manifest-path examples/tauri-todo/src-tauri/Cargo.toml --check
 
       # `generate_context!` needs the frontend directory to exist; the
-      # frontend itself is typechecked with the other examples.
+      # frontend itself is typechecked with the other examples in the JS job
+      # of ci.yml.
       - name: Example clippy
         run: |
           mkdir -p examples/tauri-todo/dist

@@ -662,7 +662,7 @@ fn keep(slot: &mut Option<Value>, v: Option<&Value>, want: Ordering) {
     let Some(v) = v else { return };
     let replace = slot
         .as_ref()
-        .map_or(true, |cur| compare_values(v, cur) == want);
+        .is_none_or(|cur| compare_values(v, cur) == want);
     if replace {
         *slot = Some(v.clone());
     }

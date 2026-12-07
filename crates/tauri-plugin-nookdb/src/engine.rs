@@ -180,7 +180,7 @@ struct Registry {
 }
 
 impl Registry {
-    fn mint(&mut self) -> u64 {
+    const fn mint(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }

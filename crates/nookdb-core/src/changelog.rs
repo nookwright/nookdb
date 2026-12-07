@@ -533,7 +533,7 @@ fn trim(
         .max_age
         .map(|a| u64::try_from(a.as_millis()).unwrap_or(u64::MAX));
     let mut removed = 0usize;
-    while budget.map_or(true, |b| removed < b) {
+    while budget.is_none_or(|b| removed < b) {
         let (first, at) = {
             let Some((k, v)) = log.first().map_err(map_redb_storage_error)? else {
                 break;
@@ -712,7 +712,7 @@ impl Database {
                 let entry = decode_entry(crypto.as_deref(), k.value(), v.value())?;
                 if wanted
                     .as_ref()
-                    .map_or(true, |w| w.contains(entry.collection.as_str()))
+                    .is_none_or(|w| w.contains(entry.collection.as_str()))
                 {
                     entries.push(entry);
                     if entries.len() >= limit {

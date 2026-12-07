@@ -477,7 +477,7 @@ pub(crate) fn plan<'a>(
 
     let mut best: Option<&IndexPlan<'a>> = None;
     for p in plans.iter().filter(|p| p.usable()) {
-        if best.map_or(true, |b| p.score() > b.score()) {
+        if best.is_none_or(|b| p.score() > b.score()) {
             best = Some(p);
         }
     }
@@ -495,7 +495,7 @@ pub(crate) fn plan<'a>(
             let mut ordered: Option<(&IndexPlan<'a>, (SortDir, usize))> = None;
             for p in &plans {
                 if let Some(order) = serves(p) {
-                    if ordered.map_or(true, |(o, _)| p.score() > o.score()) {
+                    if ordered.is_none_or(|(o, _)| p.score() > o.score()) {
                         ordered = Some((p, order));
                     }
                 }
