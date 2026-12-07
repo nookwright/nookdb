@@ -1,4 +1,4 @@
-# Contributing to Nook
+# Contributing to nookdb
 
 Thanks for your interest! Bug reports, documentation fixes and pull requests are welcome. For a larger change, open an issue first so we can agree on the approach before you spend time on it. Every pull request must pass `pnpm check`, which runs exactly what CI runs.
 
@@ -6,7 +6,13 @@ Thanks for your interest! Bug reports, documentation fixes and pull requests are
 
 - `crates/nookdb-core` — pure Rust database engine
 - `crates/nookdb-napi` — NAPI-rs binding (produces the `.node` artifact)
+- `crates/tauri-plugin-nookdb` — Tauri plugin (Rust side)
 - `packages/nookdb` — main npm package (TypeScript surface + loader)
+- `packages/electron` — multi-window bridge for Electron (`@nookdb/electron`)
+- `packages/tauri` — Tauri client (`@nookdb/tauri`)
+- `packages/react`, `vue`, `svelte`, `solid` — live-query helpers for each framework
+- `packages/cli`, `studio`, `mcp` — command-line tool, Studio browser and MCP server
+- `docs/` — documentation site and landing page
 
 ## Dev Workflow
 
@@ -29,14 +35,24 @@ Conventional commits:
 - `test(scope): description` — test additions/changes
 - `ci(scope): description` — CI changes
 
-Scopes: `core`, `napi`, `nookdb`, `electron`, `react`, `cli`, `docs`, or repo-root chores can omit scope.
+Scopes: `core`, `napi`, `nookdb`, `electron`, `tauri`, `react`, `vue`, `svelte`, `solid`, `cli`, `studio`, `mcp`, `docs`, or repo-root chores can omit scope.
 
 ## Code Standards
 
 - **Rust:** `cargo fmt`, `cargo clippy -- -D warnings`, target ≥85% line coverage in `nookdb-core`.
-- **TypeScript:** strict mode, `tsd` type tests for public API, target ≥80% line coverage.
+- **TypeScript:** strict mode, type tests for the public API, target ≥80% line coverage.
 - **Tests first.** TDD is the default; write the failing test before the implementation.
 - **No `unsafe` in `nookdb-core`** (enforced via `unsafe_code = "forbid"`). `nookdb-napi` is the only crate allowed `unsafe`, and only where `napi-rs` requires it.
+
+## Versions and the changelog
+
+Pull requests never change version numbers. Leave every `package.json` and `Cargo.toml` version as it is, and instead add one line to `CHANGELOG.md` under `## [Unreleased]`, in the section that fits: `Added`, `Changed`, `Fixed` or `Security`.
+
+Releases are cut by the maintainer from what has collected under `Unreleased`, following [semantic versioning](https://semver.org):
+
+- **Patch (2.0.x)** — bug fixes only.
+- **Minor (2.x.0)** — new features that do not break existing code. Features wait on `main` until there is a meaningful set to ship together, so a merged feature may take a while to reach npm.
+- **Major** — breaking changes, kept rare.
 
 ## Reporting Issues
 
