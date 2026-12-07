@@ -1,16 +1,17 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/nookdb-mark-dark.png" />
-    <img src="./.github/assets/nookdb-mark.png" alt="NookDB" width="112" />
+    <img src="./.github/assets/nookdb-mark.png" alt="nookdb" width="112" />
   </picture>
 </p>
 
-<h1 align="center">NookDB</h1>
+<h1 align="center">nookdb</h1>
 
-<p align="center"><b>A database in Electron means <code>better-sqlite3</code> + hand-written IPC + hand-rolled reactivity. NookDB gives you all three in one API.</b></p>
+<p align="center"><b>A database for Electron and Tauri apps. One file on the user's computer, a typed schema, and live queries that keep every window up to date, without writing IPC code.</b></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/nookdb"><img src="https://img.shields.io/npm/v/nookdb.svg?label=nookdb" alt="npm version" /></a>
+  <a href="https://crates.io/crates/nookdb-core"><img src="https://img.shields.io/crates/v/nookdb-core.svg?label=nookdb-core" alt="crates.io version" /></a>
   <a href="https://github.com/nookwright/nookdb/actions/workflows/ci.yml"><img src="https://github.com/nookwright/nookdb/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/nookwright/nookdb/actions/workflows/build-matrix.yml"><img src="https://github.com/nookwright/nookdb/actions/workflows/build-matrix.yml/badge.svg" alt="Build Matrix" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
@@ -20,13 +21,22 @@ Define your schema once and types, validation, queries and live updates flow fro
 
 > **2.0.0.** The public API follows semver. Coming from 1.x? Read [Upgrading from 1.x](https://nookdb.js.org/guides/upgrading-to-2/) first.
 
-## Why NookDB?
+## Why nookdb?
 
 - **Schema-first.** Define your data once; types, validation and indexes flow from one source. Zod and Valibot schemas work too, via `s.from()`.
 - **Reactive by default.** `live()`, `liveOne()`, `liveCount()`, `liveAggregate()` and `liveSearch()` keep a query current and emit only when its result changes.
 - **Multi-process built in.** Electron renderers use the same typed API as the main process, transactions included, and get only the collections you allow. Tauri webviews get the same API through `tauri-plugin-nookdb`.
 - **Rust-powered durability.** ACID transactions on redb, an fsync on every commit, tested by killing the process mid-write.
 - **More than a key-value store.** Relations with `include`, aggregations, full-text search (Turkish-aware), a change log with undo / redo, file attachments and encryption at rest, all in the core.
+
+## When not to use nookdb
+
+nookdb is for the data a desktop app keeps about itself. It is deliberately small. Pick something else when:
+
+- **You need SQL:** joins across any fields, ad-hoc reports, nested data. nookdb has links and totals, not a query language. Use [better-sqlite3](https://github.com/WiseLibs/better-sqlite3).
+- **Your app is a website or a PWA,** not a desktop app. Use [Dexie](https://dexie.org/).
+- **Data must sync between devices or to a server,** out of the box. Use [RxDB](https://rxdb.info/).
+- **You count very large collections constantly.** See the [benchmarks](./benchmarks/).
 
 ## Status
 
@@ -230,7 +240,7 @@ nookdb inspect ./app.db
 
 ## Development
 
-Prerequisites: Node 22+, pnpm 10 (pinned via `packageManager`; run `corepack enable`), Rust (pinned in `rust-toolchain.toml`; **MSRV 1.78**).
+Prerequisites: Node 22+, pnpm 10 (pinned via `packageManager`; run `corepack enable`), Rust (pinned in `rust-toolchain.toml`; **MSRV 1.85** for `nookdb-core`, 1.92 for `tauri-plugin-nookdb`).
 
 ```bash
 pnpm install
@@ -250,8 +260,8 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for details.
 
 ## About Nookwright
 
-NookDB is the first product by **Nookwright** — more developer tools in the family to come.
+nookdb is the first product by **Nookwright**. More developer tools in the family are coming.
 
 ## License
 
-MIT © Nookwright contributors.
+MIT © Ömer Arslan and the nookdb contributors.

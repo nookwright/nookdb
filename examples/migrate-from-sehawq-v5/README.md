@@ -2,16 +2,18 @@
 
 A standalone TypeScript script that imports a [sehawq.db v5](https://www.npmjs.com/package/sehawq.db) JSON export into a new nookdb database.
 
-This is the **only** v5 migration path. There is no `nookdb import` CLI command — see the [Migrating from sehawq.db v5 guide](https://nookdb.js.org/guides/migrating-from-sehawq-v5/) for why.
+The CLI's `nookdb import` command reads JSON, JSON Lines and CSV files, but not the sehawq.db v5 format, so this script converts it. See the [Migrating from sehawq.db v5 guide](https://nookdb.js.org/guides/migrating-from-sehawq-v5/) for the full walkthrough.
 
 ## Usage
 
 ```sh
-# Install dependencies once at the repo root
+# Once, from the repo root: install dependencies and build the nookdb packages
 pnpm install
+pnpm build
 
 # Run the migrator
-pnpm dlx tsx convert.ts ./sehawq.json ./schema.ts ./app.db
+cd examples/migrate-from-sehawq-v5
+pnpm convert ./sehawq.json ./schema.ts ./app.db
 ```
 
 `schema.ts` must `export default` a schema object built with the `s.*` DSL whose collection names match your v5 keys (the part before `::`).

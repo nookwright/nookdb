@@ -4,8 +4,12 @@ A two-window Electron + React + nookdb notes app showcasing reactive `live()` ac
 
 ## Run
 
+Needs Node 22+, pnpm and Rust ([rustup](https://rustup.rs/)): `pnpm build` compiles the native binding.
+
 ```bash
+# From the repo root
 pnpm install
+pnpm build   # the native binding and the nookdb packages; needed once after a fresh clone
 pnpm --filter @nookdb/example-electron-notes dev
 ```
 

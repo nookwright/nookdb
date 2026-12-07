@@ -14,6 +14,8 @@ Report vulnerabilities privately through GitHub Security Advisories:
 
 https://github.com/nookwright/nookdb/security/advisories/new
 
+If you cannot use GitHub's private reporting, email [nookwright@proton.me](mailto:nookwright@proton.me) instead. Do not put the details in a public issue.
+
 Do **not** open a public issue for a security report. We aim to acknowledge a report within 72 hours and to ship a fix or mitigation within 14 days for critical issues. Tell us how you would like to be credited in the advisory.
 
 A useful report says which package and version, what an attacker controls (a renderer page, a database or backup file, a CLI argument, a request to Studio...), what they gain, and the smallest reproduction you have.

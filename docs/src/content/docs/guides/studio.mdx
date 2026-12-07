@@ -59,23 +59,29 @@ In the Electron main process, after `openHost`:
 ```ts
 import { app } from 'electron';
 import { allowCollections, openHost } from '@nookdb/electron/main';
-import { openStudio, withStudio } from '@nookdb/studio/electron';
 import { schema } from '../shared/schema';
 
 const authorizer = allowCollections(['todos']);
 
 app.whenReady().then(async () => {
+  // Studio is a dev dependency, so a packaged app does not have it.
+  // Load it only in development; a static import would crash the
+  // packaged app at startup with ERR_MODULE_NOT_FOUND.
+  const studio = app.isPackaged ? undefined : await import('@nookdb/studio/electron');
+
   const host = await openHost(dbPath, {
     schema,
     // Studio's window talks to the host like any renderer; withStudio lets
     // it through and passes every other window to your authorizer.
-    authorizer: app.isPackaged ? authorizer : withStudio(authorizer),
+    authorizer: studio ? studio.withStudio(authorizer) : authorizer,
   });
   // ... create your windows and host.attach(win) as usual ...
 
-  if (!app.isPackaged) openStudio(host); // development only
+  studio?.openStudio(host); // development only
 });
 ```
+
+Import `@nookdb/studio/electron` with `await import()` as above, not with a static `import` at the top of the file. Packagers such as electron-builder leave dev dependencies out of the app, so a static import fails before your `app.isPackaged` check runs.
 
 `openStudio` opens a separate `BrowserWindow` (1280 × 800, sandboxed, context-isolated, no navigation or pop-ups) and attaches it to the host, so Studio reads through the same bridge as your renderers. Changes your app makes appear in Studio as they commit: the table refreshes through live queries, and the sidebar counts update.
 
@@ -89,7 +95,7 @@ app.whenReady().then(async () => {
 
 It returns `{ window, webContentsId, close() }`. Closing the window disconnects it from the host; your app keeps running.
 
-**`withStudio(authorizer)`** wraps your authorizer: requests from a Studio window are allowed (reads always; writes, attachment uploads and removals, undo and redo only when that window was opened with `write: true`), and every other request goes to your authorizer unchanged. Without it, Studio is held to your app's rules, which is what you want in production and rarely what you want while debugging. Keep it behind `!app.isPackaged` too, as above.
+**`withStudio(authorizer)`** wraps your authorizer: requests from a Studio window are allowed (reads always; writes, attachment uploads and removals, undo and redo only when that window was opened with `write: true`), and every other request goes to your authorizer unchanged. Without it, Studio is held to your app's rules, which is what you want in production and rarely what you want while debugging. Keep it behind the development-only import too, as above.
 
 With the ES module form of an Electron main script, start your code from `app.whenReady().then(...)` rather than a top-level `await app.whenReady()`: Electron fires `ready` only after the main module has finished evaluating.
 

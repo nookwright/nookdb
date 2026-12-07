@@ -4,9 +4,12 @@ A minimal Electron + React + nookdb app showing schema + CRUD + reactive `live()
 
 ## Run
 
+Needs Node 22+, pnpm and Rust ([rustup](https://rustup.rs/)): `pnpm build` compiles the native binding.
+
 ```bash
 # From the repo root
 pnpm install
+pnpm build   # the native binding and the nookdb packages; needed once after a fresh clone
 pnpm --filter @nookdb/example-electron-todo dev
 ```
 
