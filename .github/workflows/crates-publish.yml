@@ -1,12 +1,21 @@
 name: Crates Publish (manual)
 
-# Standalone helper for re-publishing nookdb-core to crates.io when the
-# full release.yml succeeded for npm but failed at the crates step (or
-# was triggered before the crates.io account was configured). Not part
-# of the standard release flow — use only for recovery.
+# Recovery helper: publishes one crate to crates.io from a release tag when
+# release.yml published npm but its crates step failed. Not part of the
+# standard release flow.
 
 on:
   workflow_dispatch:
+    inputs:
+      crate:
+        description: 'Crate to publish'
+        required: true
+        type: choice
+        options: ['nookdb-core', 'tauri-plugin-nookdb']
+      ref:
+        description: 'Release tag to publish from, for example v2.0.0'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,14 +26,30 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish nookdb-core to crates.io
+    name: Publish ${{ inputs.crate }} to crates.io
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install Rust toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
+      # cargo publish builds the packaged crate; Tauri needs the GTK and
+      # WebKit system libraries for that on Linux.
+      - name: Install Tauri system libraries
+        if: inputs.crate == 'tauri-plugin-nookdb'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
       - name: cargo publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish -p nookdb-core
+          CRATE: ${{ inputs.crate }}
+        run: |
+          set -euo pipefail
+          if [ "$CRATE" = "tauri-plugin-nookdb" ]; then
+            cargo publish --manifest-path crates/tauri-plugin-nookdb/Cargo.toml
+          else
+            cargo publish -p nookdb-core
+          fi
