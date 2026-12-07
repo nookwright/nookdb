@@ -27,18 +27,22 @@ npm install --save-dev @nookdb/studio
 ```ts
 import { app } from 'electron';
 import { allowCollections, openHost } from '@nookdb/electron/main';
-import { openStudio, withStudio } from '@nookdb/studio/electron';
 
 const authorizer = allowCollections(['todos']);
 
 app.whenReady().then(async () => {
+  // A dev dependency is not in the packaged app: load Studio in development only.
+  const studio = app.isPackaged ? undefined : await import('@nookdb/studio/electron');
+
   const host = await openHost(dbPath, {
     schema,
-    authorizer: app.isPackaged ? authorizer : withStudio(authorizer),
+    authorizer: studio ? studio.withStudio(authorizer) : authorizer,
   });
-  if (!app.isPackaged) openStudio(host); // development only
+  studio?.openStudio(host); // development only
 });
 ```
+
+Load `@nookdb/studio/electron` with `await import()` like this, not with a static `import`. Packagers such as electron-builder leave dev dependencies out, so a static import would crash the packaged app with `ERR_MODULE_NOT_FOUND` before the `app.isPackaged` check runs.
 
 `openStudio(host, options)` opens a separate window attached to the running host, with the table kept current through live queries. It takes `{ write: true }` to allow edits, and throws in a packaged app unless `allowPackaged: true`. `withStudio(authorizer)` lets the Studio window past your authorizer while every other window keeps your rules.
 

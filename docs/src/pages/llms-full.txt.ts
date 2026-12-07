@@ -56,8 +56,17 @@ const rank = (id: string) => {
 // Strip MDX scaffolding that isn't useful as prose to an LLM: import statements
 // and Starlight component tags (keeping their inner text content). Images
 // point at source assets that are not served under those paths, so only their
-// alt text is kept.
-function toPlainMarkdown(raw: string): string {
+// alt text is kept. Starlight asides (`:::note[Title]` ... `:::`) become a
+// plain "Note: Title" line, and site-relative links become absolute so they
+// still work when the file is read outside the site.
+const ASIDE_LABELS: Record<string, string> = {
+  note: 'Note',
+  tip: 'Tip',
+  caution: 'Caution',
+  danger: 'Warning',
+};
+
+function toPlainMarkdown(raw: string, base: string): string {
   return raw
     .replace(/^import\s.+?;?\s*$/gm, '') // import lines
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '(Screenshot: $1)') // images: keep the description
@@ -65,6 +74,15 @@ function toPlainMarkdown(raw: string): string {
       /<\/?(Steps|Aside|Tabs|TabItem|Card|CardGrid|LinkCard|Badge|FileTree|Icon)\b[^>]*>/g,
       '',
     )
+    .replace(
+      /^[ \t]*:::(note|tip|caution|danger)(?:\[([^\]\n]*)\])?[ \t]*$/gm,
+      (_m: string, kind: string, title: string | undefined) => {
+        const label = ASIDE_LABELS[kind] ?? 'Note';
+        return title ? `${label}: ${title}` : `${label}:`;
+      },
+    )
+    .replace(/^[ \t]*:::[ \t]*$/gm, '') // closing aside fence
+    .replace(/\]\((\/(?!\/)[^)\s]*)\)/g, `](${base}$1)`) // site-relative links
     .replace(/\n{3,}/g, '\n\n') // collapse the blank lines those leave behind
     .trim();
 }
@@ -76,12 +94,12 @@ export const GET: APIRoute = async ({ site }) => {
   const sections = docs.map((d: Doc) => {
     const url = `${base}/${slugify(d.id)}/`;
     const summary = d.data.description ? `> ${d.data.description}\n\n` : '';
-    return `# ${d.data.title}\n\nSource: ${url}\n\n${summary}${toPlainMarkdown(d.body ?? '')}`;
+    return `# ${d.data.title}\n\nSource: ${url}\n\n${summary}${toPlainMarkdown(d.body ?? '', base)}`;
   });
 
   const body = `# nookdb — full documentation
 
-> Schema-first, reactive, local-first database for Electron desktop apps, built on a Rust core (redb 2.x). This file concatenates the complete documentation for AI assistants. Paste it into your tool of choice, or point your assistant at ${base}/llms-full.txt.
+> Schema-first, reactive, local-first database for Electron and Tauri desktop apps, built on a Rust core (redb 2.x). This file concatenates the complete documentation for AI assistants. Paste it into your tool of choice, or point your assistant at ${base}/llms-full.txt.
 
 ${sections.join('\n\n---\n\n')}
 `;

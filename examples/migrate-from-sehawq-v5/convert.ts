@@ -3,7 +3,7 @@
 // Convert a sehawq.db v5 JSON export into a new nookdb database.
 //
 // Usage:
-//   tsx convert.ts <sehawq.json> <schema.ts> <dest.db>
+//   pnpm convert <sehawq.json> <schema.ts> <dest.db>
 //
 // The script assumes the v5 JSON has the shape
 //   { "version": 5, "data": { "<collection>::<id>": <record>, ... } }
@@ -11,8 +11,8 @@
 // differs). Records that fail schema validation are skipped and counted
 // in the final report.
 //
-// This is the manual migration tool — there is no `nookdb import` CLI
-// command. Limitations: no .log/WAL replay, no
+// The CLI's import command does not read the sehawq.db v5 format, so
+// this script converts it. Limitations: no .log/WAL replay, no
 // schema inference, your `<schema.ts>` must export `default` matching
 // the v5 collections.
 
