@@ -1,8 +1,59 @@
-//! Nook core engine.
+//! The embedded storage engine behind [nookdb](https://nookdb.js.org).
 //!
-//! Pure-Rust embedded database. The JS binding lives in `nookdb-napi`;
-//! this crate has no NAPI dependencies and can be unit-tested without
-//! Node.
+//! `nookdb-core` is the pure-Rust database that powers the `nookdb` npm
+//! package (through its N-API binding) and the
+//! [`tauri-plugin-nookdb`](https://docs.rs/tauri-plugin-nookdb) crate. It
+//! has no Node or Tauri dependency and can be embedded in any Rust
+//! program.
+//!
+//! - **ACID storage** on [redb](https://docs.rs/redb): every
+//!   [`Database::write`] is one atomic, durable transaction that survives
+//!   a crash or a killed process.
+//! - **Schemas**: collections are described by a JSON schema descriptor
+//!   ([`schema::ir::SchemaIr`]); documents are validated on every write.
+//! - **Queries and indexes**: MongoDB-style filters ([`filter`]), sorting
+//!   and paging ([`query`]), secondary and unique indexes ([`index`]) used
+//!   by the query planner ([`planner`]), and full-text search ([`search`]).
+//! - **Change log, undo/redo and live queries**: see [`changelog`],
+//!   [`undo`], [`notify`] and [`live`].
+//! - **Encryption at rest** with AES-256-GCM ([`EncryptionKey`],
+//!   [`Database::open_with_key`]), and encrypted backups ([`backup`]).
+//!
+//! # Example
+//!
+//! ```
+//! use nookdb_core::collection::Collection;
+//! use nookdb_core::index::sync_indexes;
+//! use nookdb_core::schema::ir::SchemaIr;
+//! use nookdb_core::Database;
+//! use serde_json::json;
+//!
+//! # fn main() -> Result<(), nookdb_core::NookError> {
+//! let schema = SchemaIr::compile(
+//!     r#"{"todos":{"idField":"id","fields":[
+//!         {"name":"id","type":"id"},
+//!         {"name":"title","type":"string"},
+//!         {"name":"done","type":"boolean"}],
+//!       "indexes":[{"field":"done"}]}}"#,
+//! )?;
+//!
+//! // `Database::open(path)` opens (or creates) a database file.
+//! let db = Database::open_in_memory()?;
+//! sync_indexes(&db, &schema)?;
+//!
+//! let todos = Collection::new(&db, &schema, "todos")?;
+//! todos.insert(&json!({"id": "t1", "title": "Write docs", "done": false}))?;
+//! todos.insert(&json!({"id": "t2", "title": "Ship it", "done": true}))?;
+//!
+//! let open = todos.find(&json!({"done": false}))?;
+//! assert_eq!(open.len(), 1);
+//! assert_eq!(open[0]["title"], "Write docs");
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Most applications use nookdb from JavaScript; the guides, the schema
+//! DSL and the API reference are at <https://nookdb.js.org>.
 
 pub mod attachments;
 pub mod backup;

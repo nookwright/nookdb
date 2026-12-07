@@ -31,6 +31,7 @@ import { serializeError } from '../main/host.js';
 import { attachWindowControl, type AttachableWindow, type AttachedWindow } from '../main/attach.js';
 import { resolveTransactionOptions, type HostTransactionOptions } from '../main/transactions.js';
 import type { Authorizer, SenderInfo } from '../shared/authorizer.js';
+import { inElectron } from '../shared/runtime.js';
 import { mapBridgeError } from '../shared/errors.js';
 import type { FromUtility, ToUtility, UtilityOpenOptions } from './protocol.js';
 
@@ -151,7 +152,7 @@ export interface UtilityDeps {
 function electronDeps(): UtilityDeps {
   let mod: unknown;
   try {
-    mod = createRequire(import.meta.url)('electron');
+    mod = inElectron() ? createRequire(import.meta.url)('electron') : undefined;
   } catch {
     mod = undefined;
   }

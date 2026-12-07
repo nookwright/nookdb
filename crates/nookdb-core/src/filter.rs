@@ -125,9 +125,10 @@ fn validate_condition(field: &str, cond: &Value) -> Result<(), NookError> {
             }
             "$startsWith" => (!want.is_string()).then_some("a string"),
             "$contains" => want.is_object().then_some("a value that is not an object"),
-            "$all" => {
-                (!want.as_array().is_some_and(|a| !a.is_empty())).then_some("a non-empty array")
-            }
+            "$all" => want
+                .as_array()
+                .is_none_or(Vec::is_empty)
+                .then_some("a non-empty array"),
             _ if op.starts_with('$') => {
                 return Err(invalid(format!(
                     "unsupported filter operator {op:?} on field {field:?} ({})",
@@ -188,7 +189,7 @@ pub(crate) fn compare_same_type(a: &Value, b: &Value) -> Option<Ordering> {
 pub(crate) fn matches(doc: &Value, filter: &Value) -> bool {
     filter
         .as_object()
-        .map_or(true, |obj| matches_object(doc, obj))
+        .is_none_or(|obj| matches_object(doc, obj))
 }
 
 fn matches_object(doc: &Value, obj: &Map<String, Value>) -> bool {

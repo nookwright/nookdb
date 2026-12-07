@@ -54,7 +54,7 @@ jobs:
       - name: Create npm/<triple>/ skeletons (package.json templates per target)
         working-directory: crates/nookdb-napi
         run: pnpm exec napi create-npm-dirs
-      - name: Add LICENSE and publishConfig to each per-platform package
+      - name: Add LICENSE, description and publishConfig to each per-platform package
         shell: bash
         working-directory: crates/nookdb-napi
         run: |
@@ -65,7 +65,7 @@ jobs:
           # each generated sibling manifest.
           for dir in npm/*/; do
             cp LICENSE "$dir"
-            node -e "const fs=require('fs'),p='${dir}package.json',pkg=JSON.parse(fs.readFileSync(p,'utf8'));pkg.publishConfig=Object.assign({access:'public',provenance:true,registry:'https://registry.npmjs.org/'},pkg.publishConfig||{});if(Array.isArray(pkg.files)&&!pkg.files.includes('LICENSE'))pkg.files.push('LICENSE');fs.writeFileSync(p,JSON.stringify(pkg,null,2)+'\n');"
+            node -e "const fs=require('fs'),p='${dir}package.json',pkg=JSON.parse(fs.readFileSync(p,'utf8'));pkg.description='nookdb native binary for '+'${dir}'.split('/')[1];pkg.publishConfig=Object.assign({access:'public',provenance:true,registry:'https://registry.npmjs.org/'},pkg.publishConfig||{});if(Array.isArray(pkg.files)&&!pkg.files.includes('LICENSE'))pkg.files.push('LICENSE');fs.writeFileSync(p,JSON.stringify(pkg,null,2)+'\n');"
           done
           echo "--- sample sibling manifest ---"
           cat npm/darwin-x64/package.json
@@ -203,7 +203,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Extracts the Keep a Changelog section for the released version.
-      # Expects `## [VERSION]` heading; copies lines until the next `## [` heading.
+      # Expects `## [VERSION]` heading; copies the lines after it until the next `## [` heading.
       # Fails loudly if CHANGELOG.md is missing or the section is not found.
       - name: Extract CHANGELOG section for this tag
         id: changelog
@@ -218,9 +218,12 @@ jobs:
           awk -v ver="$VERSION" '
             /^## \[/ {
               if (printing) exit
-              if ($0 ~ "\\[" ver "\\]") { printing = 1; print; next }
+              if ($0 ~ "\\[" ver "\\]") { printing = 1; next }
             }
-            printing { print }
+            # The release is already titled with the version: skip the
+            # heading and the blank lines right after it.
+            printing && !started && /^[[:space:]]*$/ { next }
+            printing { started = 1; print }
           ' CHANGELOG.md > .release-notes.md
           if [ ! -s .release-notes.md ]; then
             echo "::error::CHANGELOG.md has no section for [$VERSION]"

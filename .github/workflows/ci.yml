@@ -52,6 +52,33 @@ jobs:
         # + end-to-end tests). Test the pure-Rust crates here.
         run: cargo nextest run --workspace --exclude nookdb-napi
 
+  msrv:
+    name: Rust MSRV (nookdb-core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Keep in step with `rust-version` in the root Cargo.toml.
+      # `cargo +1.85` overrides the newer toolchain pinned in rust-toolchain.toml.
+      - name: Install the minimum supported Rust toolchain
+        run: rustup toolchain install 1.85 --profile minimal
+
+      # Its own key prefix, so the other jobs' `<os>-cargo-` restore keys do
+      # not pick up a target directory built by the old toolchain.
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-msrv-1.85-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-msrv-1.85-cargo-
+
+      - name: Check nookdb-core
+        run: cargo +1.85 check -p nookdb-core --locked
+
   js:
     name: JS (build + test + lint + typecheck)
     needs: rust
@@ -89,6 +116,9 @@ jobs:
 
       - name: Build TS packages
         run: pnpm build:ts
+
+      - name: Typecheck examples
+        run: pnpm -r --filter "./examples/**" --if-present typecheck
 
       - name: Lint + typecheck
         run: pnpm lint:ts

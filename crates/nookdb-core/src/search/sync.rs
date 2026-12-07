@@ -133,7 +133,7 @@ pub fn apply(
             continue;
         };
         // Read and decode each collection once, however many fields are new.
-        if current.as_ref().map_or(true, |(c, _)| *c != collection) {
+        if current.as_ref().is_none_or(|(c, _)| *c != collection) {
             let mut docs = Vec::new();
             for (id, bytes) in tx.list_collection(collection)? {
                 match decode_document(ir, &bytes, &IdentityCodec) {

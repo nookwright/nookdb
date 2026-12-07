@@ -26,6 +26,7 @@ import {
   selfTargetOrigin,
   type PortWindow,
 } from '../shared/channel.js';
+import { inElectron } from '../shared/runtime.js';
 
 /** The part of Electron's `ipcRenderer` the bridge uses. */
 export interface IpcRendererLike {
@@ -33,7 +34,7 @@ export interface IpcRendererLike {
 }
 
 function ipcFromRequire(): IpcRendererLike | undefined {
-  if (typeof require !== 'function') return undefined;
+  if (typeof require !== 'function' || !inElectron()) return undefined;
   let mod: unknown;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- a sandboxed preload has require() but no import

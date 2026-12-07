@@ -35,7 +35,7 @@ jobs:
             ~/.cargo/git
             ~/.cargo/bin/cargo-fuzz
             fuzz/target
-          key: ${{ runner.os }}-fuzz-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.toml') }}
+          key: ${{ runner.os }}-fuzz-${{ matrix.target }}-${{ hashFiles('fuzz/Cargo.lock', 'fuzz/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-fuzz-${{ matrix.target }}-
 

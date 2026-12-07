@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Corrected the minimum supported Rust version: `nookdb-core` now declares Rust 1.85 and `tauri-plugin-nookdb` Rust 1.92 (both were wrongly listed as 1.78, which their dependencies no longer build with).
+
 ### Fixed
 
 - A `db.changes()` stream now ends cleanly when the database closes while the stream is still reading, instead of rejecting with `NookClosedError`.
+- The `nookdb-core` crate now includes its `LICENSE` file.
+- `@nookdb/electron`: `host.attach()`, `openUtilityHost()` and `exposeNookBridge()` called outside Electron (in a plain Node test, for example) now throw their error at once, instead of first loading the `electron` npm package, which downloads the Electron binary when it is missing.
 
 ## [2.0.0] - 2026-12-06
 

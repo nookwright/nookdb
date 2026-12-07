@@ -18,6 +18,30 @@ updates:
       cargo:
         patterns: ['*']
 
+  - package-ecosystem: cargo
+    directory: /crates/tauri-plugin-nookdb
+    schedule:
+      interval: weekly
+    groups:
+      cargo-tauri-plugin:
+        patterns: ['*']
+
+  - package-ecosystem: cargo
+    directory: /examples/tauri-todo/src-tauri
+    schedule:
+      interval: weekly
+    groups:
+      cargo-tauri-todo:
+        patterns: ['*']
+
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+    groups:
+      cargo-fuzz:
+        patterns: ['*']
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

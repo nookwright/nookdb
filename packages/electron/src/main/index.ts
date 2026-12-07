@@ -31,6 +31,7 @@ import {
   type SenderInfo,
 } from '../shared/authorizer.js';
 import type { Envelope } from '../shared/wire.js';
+import { inElectron } from '../shared/runtime.js';
 import { attachWindow, type AttachableWindow, type AttachableWebContents } from './attach.js';
 import {
   DEFAULT_MAX_OPEN_TRANSACTIONS,
@@ -192,7 +193,7 @@ function electronChannelFactory(): () => ElectronChannel {
   if (newElectronChannel === undefined) {
     let mod: unknown;
     try {
-      mod = createRequire(import.meta.url)('electron');
+      mod = inElectron() ? createRequire(import.meta.url)('electron') : undefined;
     } catch {
       mod = undefined;
     }
