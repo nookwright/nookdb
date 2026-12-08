@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,7 +18,9 @@ function touch(path: string): void {
 
 /** An app folder with `@nookdb/studio` installed, its `dist` holding the UI. */
 function appWithStudio(): string {
-  const app = mkdtempSync(join(tmpdir(), 'nook-studio-assets-'));
+  // Real path: on macOS the temp dir is under /var, a link to /private/var,
+  // and module resolution returns the resolved path.
+  const app = realpathSync(mkdtempSync(join(tmpdir(), 'nook-studio-assets-')));
   dirs.push(app);
   const pkg = join(app, 'node_modules', '@nookdb', 'studio');
   touch(join(pkg, 'dist', 'ui', 'index.html'));
