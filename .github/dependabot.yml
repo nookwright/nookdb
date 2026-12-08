@@ -17,6 +17,11 @@ updates:
     groups:
       cargo:
         patterns: ['*']
+    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
+    # they are planned work, not weekly bumps. Security fixes still arrive.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
     directory: /crates/tauri-plugin-nookdb
@@ -25,6 +30,11 @@ updates:
     groups:
       cargo-tauri-plugin:
         patterns: ['*']
+    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
+    # they are planned work, not weekly bumps. Security fixes still arrive.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
     directory: /examples/tauri-todo/src-tauri
@@ -33,6 +43,11 @@ updates:
     groups:
       cargo-tauri-todo:
         patterns: ['*']
+    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
+    # they are planned work, not weekly bumps. Security fixes still arrive.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
     directory: /fuzz
@@ -41,6 +56,11 @@ updates:
     groups:
       cargo-fuzz:
         patterns: ['*']
+    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
+    # they are planned work, not weekly bumps. Security fixes still arrive.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
