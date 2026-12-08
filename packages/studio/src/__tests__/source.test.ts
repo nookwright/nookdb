@@ -226,13 +226,17 @@ describe('createStudioSource over a main-process handle', () => {
     await db.posts.delete({ id: 'p01' });
     await eventually(() => expect(seen).toHaveLength(3));
     stop();
-    expect(seen.map((c) => [c.collection, c.op, c.id])).toEqual([
-      ['users', 'update', 'u01'],
-      ['posts', 'insert', 'p09'],
-      ['posts', 'delete', 'p01'],
+    // Each collection is followed by its own live query, so changes keep
+    // their order within a collection but not across collections.
+    const of = (name: string) => seen.filter((c) => c.collection === name).map((c) => [c.op, c.id]);
+    expect(of('users')).toEqual([['update', 'u01']]);
+    expect(of('posts')).toEqual([
+      ['insert', 'p09'],
+      ['delete', 'p01'],
     ]);
-    expect(seen[0]!.before).toMatchObject({ name: 'User 1' });
-    expect(seen[0]!.after).toMatchObject({ name: 'Changed' });
+    const update = seen.find((c) => c.collection === 'users')!;
+    expect(update.before).toMatchObject({ name: 'User 1' });
+    expect(update.after).toMatchObject({ name: 'Changed' });
   });
 
   it('only counts big collections when changes come from live queries', async () => {
