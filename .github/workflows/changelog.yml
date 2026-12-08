@@ -1,0 +1,48 @@
+name: Changelog
+
+# Every user-facing change adds a line under `## [Unreleased]` in
+# CHANGELOG.md (see CONTRIBUTING, "Versions and the changelog"). This check
+# asks for one when a pull request touches shipped code. Changes users never
+# see (tests, refactors, CI) can carry the `no-changelog` label instead.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  changelog:
+    name: Changelog entry
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]' && !contains(github.event.pull_request.labels.*.name, 'no-changelog')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Require an Unreleased entry when shipped code changes
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only "$BASE...$HEAD")
+          # Shipped code: crate and package sources, not their tests.
+          shipped=$(printf '%s\n' "$changed" \
+            | grep -E '^(crates|packages)/[^/]+/src/' \
+            | grep -vE '(/__tests__/|/tests?/|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$)' || true)
+          if [ -z "$shipped" ]; then
+            echo "No shipped code changed; no changelog entry needed."
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -qx 'CHANGELOG.md'; then
+            echo "CHANGELOG.md is updated."
+            exit 0
+          fi
+          echo "::error file=CHANGELOG.md::This pull request changes shipped code but adds no line under '## [Unreleased]' in CHANGELOG.md. Add one, or ask a maintainer for the 'no-changelog' label if users will not notice the change."
+          printf 'Shipped files changed:\n%s\n' "$shipped"
+          exit 1

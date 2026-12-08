@@ -18,4 +18,5 @@ jobs:
     uses: ./.github/workflows/build-binding.yml
     with:
       smoke: true
+      test: true
       fail-fast: false
