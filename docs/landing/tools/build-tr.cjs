@@ -160,8 +160,8 @@ const T = [
     '<span class="fact-note">x64 ve arm64, önceden derlenmiş</span>',
   ],
   [
-    '<small>Latest</small><b>2.0.0 · stable API</b>',
-    '<small>Son sürüm</small><b>2.0.0 · kararlı API</b>',
+    '<small>Latest</small><b>2.0.1 · stable API</b>',
+    '<small>Son sürüm</small><b>2.0.1 · kararlı API</b>',
   ],
   [
     `<a class="fact-link" href="#new">What's new in 2.0</a>`,
@@ -906,6 +906,10 @@ const T = [
     " üzerine yazıldı, Node'a napi-rs ile bağlanıyor. MIT lisanslı.",
   ],
   ['<h3>Versions</h3>', '<h3>Sürümler</h3>'],
+  [
+    '8 December 2026 · a security fix in a JSON dependency and three bug fixes.',
+    '8 Aralık 2026 · bir JSON bağımlılığında güvenlik düzeltmesi ve üç hata düzeltmesi.',
+  ],
   [
     `<span>6 December 2026 · relations, totals, search, undo, encryption, files, Tauri, a bridge that refuses by default, atomic updates, migrations and faster queries. <a href="/guides/upgrading-to-2/">Upgrading</a>.</span>`,
     `<span>6 Aralık 2026 · ilişkiler, toplamlar, arama, geri alma, şifreleme, dosyalar, Tauri, varsayılan olarak kapalı köprü, atomik güncellemeler, migration'lar ve daha hızlı sorgular. <a href="/guides/upgrading-to-2/">Yükseltme</a>.</span>`,

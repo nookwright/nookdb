@@ -1,6 +1,6 @@
 {
   "name": "@nookdb/solid",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Solid primitives for nookdb — reactive live queries for Solid apps.",
   "homepage": "https://nookdb.js.org/guides/solid/",
   "bugs": {

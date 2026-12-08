@@ -1,6 +1,6 @@
 {
   "name": "@nookdb/mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Model Context Protocol server for nookdb — let an MCP client query a local database, read-only by default.",
   "homepage": "https://nookdb.js.org/guides/mcp/",
   "bugs": {

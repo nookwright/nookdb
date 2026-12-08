@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-08
+
+A security and bug-fix release. Upgrading is recommended for everyone on 2.0.0; nothing in the API changes.
+
 ### Changed
 
 - Corrected the minimum supported Rust version: `nookdb-core` now declares Rust 1.85 and `tauri-plugin-nookdb` Rust 1.92 (both were wrongly listed as 1.78, which their dependencies no longer build with).
@@ -265,7 +269,8 @@ First stable release.
 - Node 20+ supported. Node 18 explicitly not supported.
 - Electron 28+ supported (MessagePortMain modern API requirement).
 
-[Unreleased]: https://github.com/nookwright/nookdb/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/nookwright/nookdb/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/nookwright/nookdb/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/nookwright/nookdb/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/nookwright/nookdb/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/nookwright/nookdb/compare/v1.0.0...v1.0.1

@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-nookdb"
-version = "2.0.0"
+version = "2.0.1"
 authors = ["Nook contributors"]
 edition = "2021"
 license = "MIT"
@@ -24,7 +24,7 @@ exclude = ["/tests"]
 [workspace]
 
 [dependencies]
-nookdb-core = { version = "2.0.0", path = "../nookdb-core" }
+nookdb-core = { version = "2.0.1", path = "../nookdb-core" }
 # No default features: the plugin is generic over the Tauri runtime, so it
 # does not need the WebView runtime itself (the app enables it).
 tauri = { version = "2.13", default-features = false }
