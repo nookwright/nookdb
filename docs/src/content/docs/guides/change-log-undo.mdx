@@ -284,7 +284,16 @@ The renderer handle from `connectNook` has the same members: `changes()`, `chang
 const host = await openHost(path, { schema, authorizer, changeLog: true, undo: true });
 ```
 
-The undo history belongs to the main-process database, so it is shared by every window: undo in one window undoes the latest step whichever window made it. In a renderer, `canUndo` / `canRedo` stay current while an `onUndoChange` listener is registered (as `useUndo` does) and after each `undo()` / `redo()` / `clearUndo()` from that renderer.
+The undo history belongs to the main-process database, so it is shared by every window: undo in one window undoes the latest step whichever window made it. It works like one editor with two views, not like two editors. For example, with the same note open in two windows:
+
+1. Window 1 renames the note. This is step 1.
+2. Window 2 changes the note's body. This is step 2.
+3. Window 1 calls `undo()`. Step 2 is the latest, so the body change from window 2 is undone; the new name stays.
+4. A second `undo()`, from either window, undoes step 1 and brings the old name back.
+
+Both windows show the same note at every point, since each undo is a write that live queries see. There is no per-window history: a window cannot undo only its own steps.
+
+In a renderer, `canUndo` / `canRedo` stay current while an `onUndoChange` listener is registered (as `useUndo` does) and after each `undo()` / `redo()` / `clearUndo()` from that renderer.
 
 Each of these requests goes through the host's authorizer; see [Electron bridge](/guides/electron-bridge/#change-log-and-undo).
 
