@@ -11,6 +11,10 @@ on:
         description: 'Run the import smoke test on targets the build host can load'
         type: boolean
         default: false
+      test:
+        description: 'Run the TypeScript test suites on the macOS and Windows targets that run the smoke test'
+        type: boolean
+        default: false
       fail-fast:
         description: 'Cancel the remaining targets when one fails'
         type: boolean
@@ -102,6 +106,13 @@ jobs:
         run: |
           pnpm build:ts
           node .github/scripts/smoke-import.mjs
+
+      # The JS job in ci.yml runs the suites on Linux. Native code is where
+      # platforms differ, so run them here against the binding just built.
+      - name: Test TypeScript packages
+        if: inputs.test && matrix.smoke && runner.os != 'Linux'
+        shell: bash
+        run: pnpm test:ts
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

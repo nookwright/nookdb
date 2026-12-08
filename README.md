@@ -21,6 +21,21 @@ Define your schema once and types, validation, queries and live updates flow fro
 
 > **2.0.0.** The public API follows semver. Coming from 1.x? Read [Upgrading from 1.x](https://nookdb.js.org/guides/upgrading-to-2/) first.
 
+## See it
+
+Two windows of the same app share one database file. Tick a to-do in one and the other updates on its own; neither window has IPC code.
+
+<p align="center">
+  <img src="./.github/assets/demo-window-1.png" alt="Window 1 of the to-do example, with the first item ticked" width="49%" />
+  <img src="./.github/assets/demo-window-2.png" alt="Window 2 of the same app, showing the same ticked item" width="49%" />
+</p>
+
+[Studio](https://nookdb.js.org/guides/studio/) lets you look inside the file while you develop: browse and edit documents, see how a query runs, and follow the change log.
+
+<p align="center">
+  <img src="./.github/assets/studio.webp" alt="nookdb Studio showing the todos collection of a demo database" width="100%" />
+</p>
+
 ## Why nookdb?
 
 - **Schema-first.** Define your data once; types, validation and indexes flow from one source. Zod and Valibot schemas work too, via `s.from()`.
