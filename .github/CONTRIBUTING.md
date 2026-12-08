@@ -152,6 +152,7 @@ Scopes: `core`, `napi`, `nookdb`, `electron`, `tauri`, `react`, `vue`, `svelte`,
 - **Rust:** `cargo fmt`, `cargo clippy -- -D warnings`, target ≥85% line coverage in `nookdb-core`.
 - **TypeScript:** strict mode, type tests for the public API, target ≥80% line coverage.
 - **Tests first.** TDD is the default; write the failing test before the implementation.
+- **Dependencies:** `cargo deny check` (install with `cargo install cargo-deny --locked`) checks the Rust dependencies for known vulnerabilities and licenses we cannot ship, using the rules in `deny.toml`. CI runs it weekly and whenever a lockfile changes.
 - **No `unsafe` in `nookdb-core`** (enforced via `unsafe_code = "forbid"`). `nookdb-napi` is the only crate allowed `unsafe`, and only where `napi-rs` requires it.
 
 ### Versions and the changelog

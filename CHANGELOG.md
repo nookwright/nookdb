@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `nookdb-core` crate now includes its `LICENSE` file.
 - `@nookdb/electron`: `host.attach()`, `openUtilityHost()` and `exposeNookBridge()` called outside Electron (in a plain Node test, for example) now throw their error at once, instead of first loading the `electron` npm package, which downloads the Electron binary when it is missing.
 
+### Security
+
+- `nookdb-core` and `tauri-plugin-nookdb` now require `serde_json` 1.0.157 or later, which fixes a stack overflow on deeply nested JSON input and a validation gap in `RawValue` ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650), [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649)).
+
 ## [2.0.0] - 2026-12-06
 
 nookdb 2.0 turns the 1.x document store into a fuller local database: atomic updates, migrations, index-backed queries, relations, aggregations, full-text search, a change log with undo, attachments and encryption at rest, with Tauri support and an Electron bridge that denies by default. Upgrading from 1.x? Read [Upgrading from 1.x](https://nookdb.js.org/guides/upgrading-to-2/): it has before and after code for every breaking change below.
