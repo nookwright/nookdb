@@ -1,6 +1,6 @@
 {
   "name": "@nookdb/studio",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "nookdb Studio — a development tool to browse, query, explain and watch a nookdb database, from the CLI or next to a running Electron app.",
   "homepage": "https://nookdb.js.org/guides/studio/",
   "bugs": {

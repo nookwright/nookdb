@@ -10,7 +10,7 @@ Most apps need the [Electron changes](#electron-bridge) and a look at [writes](#
 ## Checklist
 
 1. Use **Node 22 or newer** (1.x ran on Node 20). Electron 28+ is still the minimum.
-2. Upgrade **every nookdb package together**: `nookdb`, `@nookdb/electron`, `@nookdb/react`, `@nookdb/cli` (and any other `@nookdb/*` package you use) to `2.0.0`.
+2. Upgrade **every nookdb package together**: `nookdb`, `@nookdb/electron`, `@nookdb/react`, `@nookdb/cli` (and any other `@nookdb/*` package you use) to the same 2.x version.
 3. **Electron:** pass an `authorizer` to `openHost`, connect windows with `host.attach(win)`, pass `ipcRenderer` to `exposeNookBridge`. See [Electron bridge](#electron-bridge).
 4. **Inserting an existing id** now throws `NookConflictError`. Use `upsert` where you relied on the replace. See [Writes](#writes).
 5. **`update`** treats keys starting with `$` as operators and rejects dotted paths. See [`update`](#update-is-atomic-and-takes-operators).

@@ -1,6 +1,6 @@
 {
   "name": "@nookdb/vue",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Vue composables for nookdb — reactive live queries for Vue apps.",
   "homepage": "https://nookdb.js.org/guides/vue/",
   "bugs": {
