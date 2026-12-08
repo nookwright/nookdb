@@ -1,0 +1,78 @@
+name: Dependencies
+
+# Known vulnerabilities, licenses and sources for every Rust dependency tree
+# (rules in deny.toml), and known vulnerabilities in the npm packages we ship.
+# Runs when a lockfile changes and weekly, since new advisories appear for
+# code that has not changed.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'deny.toml'
+      - '**/package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/dependencies.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'deny.toml'
+      - '**/package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/dependencies.yml'
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: dependencies-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-deny:
+    name: cargo-deny (${{ matrix.tree }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tree:
+          - .
+          - crates/tauri-plugin-nookdb
+          - examples/tauri-todo/src-tauri
+          - fuzz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: cargo-deny
+
+      # cargo-deny finds deny.toml by walking up from the manifest.
+      - name: Check
+        run: cargo deny --manifest-path ${{ matrix.tree }}/Cargo.toml check
+
+  npm-audit:
+    name: npm audit (shipped packages)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # Only production dependencies end up in users' apps.
+      - name: Audit
+        run: pnpm audit --prod --audit-level moderate

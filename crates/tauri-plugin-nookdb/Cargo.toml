@@ -29,7 +29,7 @@ nookdb-core = { version = "2.0.0", path = "../nookdb-core" }
 # does not need the WebView runtime itself (the app enables it).
 tauri = { version = "2.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 
 [build-dependencies]
 tauri-plugin = { version = "2.8", features = ["build"] }
