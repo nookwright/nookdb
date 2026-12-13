@@ -57,7 +57,7 @@
   "devDependencies": {
     "@tauri-apps/api": "^2.13.0",
     "nookdb": "workspace:*",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
 }
