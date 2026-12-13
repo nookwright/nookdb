@@ -67,9 +67,9 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
-    "electron": "^45.6.1",
+    "electron": "^45.7.0",
     "nookdb": "workspace:*",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
 }
