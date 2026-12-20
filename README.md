@@ -273,6 +273,10 @@ pnpm --filter @nookdb/electron test:e2e
 
 See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for details.
 
+## Sponsor nookdb
+
+I maintain nookdb in my spare time. If it saves you time building an app, you can [sponsor me on GitHub](https://github.com/sponsors/omerarslan0). Your support helps cover development tools and gives me more time to test releases across platforms, fix bugs, and work on [Tauri mobile support](https://github.com/nookwright/nookdb/issues/45).
+
 ## About Nookwright
 
 nookdb is the first product by **Nookwright**. More developer tools in the family are coming.
