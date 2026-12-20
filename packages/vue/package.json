@@ -55,9 +55,9 @@
     "vue": "^3.3.0"
   },
   "devDependencies": {
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "nookdb": "workspace:*",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "vue": "^3.5.47"
   }
