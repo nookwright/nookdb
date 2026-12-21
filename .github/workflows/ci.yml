@@ -126,6 +126,11 @@ jobs:
       - name: Test
         run: pnpm test:ts
 
+      - name: Test local Void and offline Fate reads
+        run: |
+          pnpm --filter @nookdb/example-void-orpc build
+          pnpm --filter @nookdb/example-void-orpc test
+
       - name: Install Playwright browsers
         run: pnpm --filter @nookdb/electron exec playwright install --with-deps
 

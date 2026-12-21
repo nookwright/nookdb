@@ -1,0 +1,6 @@
+/notes.db*
+/.void/
+/.wrangler/
+/dist/
+.void-wrangler.jsonc
+/.cloudflare/

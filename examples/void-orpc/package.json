@@ -1,0 +1,26 @@
+{
+  "name": "@nookdb/example-void-orpc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "build": "vite build",
+    "start": "tsx client.ts",
+    "test": "tsx --test sync.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@orpc/client": "2.0.0-beta.55",
+    "@orpc/server": "2.0.0-beta.55",
+    "nookdb": "workspace:*",
+    "void": "1.18.1",
+    "@nkzw/fate": "3.3.0",
+    "@nookdb/fate": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "vite": "8.4.5",
+    "typescript": "^6.0.3"
+  }
+}

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added `@nookdb/fate` for local Fate persistence and a Void example that reads an oRPC response offline after a restart.
+
 ## [2.0.1] - 2026-12-08
 
 A security and bug-fix release. Upgrading is recommended for everyone on 2.0.0; nothing in the API changes.

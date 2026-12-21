@@ -119,6 +119,7 @@ export default defineConfig({
           items: [
             { label: 'Schema DSL', link: '/guides/schema-dsl/' },
             { label: 'Zod, Valibot, Standard Schema', link: '/guides/standard-schema/' },
+            { label: 'Offline data with Fate', link: '/guides/fate/' },
             { label: 'Migrations', link: '/guides/migrations/' },
             { label: 'Backup / restore', link: '/guides/backup-restore/' },
             { label: 'Testing your app', link: '/guides/testing/' },

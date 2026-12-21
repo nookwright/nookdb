@@ -131,15 +131,18 @@ export default [
       '@typescript-eslint/no-unsafe-assignment': 'off',
     },
   },
-  // --- @nookdb/tauri (typed lint for .ts) ---
+  // --- @nookdb/tauri and @nookdb/fate (typed lint for .ts) ---
   {
-    files: ['packages/tauri/src/**/*.ts'],
+    files: ['packages/{tauri,fate}/src/**/*.ts'],
     languageOptions: {
       parser: tsparser,
       parserOptions: {
         ecmaVersion: 2022,
         sourceType: 'module',
-        project: [resolve(__dirname, 'packages/tauri/tsconfig.eslint.json')],
+        project: [
+          resolve(__dirname, 'packages/tauri/tsconfig.eslint.json'),
+          resolve(__dirname, 'packages/fate/tsconfig.eslint.json'),
+        ],
         tsconfigRootDir: __dirname,
       },
     },
@@ -147,7 +150,7 @@ export default [
     rules: { ...sharedTsRules },
   },
   {
-    files: ['packages/tauri/src/**/__tests__/**/*.ts'],
+    files: ['packages/{tauri,fate}/src/**/__tests__/**/*.ts'],
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
     },

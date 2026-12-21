@@ -1,0 +1,74 @@
+---
+title: Offline data with Fate
+description: Keep Fate's cache and pending mutations in NookDB, then read a saved Void response offline.
+---
+
+The unreleased `@nookdb/fate` workspace package implements
+[Fate's persistence storage interface](https://github.com/nkzw-tech/fate/blob/main/docs/guide/persistence.md).
+Fate decides which records to cache, when they expire and when to retry a
+mutation. NookDB stores the entries on the client. The adapter was tested
+with `@nkzw/fate@3.3.0` and the Node binding.
+
+## Connect a client
+
+Open a dedicated database once, after identifying the signed-in user.
+
+```ts
+import { createPersistence } from '@nkzw/fate/persistence';
+import { createNookStorage, fateSchema } from '@nookdb/fate';
+import { open } from 'nookdb';
+
+const db = await open('fate.db', { schema: fateSchema });
+const persistence = createPersistence({
+  key: 'workspace:7:user:42',
+  storage: createNookStorage(db),
+});
+```
+
+Pass `persistence` to your Fate client's configuration. Use a different key
+for each account and workspace. The key separates records in the cache.
+Anyone with access to the database can still read them.
+
+In a Tauri webview, use `connectNook({ schema: fateSchema })` from
+`@nookdb/tauri` instead of importing the Node entry point. Configure a
+persistent file in the [Tauri plugin](/guides/tauri/) and grant access to
+the `fate` collection. This path has not been tested on a device.
+
+## Work offline
+
+1. After `await client.persistence!.ready`, request a record while online.
+   Use `await client.persistence!.flush()` to wait for pending storage writes.
+2. On a later launch, use `mode: 'cache-first'` to reuse an unexpired read.
+   A missing record can still require the network.
+3. For an offline mutation, await its `locallyPersisted` promise before
+   showing a saved-on-device indicator. The server confirmation can arrive
+   much later. Use Fate's durable mutation transport and server-side
+   deduplication for retries after an ambiguous response.
+4. When switching accounts, flush and dispose the old persistence session
+   before closing its database. Disposal leaves queued edits on disk.
+   Use Fate's `erase()` for explicit account removal and handle pending edits.
+
+## Storage and concurrency
+
+Each batch runs in a single non-undoable transaction. Values must be JSON
+serializable. An `undefined` entry deletes a key. Prefix scans return up to
+64 entries by default and resume after the last key.
+
+The adapter serializes its own writes per database handle. If you spread
+`...fateSchema` into an existing schema, reserve the `fate` collection and
+avoid overlapping application transactions with persistence writes.
+NookDB rejects overlapping transactions on one handle.
+
+Named locks use Web Locks when available. The fallback coordinates callers
+within one loaded copy of the module. Use one persistence owner if windows
+or processes do not share locks. The adapter does not provide cross-window
+notifications. Fate checks storage on delivery and explicit retries.
+
+## Try Void and oRPC
+
+The [runnable example](https://github.com/nookwright/nookdb/tree/main/examples/void-orpc)
+serves a note from a local Void route using oRPC v2 beta.55. Only the
+browser-safe `nookdb/schema` entry runs in the Worker. Start the Node client
+online, stop the server, then start the client with `--offline` to read the
+saved note. The example uses a read-only route. The adapter's mutation tests
+simulate the remote transport.
