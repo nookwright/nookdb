@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { open } from 'nookdb';
 import { schema } from '../electron-todo/src/schema.js';
-import { databasePath, launch } from './electron.js';
+import { databasePath, launch, rendererURL } from './electron.js';
 
 function lifecycle(isPackaged: boolean) {
   const events: unknown[] = [];
@@ -18,7 +18,7 @@ function lifecycle(isPackaged: boolean) {
   };
   const updater = {
     requestedHook: (): string | null => null,
-    startUpdates: (_app: typeof app, options: unknown) => {
+    startUpdates: (_app: typeof app, options: unknown): { healthReady(): void } | null => {
       events.push(options);
       return null;
     },
@@ -32,19 +32,20 @@ function lifecycle(isPackaged: boolean) {
 test('installer hooks exit before ready, updates or boot', async () => {
   const { app, updater, boot, events } = lifecycle(true);
   updater.requestedHook = () => 'install';
-  await launch(app, updater, boot);
+  const result = launch(app, () => updater, boot);
   assert.deepEqual(events, [0]);
+  await result;
 });
 
 test('development skips updates', async () => {
-  const { app, updater, boot, events } = lifecycle(false);
-  await launch(app, updater, boot);
+  const { app, boot, events } = lifecycle(false);
+  await launch(app, () => assert.fail('loaded updater'), boot);
   assert.deepEqual(events, ['ready', 'boot']);
 });
 
 test('packaged builds start updates after ready with reporting off and tolerate absent identity', async () => {
   const { app, updater, boot, events } = lifecycle(true);
-  await launch(app, updater, boot);
+  await launch(app, () => updater, boot);
   assert.deepEqual(events, ['ready', { reporting: 'off' }, 'boot']);
 });
 
@@ -54,7 +55,7 @@ test('malformed identity warns without preventing boot', async (t) => {
   updater.startUpdates = () => {
     throw new SyntaxError('invalid identity');
   };
-  await launch(app, updater, boot);
+  await launch(app, () => updater, boot);
   assert.equal(warning.mock.callCount(), 1);
   assert.deepEqual(events, ['ready', 'boot']);
 });
@@ -105,4 +106,29 @@ test('failed legacy copy leaves no partial database in userData', async (t) => {
   const app = { isPackaged: true, getPath: () => profile };
   await assert.rejects(databasePath(app, join(root, 'dist-electron'), 'notes.db'));
   assert.deepEqual(await readdir(profile), []);
+});
+
+test('only development trusts the renderer server', () => {
+  const server = 'http://localhost:5173';
+  assert.equal(rendererURL({ isPackaged: true }, server), undefined);
+  assert.equal(rendererURL({ isPackaged: false }, server), server);
+});
+
+test('only successful boot marks a packaged update healthy', async () => {
+  const { app, updater, boot, events } = lifecycle(true);
+  updater.startUpdates = () => ({ healthReady: () => events.push('healthy') });
+  await launch(app, () => updater, boot);
+  assert.deepEqual(events, ['ready', 'boot', 'healthy']);
+  events.length = 0;
+  await assert.rejects(
+    launch(
+      app,
+      () => updater,
+      async () => {
+        throw new Error('boot failed');
+      },
+    ),
+    /boot failed/,
+  );
+  assert.deepEqual(events, ['ready']);
 });

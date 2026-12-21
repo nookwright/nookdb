@@ -1,4 +1,5 @@
 import { copyFile, link, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
 interface App {
@@ -7,31 +8,46 @@ interface App {
   whenReady(): Promise<unknown>;
 }
 
+export function rendererURL(app: Pick<App, 'isPackaged'>, server: string | undefined) {
+  return app.isPackaged ? undefined : server;
+}
+
+export function loadUpdater(): typeof import('@todesktop/updater/electron') {
+  return createRequire(import.meta.url)('@todesktop/updater/electron');
+}
+
+interface UpdateSession {
+  healthReady(): void;
+}
+
 interface Updater<T> {
   requestedHook(): string | null;
-  startUpdates(app: T, options: { reporting: 'off' }): unknown;
+  startUpdates(app: T, options: { reporting: 'off' }): UpdateSession | null;
 }
 
 export async function launch<T extends App>(
   app: T,
-  updater: Updater<NoInfer<T>>,
+  load: () => Updater<NoInfer<T>>,
   boot: () => Promise<void>,
 ) {
-  if (updater.requestedHook()) {
+  const updater = app.isPackaged ? load() : undefined;
+  if (updater?.requestedHook()) {
     app.exit(0);
     return;
   }
   await app.whenReady();
-  if (app.isPackaged) {
+  let updates: UpdateSession | null = null;
+  if (updater) {
     try {
       // The build policy installs on quit. Never force a restart.
-      updater.startUpdates(app, { reporting: 'off' });
+      updates = updater.startUpdates(app, { reporting: 'off' });
     } catch (error) {
       // A missing identity returns null. An unreadable or malformed one throws.
       console.warn('Could not start ToDesktop updates', error);
     }
   }
   await boot();
+  updates?.healthReady();
 }
 
 async function exists(path: string): Promise<boolean> {
