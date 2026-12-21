@@ -55,6 +55,61 @@ On success the output is the document `insert` would store, so `db.todos.insert(
 
 The types follow the same split: the input type is what `insert` accepts (`Partial<Doc>`), the output type is the stored document `Doc`.
 
+### Share a collection with oRPC v2
+
+Pass the collection directly to `.input()` and `.output()`. The
+[example](https://github.com/nookwright/nookdb/tree/main/examples/orpc-v2)
+uses `@orpc/server@2.0.0-beta.55` and runs in a single Node.js process.
+
+```ts
+import { call, os } from '@orpc/server';
+import { open } from 'nookdb';
+import { s } from 'nookdb/schema';
+
+const users = s.collection({
+  id: s.id(),
+  email: s.string().email(),
+  visits: s.number().int().default(0),
+});
+
+const db = await open(':memory:', { schema: { users } });
+try {
+  const createUser = os
+    .input(users)
+    .output(users)
+    .handler(async ({ input }) => {
+      await db.users.insert(input);
+      return input;
+    });
+
+  const user = await call(createUser, { email: 'ali@example.com' });
+  console.log(user.id, user.visits); // generated id, 0
+} finally {
+  await db.close();
+}
+```
+
+The caller can omit `id` and `visits`. The handler receives both after validation.
+Even though TypeScript accepts a partial document, a missing or invalid email
+fails validation before the handler runs. Output validation applies the same
+defaults, so return the complete stored document to preserve its id.
+
+Use this pattern when callers may set every field, including the id. For a public
+endpoint where the server owns the id or visit count, accept only the fields the
+caller may set and construct the document in the handler.
+
+Run the example from the repository root with Node.js 22+, pnpm and Rust installed.
+The in-memory database is discarded when the example closes it.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build:napi:debug
+pnpm --filter nookdb build
+pnpm --filter @nookdb/example-orpc-v2 start
+pnpm --filter @nookdb/example-orpc-v2 typecheck
+pnpm --filter @nookdb/example-orpc-v2 test
+```
+
 ### Field builders
 
 Each field builder validates a single value, which helps with per-field form validation:

@@ -126,6 +126,9 @@ jobs:
       - name: Test
         run: pnpm test:ts
 
+      - name: Test oRPC v2 schema sharing
+        run: pnpm --filter @nookdb/example-orpc-v2 test
+
       - name: Install Playwright browsers
         run: pnpm --filter @nookdb/electron exec playwright install --with-deps
 
