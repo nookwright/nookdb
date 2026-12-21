@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added an experimental Tauri 2 mobile entry point to the todo example. On mobile suspension the plugin cancels pending transactions for the affected webview and keeps its live subscriptions.
+
 ## [2.0.1] - 2026-12-08
 
 A security and bug-fix release. Upgrading is recommended for everyone on 2.0.0; nothing in the API changes.

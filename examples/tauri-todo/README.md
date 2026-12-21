@@ -4,7 +4,7 @@ A minimal Tauri 2 + Vite + React todo app on nookdb: a schema, inserts,
 updates, deletes, undo / redo and a live query (`useLive`) that re-renders on
 every commit.
 
-- `src-tauri/src/main.rs` registers `tauri_plugin_nookdb` with the database at
+- `src-tauri/src/lib.rs` registers `tauri_plugin_nookdb` with the database at
   `<app data dir>/todos.db`.
 - `src-tauri/capabilities/default.json` grants `nookdb:default` to the main
   window.
@@ -21,3 +21,58 @@ pnpm build          # the nookdb packages, from the repository root
 cd examples/tauri-todo
 pnpm tauri dev
 ```
+
+## Mobile development (experimental)
+
+Install the [mobile prerequisites](https://v2.tauri.app/start/prerequisites/)
+and build the workspace packages as above. Run these commands in
+`examples/tauri-todo`. Initialize each platform once per checkout.
+
+For Android, configure the SDK, NDK and JDK, then start an emulator or
+connect a device with USB debugging enabled.
+
+```sh
+pnpm tauri android init
+pnpm tauri android dev
+```
+
+For iOS, use a Mac with Xcode and an installed simulator runtime.
+
+```sh
+pnpm tauri ios init
+pnpm tauri ios dev
+```
+
+For a physical device, follow the [Tauri development server guide](https://v2.tauri.app/develop/).
+Vite reads `TAURI_DEV_HOST` from the CLI. Use a trusted network.
+
+### Device test checklist
+
+Run this on each platform before reporting device support. Record the OS,
+device or simulator, Tauri version and result. Keep the app installed and
+use the same identifier and data directory throughout.
+
+1. Add a uniquely named todo. Wait for it to appear in the live list, then
+   mark it done. Background and resume the app twice. Add another todo and
+   verify it appears once without reloading.
+2. Terminate the app from the OS and relaunch it without clearing storage.
+   Both rows and the completed state should survive.
+3. To interrupt a transaction, temporarily replace the transaction in
+   `src/App.tsx` with the code below. Add a third todo, wait for the log,
+   then send the app to the background and return before the timer expires.
+   With the same page alive, expect a transaction error and no third row.
+   After a process restart, verify the row is still absent.
+4. Remove the delay and add the third todo again. Confirm one row appears
+   and survives a restart.
+
+```ts
+await db.transaction(async (tx) => {
+  await tx.todos.insert({ title: title.trim() });
+  console.log('Pending transaction: background the app now');
+  await new Promise((resolve) => setTimeout(resolve, 15_000));
+});
+```
+
+The host tests exercise the engine directly, including recovery after killing
+a writer process with a pending transaction. Run them from the repository root
+with `cargo test --manifest-path crates/tauri-plugin-nookdb/Cargo.toml --test engine`.
