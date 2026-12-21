@@ -9,14 +9,16 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:todesktop": "pnpm --filter @nookdb/example-todesktop exec tsx build.ts electron-todo"
   },
   "dependencies": {
     "nookdb": "workspace:*",
     "@nookdb/electron": "workspace:*",
     "@nookdb/react": "workspace:*",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "@todesktop/updater": "0.10.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
@@ -25,6 +27,7 @@
     "electron": "^45.6.1",
     "electron-vite": "^6.0.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "@todesktop/config": "0.12.0"
   }
 }

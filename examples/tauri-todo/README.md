@@ -12,6 +12,9 @@ every commit.
 
 ## Run
 
+For the opt-in desktop updater and local build checks, see
+[ToDesktop V2](../todesktop/README.md).
+
 Needs the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 (Rust; WebView2 on Windows, webkit2gtk on Linux).
 

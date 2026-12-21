@@ -3,6 +3,7 @@
 # Build output
 dist/
 dist-electron/
+examples/*/out/
 target/
 coverage/
 .astro/

@@ -4,6 +4,9 @@ A two-window Electron + React + nookdb notes app showcasing reactive `live()` ac
 
 ## Run
 
+For packaged builds and the move from `notes.db` to the user profile, see
+[ToDesktop V2](../todesktop/README.md).
+
 Needs Node 22+, pnpm and Rust ([rustup](https://rustup.rs/)): `pnpm build` compiles the native binding.
 
 ```bash

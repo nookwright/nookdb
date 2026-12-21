@@ -8,11 +8,24 @@ fn main() {
 
     // The packaged update policy runs in Rust without webview permissions.
     #[cfg(all(desktop, feature = "todesktop"))]
-    let builder = builder.plugin(
-        tauri_plugin_todesktop::Builder::new()
-            .reporting(tauri_plugin_todesktop::Reporting::Off)
-            .build(),
-    );
+    let builder = builder
+        .plugin(
+            tauri_plugin_todesktop::Builder::new()
+                .reporting(tauri_plugin_todesktop::Reporting::Off)
+                .build(),
+        )
+        .setup(|app| {
+            use tauri::Listener;
+            use tauri_plugin_todesktop::TodesktopExt;
+
+            let handle = app.handle().clone();
+            app.once("nookdb-ready", move |_| {
+                if let Some(updates) = handle.todesktop().updates() {
+                    updates.health_ready();
+                }
+            });
+            Ok(())
+        });
 
     builder
         // The database lives at `<app data dir>/todos.db`; the webview sends

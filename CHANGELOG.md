@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Added local ToDesktop V2 packaging and update checks for the Electron Todo, Electron Notes and Tauri Todo examples. Packaged Electron examples keep databases in the user profile.
+
 ## [2.0.1] - 2026-12-08
 
 A security and bug-fix release. Upgrading is recommended for everyone on 2.0.0; nothing in the API changes.

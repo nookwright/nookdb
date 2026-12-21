@@ -4,6 +4,9 @@ A minimal Electron + React + nookdb app showing schema + CRUD + reactive `live()
 
 ## Run
 
+For packaged builds and the move from `app.db` to the user profile, see
+[ToDesktop V2](../todesktop/README.md).
+
 Needs Node 22+, pnpm and Rust ([rustup](https://rustup.rs/)): `pnpm build` compiles the native binding.
 
 ```bash

@@ -5,6 +5,9 @@ description: Main + preload + renderer setup, schema handshake, Authorizer, rend
 
 The `@nookdb/electron` package lets Electron renderers use the same `db.users.find(...)` / `db.users.live(...)` API as the main process — no IPC code, no manual serialization.
 
+For unsigned desktop packages, updates and moving existing data into
+`app.getPath('userData')`, see the [ToDesktop V2 examples](https://github.com/nookwright/nookdb/tree/main/examples/todesktop).
+
 ## Requirements
 
 - **Electron 28 or newer.**

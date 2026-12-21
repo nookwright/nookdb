@@ -301,4 +301,9 @@ Errors are the same `Nook*Error` classes `nookdb` throws (`NookSchemaError`, `No
 
 ## Example
 
+The [ToDesktop V2 build](https://github.com/nookwright/nookdb/tree/main/examples/todesktop)
+enables an optional desktop updater. The app keeps its original identifier and
+database path. Local checks cover unsigned builds and the updater helper.
+Signed upgrades still need a ToDesktop test build.
+
 [`examples/tauri-todo`](https://github.com/nookwright/nookdb/tree/main/examples/tauri-todo) is a minimal Tauri 2 + Vite + React todo app. It has a live list, undo / redo, and the `nookdb:default` capability.

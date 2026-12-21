@@ -1,0 +1,50 @@
+name: ToDesktop local packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'examples/electron-*/**'
+      - 'examples/tauri-todo/**'
+      - 'examples/todesktop/**'
+      - '.github/workflows/todesktop.yml'
+
+# No signing credentials, upload action, OIDC grant or release step.
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: rustup toolchain install
+      - name: Linux WebView and display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev xvfb xauth
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:napi
+      - run: pnpm build:ts
+      - run: pnpm --filter @nookdb/example-todesktop typecheck
+      - run: pnpm --filter @nookdb/example-todesktop test
+      - run: pnpm --filter @nookdb/example-electron-todo build:todesktop
+      - run: pnpm --filter @nookdb/example-electron-notes build:todesktop
+      - run: pnpm --filter @nookdb/example-tauri-todo build:todesktop
+      - run: cargo test --locked --manifest-path examples/tauri-todo/src-tauri/Cargo.toml --features todesktop
+      - run: pnpm --filter @nookdb/example-todesktop check:local
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm --filter @nookdb/example-todesktop test:packaged
+      - if: runner.os != 'Linux'
+        run: pnpm --filter @nookdb/example-todesktop test:packaged
