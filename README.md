@@ -17,6 +17,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
 </p>
 
+<p align="center">
+  Supported by&nbsp;
+  <a href="https://www.todesktop.com/"><img src="./.github/assets/todesktop.png" width="24" height="24" align="center" alt="" />&nbsp;<strong>ToDesktop</strong></a>
+</p>
+
 Define your schema once and types, validation, queries and live updates flow from it. In Electron, renderers talk to the database directly, with no IPC code to write; in Tauri, the webview does the same through a Rust plugin. Durability comes from a Rust core on [redb](https://www.redb.org/), loaded into Node with NAPI-rs.
 
 > **2.0.** The public API follows semver. Coming from 1.x? Read [Upgrading from 1.x](https://nookdb.js.org/guides/upgrading-to-2/) first.
