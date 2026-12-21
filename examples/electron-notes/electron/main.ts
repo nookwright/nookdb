@@ -1,7 +1,9 @@
 import { app, BrowserWindow } from 'electron';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { allowCollections, openHost, type HostHandle } from '@nookdb/electron/main';
+import updater from '@todesktop/updater/electron';
+import { databasePath, launch } from '../../todesktop/electron.js';
 import { schema } from '../src/schema.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,7 +33,7 @@ async function openWindow(host: HostHandle, x: number): Promise<void> {
 
 async function boot(): Promise<void> {
   // Renderers may use the notes collection and nothing else.
-  const host = await openHost(resolve(HERE, '../notes.db'), {
+  const host = await openHost(await databasePath(app, HERE, 'notes.db'), {
     schema,
     authorizer: allowCollections(['notes']),
   });
@@ -39,7 +41,10 @@ async function boot(): Promise<void> {
   await openWindow(host, 700);
 }
 
-app.whenReady().then(boot).catch(console.error);
+launch(app, updater, boot).catch((error) => {
+  console.error(error);
+  app.exit(1);
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
