@@ -22,3 +22,9 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+
+[features]
+todesktop = ["dep:tauri-plugin-todesktop"]
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-todesktop = { version = "=0.10.0", optional = true }
