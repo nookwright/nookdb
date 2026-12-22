@@ -14,9 +14,9 @@
     "tinybench": "^2.9.0"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^22.20.7",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
-    "typescript": "^6.0.3"
+    "typescript": "^7.1.2"
   }
 }
