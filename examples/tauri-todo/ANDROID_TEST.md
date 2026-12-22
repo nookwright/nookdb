@@ -38,9 +38,9 @@ Both builds write to the same universal directory even for a single ABI.
 The test forwards a temporary local port to the example WebView and uses the
 Chrome DevTools Protocol to drive the React form. It never clears app data.
 Each run creates unique records. Remove any leftovers from an interrupted run
-using the printed prefix. Expect five PASS lines and exit code zero.
+using the printed prefix. Expect six PASS lines and exit code zero. The first phase reports undo/redo separately.
 
-1. Add and complete a todo, background and resume twice, add a second row and check both after a process restart.
+1. Add and complete a todo, undo and redo the update, background and resume twice, add a second row and check both after a process restart.
 2. Pause JavaScript at the Tauri commit_tx invocation after inserting a third row. Background and resume the app. Confirm the pending handle is rejected and the third row is absent after restart.
 3. Stop the process while paused before commit and check that only the committed rows survive.
 4. Retry the interrupted write. Verify one copy after restart.

@@ -6,6 +6,8 @@ const host = process.env.TAURI_DEV_HOST;
 // Tauri expects a fixed dev server port and serves `dist` in production.
 export default defineConfig({
   plugins: [react()],
+  // Resolve the workspace client's peer against the app being built.
+  resolve: { dedupe: ['@tauri-apps/api'] },
   clearScreen: false,
   server: {
     port: 1420,

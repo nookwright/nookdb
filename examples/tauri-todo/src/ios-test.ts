@@ -118,8 +118,33 @@ async function run(db: DB, phase: string) {
   }
 }
 
+async function checkRender() {
+  // A placeholder from useLive is empty until the first IPC snapshot arrives.
+  await import('./main.js');
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const rows = [...document.querySelectorAll('main li')];
+    if (
+      rows.length === seeded.length &&
+      seeded.every((todo) =>
+        rows.some(
+          (row) =>
+            row.querySelector('span')?.textContent === todo.title &&
+            row.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked === todo.done,
+        ),
+      )
+    ) {
+      await step('pass');
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('The React app did not render the seeded todos');
+}
+
 async function boot() {
   const phase = await step('start');
+  if (phase === 'render') return checkRender();
   const db = await connectNook({ schema, undo: true });
   try {
     await run(db, phase);

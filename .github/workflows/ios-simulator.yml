@@ -1,17 +1,17 @@
 name: iOS simulator
 on:
   push:
-    branches: [codex/tauri-mobile]
+    branches: [main, codex/tauri-mobile]
     paths:
       - '.github/workflows/ios-simulator.yml'
-      - 'examples/tauri-todo/src/**'
-      - 'examples/tauri-todo/src-tauri/**'
-      - 'examples/tauri-todo/ios-test.py'
-      - 'examples/tauri-todo/index.html'
+      - 'examples/tauri-todo/**'
+      - 'crates/nookdb-core/**'
       - 'crates/tauri-plugin-nookdb/**'
       - 'crates/tauri-plugin-nookdb-v3/**'
-      - 'examples/tauri-todo/prepare-v3.mjs'
+      - 'packages/nookdb/**'
+      - 'packages/react/**'
       - 'packages/tauri/**'
+      - 'pnpm-lock.yaml'
   workflow_dispatch:
 permissions:
   contents: read

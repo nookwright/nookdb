@@ -115,6 +115,14 @@ function install(names) {
       input.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('button[type=submit]').click();
     },
+    history(label) {
+      const button = [...document.querySelectorAll('form button')].find(
+        (item) => item.textContent === label,
+      );
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    },
     click(index, selector) {
       const matches = rows(names[index]);
       if (matches.length !== 1) throw Error('Expected one matching todo');
@@ -178,6 +186,11 @@ try {
   await expectRows([[false], [], []]);
   await evaluate('todoTest.click(0, "input")');
   await expectRows([[true], [], []]);
+  await until('undo available', () => evaluate('todoTest.history("Undo")'));
+  await expectRows([[false], [], []]);
+  await until('redo available', () => evaluate('todoTest.history("Redo")'));
+  await expectRows([[true], [], []]);
+  console.log('PASS undo and redo through commit notifications');
   for (let i = 0; i < 2; i++) {
     await background();
     await expectRows([[true], [], []]);

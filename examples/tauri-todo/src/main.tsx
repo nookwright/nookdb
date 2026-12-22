@@ -17,5 +17,6 @@ async function boot() {
 }
 
 boot().catch((err: unknown) => {
-  document.body.innerHTML = `<pre style="color:red">${(err as Error).stack ?? String(err)}</pre>`;
+  console.error('Unable to start the todo app', err);
+  document.body.textContent = 'Could not open the todo database.';
 });

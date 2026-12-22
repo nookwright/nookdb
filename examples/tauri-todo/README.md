@@ -6,8 +6,8 @@ every commit.
 
 - `src-tauri/src/lib.rs` registers `tauri_plugin_nookdb` with the database at
   `<app data dir>/todos.db`.
-- `src-tauri/capabilities/default.json` grants `nookdb:default` to the main
-  window.
+- `src-tauri/capabilities/default.json` limits the main window to the
+  `todos` collection and the commands used by the app and mobile tests.
 - `src/main.tsx` connects with `connectNook({ schema, undo: true })`.
 
 ## Run

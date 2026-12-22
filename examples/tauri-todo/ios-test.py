@@ -19,7 +19,7 @@ def sim(*args, phase=None):
     ).strip()
 
 
-def wait(expected):
+def wait(phase, expected):
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         state = status.read_text() if status.exists() else ""
@@ -32,25 +32,24 @@ def wait(expected):
 
 
 def run():
-    global phase
-    for phase in ("seed", "resume", "kill", "retry", "delete", "verify"):
+    for phase in ("seed", "render", "resume", "kill", "retry", "delete", "verify"):
         status.unlink(missing_ok=True)
         print(f"Starting {phase}", flush=True)
         launch = sim("launch", APP, phase=phase)
         if phase in ("resume", "kill"):
-            wait("pending")
+            wait(phase, "pending")
             if phase == "kill":
                 # Do not release the transaction before terminating the process.
                 sim("terminate", APP)
                 print("PASS stopped while pending", flush=True)
                 continue
             sim("launch", "com.apple.Preferences")
-            wait("suspended")
+            wait(phase, "suspended")
             if sim("launch", APP, phase=phase) != launch:
                 raise RuntimeError("App restarted instead of resuming")
-            wait("resumed")
+            wait(phase, "resumed")
             status.write_text("continue")
-        wait("pass")
+        wait(phase, "pass")
         sim("terminate", APP)
         print(f"PASS {phase}", flush=True)
 
