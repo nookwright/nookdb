@@ -1,0 +1,38 @@
+[package]
+name = "tauri-plugin-nookdb"
+version = "2.0.1"
+edition = "2021"
+publish = false
+license = "MIT"
+links = "tauri-plugin-nookdb"
+build = "../tauri-plugin-nookdb/build.rs"
+
+# Keep Tauri majors in disjoint dependency graphs. Both expose the same ACL name.
+[workspace]
+
+[lib]
+path = "../tauri-plugin-nookdb/src/lib.rs"
+
+[[test]]
+name = "engine"
+path = "../tauri-plugin-nookdb/tests/engine.rs"
+
+[dependencies]
+nookdb-core = { version = "2.0.1", path = "../nookdb-core" }
+tauri = { version = "=3.0.0-alpha.7", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+
+[build-dependencies]
+tauri-plugin = { version = "=3.0.0-alpha.5", features = ["build"] }
+schemars = "1"
+
+[dev-dependencies]
+tauri = { version = "=3.0.0-alpha.7", default-features = false, features = ["test"] }
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev.package.redb]
+opt-level = 3

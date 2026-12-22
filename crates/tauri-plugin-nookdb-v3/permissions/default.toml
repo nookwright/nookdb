@@ -1,0 +1,161 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Reads and writes every collection: queries, live queries, inserts, updates,
+deletes, transactions, migrations, the change log and undo. Backup and
+restore, which take file paths from the webview, are not included: add
+`nookdb:allow-backup` / `nookdb:allow-restore` to opt in. Restrict the
+collections with `nookdb:scope` or by attaching `allow` / `deny` entries.
+"""
+permissions = [
+  "allow-open",
+  "allow-close",
+  "allow-verify-references",
+  "allow-undo-state",
+  "allow-watch-commits",
+  "allow-unwatch-commits",
+  "allow-migrate-status",
+  "allow-migrate-plan",
+  "allow-migrate-list-applied",
+  "allow-migrate-list-pending",
+  "allow-list-collection-names",
+  "allow-find",
+  "allow-find-one",
+  "allow-count",
+  "allow-explain",
+  "allow-search",
+  "allow-explain-search",
+  "allow-aggregate",
+  "allow-explain-aggregate",
+  "allow-live",
+  "allow-live-cancel",
+  "allow-change-log-read",
+  "allow-insert",
+  "allow-insert-many",
+  "allow-delete-many",
+  "allow-update",
+  "allow-upsert",
+  "allow-begin-tx",
+  "allow-commit-tx",
+  "allow-rollback-tx",
+  "allow-tx-insert",
+  "allow-tx-insert-many",
+  "allow-tx-find",
+  "allow-tx-find-one",
+  "allow-tx-count",
+  "allow-tx-search",
+  "allow-tx-aggregate",
+  "allow-tx-delete-many",
+  "allow-tx-update",
+  "allow-tx-upsert",
+  "allow-tx-record-migration",
+  "allow-migrate-run",
+  "allow-undo",
+  "allow-redo",
+  "allow-clear-undo",
+]
+
+[[set]]
+identifier = "read-only"
+description = """
+Connects and reads: queries, live queries, search, aggregations, explain,
+the change log and the undo state. Every write, transaction, migration run,
+undo / redo, backup and restore is refused. A window with this set can
+connect with a `migrations` list only when none of them is pending.
+"""
+permissions = [
+  "allow-open",
+  "allow-close",
+  "allow-verify-references",
+  "allow-undo-state",
+  "allow-watch-commits",
+  "allow-unwatch-commits",
+  "allow-migrate-status",
+  "allow-migrate-plan",
+  "allow-migrate-list-applied",
+  "allow-migrate-list-pending",
+  "allow-list-collection-names",
+  "allow-find",
+  "allow-find-one",
+  "allow-count",
+  "allow-explain",
+  "allow-search",
+  "allow-explain-search",
+  "allow-aggregate",
+  "allow-explain-aggregate",
+  "allow-live",
+  "allow-live-cancel",
+  "allow-change-log-read",
+]
+
+[[set]]
+identifier = "read-write"
+description = """
+Everything in `read-only`, plus inserts, updates, deletes, transactions,
+migrations, undo and redo. The same as `default`.
+"""
+permissions = [
+  "allow-open",
+  "allow-close",
+  "allow-verify-references",
+  "allow-undo-state",
+  "allow-watch-commits",
+  "allow-unwatch-commits",
+  "allow-migrate-status",
+  "allow-migrate-plan",
+  "allow-migrate-list-applied",
+  "allow-migrate-list-pending",
+  "allow-list-collection-names",
+  "allow-find",
+  "allow-find-one",
+  "allow-count",
+  "allow-explain",
+  "allow-search",
+  "allow-explain-search",
+  "allow-aggregate",
+  "allow-explain-aggregate",
+  "allow-live",
+  "allow-live-cancel",
+  "allow-change-log-read",
+  "allow-insert",
+  "allow-insert-many",
+  "allow-delete-many",
+  "allow-update",
+  "allow-upsert",
+  "allow-begin-tx",
+  "allow-commit-tx",
+  "allow-rollback-tx",
+  "allow-tx-insert",
+  "allow-tx-insert-many",
+  "allow-tx-find",
+  "allow-tx-find-one",
+  "allow-tx-count",
+  "allow-tx-search",
+  "allow-tx-aggregate",
+  "allow-tx-delete-many",
+  "allow-tx-update",
+  "allow-tx-upsert",
+  "allow-tx-record-migration",
+  "allow-migrate-run",
+  "allow-undo",
+  "allow-redo",
+  "allow-clear-undo",
+]
+
+[[set]]
+identifier = "backup-restore"
+description = """
+`db.backup(path)` and `db.restore(path)`. Both take a file path from the
+webview (a relative path is resolved against the app data directory) and
+reach every collection, so they are refused while the collection scope is
+restricted.
+"""
+permissions = ["allow-backup", "allow-restore"]
+
+[[permission]]
+identifier = "scope"
+description = """
+Grants no command. Use it to set the collection scope for every nookdb
+command: `{ "identifier": "nookdb:scope", "allow": [{ "collection": "todos" }] }`.
+"""

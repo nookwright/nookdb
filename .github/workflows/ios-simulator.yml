@@ -9,6 +9,8 @@ on:
       - 'examples/tauri-todo/ios-test.py'
       - 'examples/tauri-todo/index.html'
       - 'crates/tauri-plugin-nookdb/**'
+      - 'crates/tauri-plugin-nookdb-v3/**'
+      - 'examples/tauri-todo/prepare-v3.mjs'
       - 'packages/tauri/**'
   workflow_dispatch:
 permissions:
@@ -18,6 +20,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
+    name: iOS simulator (Tauri ${{ matrix.tauri }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tauri: '2', app: examples/tauri-todo }
+          - { tauri: '3-alpha', app: examples/tauri-todo/.alpha }
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -65,18 +74,24 @@ jobs:
           pnpm --filter @nookdb/tauri build
           pnpm --filter @nookdb/react build
           pnpm --filter @nookdb/example-tauri-todo typecheck
-      - name: Build the iOS simulator app
+      - name: Stage the Tauri 3 preview
+        if: matrix.tauri == '3-alpha'
         working-directory: examples/tauri-todo
         run: |
-          pnpm tauri ios init --ci
-          pnpm tauri ios build --debug --target aarch64-sim --no-sign --archive-only --ci
+          node prepare-v3.mjs
+          npm install --prefix .alpha --no-audit --no-fund
+      - name: Build the iOS simulator app
+        working-directory: ${{ matrix.app }}
+        run: |
+          npm run tauri -- ios init --ci
+          npm run tauri -- ios build --debug --target aarch64-sim --no-sign --archive-only --ci
           find src-tauri/gen/apple -name '*.app'
       - name: Wait for iOS startup
         timeout-minutes: 5
         run: xcrun simctl bootstatus "$UDID"
       - name: Install the packaged React app
         timeout-minutes: 8
-        working-directory: examples/tauri-todo
+        working-directory: ${{ matrix.app }}
         run: |
           app=(src-tauri/gen/apple/build/*.xcarchive/Products/Applications/*.app)
           xcrun simctl install "$UDID" "${app[0]}"
@@ -97,21 +112,22 @@ jobs:
           echo "React app failed to open todos.db"
           exit 1
       - name: Build and run the WebView integration tests
-        working-directory: examples/tauri-todo
+        working-directory: ${{ matrix.app }}
         run: |
+          cp index.html "$RUNNER_TEMP/todo.html"
           sed -i '' 's|/src/main.tsx|/src/ios-test.ts|' index.html
-          pnpm tauri ios build --debug --target aarch64-sim --no-sign --archive-only --features simulator-test --ci
+          npm run tauri -- ios build --debug --target aarch64-sim --no-sign --archive-only --features simulator-test --ci
           app=(src-tauri/gen/apple/build/*.xcarchive/Products/Applications/*.app)
           xcrun simctl install "$UDID" "${app[0]}"
       - name: Verify persistent writes and interrupted transactions
         timeout-minutes: 8
-        working-directory: examples/tauri-todo
+        working-directory: ${{ matrix.app }}
         run: python3 ios-test.py "$UDID"
       - name: Compile the regular app for physical iPhones without signing
-        working-directory: examples/tauri-todo
+        working-directory: ${{ matrix.app }}
         run: |
-          git restore -- index.html
-          pnpm tauri ios build --debug --target aarch64 --no-sign --archive-only --ci
+          cp "$RUNNER_TEMP/todo.html" index.html
+          npm run tauri -- ios build --debug --target aarch64 --no-sign --archive-only --ci
           app=(src-tauri/gen/apple/build/*.xcarchive/Products/Applications/*.app)
           test "$(plutil -extract DTPlatformName raw "${app[0]}/Info.plist")" = iphoneos
           echo "Unsigned iPhoneOS archive verified"

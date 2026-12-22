@@ -21,7 +21,7 @@ pub fn simulator_step(status: String) -> String {
     "wait".into()
 }
 
-pub fn lifecycle(_: &tauri::Window, event: &tauri::WindowEvent) {
+pub fn lifecycle<R: tauri::Runtime>(_: &tauri::Window<R>, event: &tauri::WindowEvent) {
     let path = marker();
     let current = fs::read_to_string(&path);
     match (event, current.as_deref()) {
