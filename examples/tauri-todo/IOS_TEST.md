@@ -1,6 +1,6 @@
 # iOS simulator integration test
 
-The [iOS simulator workflow](../../.github/workflows/ios-simulator.yml) runs on an Apple Silicon macOS runner. It builds an unsigned debug archive with the Tauri 2 CLI. It uses a dedicated iPhone simulator and does not upload an app, require a signing identity or contact App Store Connect for distribution.
+The [iOS simulator workflow](../../.github/workflows/ios-simulator.yml) runs on an Intel or Apple Silicon macOS runner. It builds an unsigned debug archive with the Tauri 2 CLI. It uses a dedicated iPhone simulator and does not upload an app, require a signing identity or contact App Store Connect for distribution.
 
 ## How it works
 
