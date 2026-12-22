@@ -17,3 +17,5 @@ overrides:
   'cross-spawn@>=7.0.0 <7.1.2': ^7.1.2
   # Astro's SVG optimizer and css-select both depend on css-what 7.
   'css-what@7': ^8.1.0
+  # css-select 6 still requests domutils 3, which lacks the security fixes.
+  'css-select@6>domutils': ^4.1.0

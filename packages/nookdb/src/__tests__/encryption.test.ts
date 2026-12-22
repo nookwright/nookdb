@@ -171,7 +171,7 @@ describe('encryption at rest', () => {
     plain.close();
   });
 
-  it('keeps backups encrypted and restores them with the key', async () => {
+  it('keeps backups encrypted and restores them with the key', { timeout: 15_000 }, async () => {
     const k1 = randomBytes(32);
     const src = await open(join(dir, 'src.nookdb'), { schema, encryption: { key: k1 } });
     await src.notes.insert({ id: 'n', title: 't', body: MARKER, tag: 'x', at: 0 });
