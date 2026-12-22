@@ -53,7 +53,7 @@ writeFileSync(
       name: 'nookdb-v3-test',
       private: true,
       type: 'module',
-      scripts: { build: 'vite build', tauri: 'tauri' },
+      scripts: { dev: 'vite', build: 'vite build', tauri: 'tauri' },
       dependencies: { '@tauri-apps/api': '3.0.0-alpha.4', '@tauri-apps/cli': '3.0.0-alpha.7' },
     },
     null,
