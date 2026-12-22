@@ -46,6 +46,10 @@ pnpm tauri ios init
 pnpm tauri ios dev
 ```
 
+The [iOS simulator test](IOS_TEST.md) builds the app in GitHub Actions,
+launches the React entry point, and checks persistence and lifecycle behavior
+in a dedicated test WebView. It also checks an unsigned arm64 iPhoneOS build.
+
 For a physical device, follow the [Tauri development server guide](https://v2.tauri.app/develop/).
 Vite reads `TAURI_DEV_HOST` from the CLI. Use a trusted network.
 
