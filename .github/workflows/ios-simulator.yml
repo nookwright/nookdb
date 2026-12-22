@@ -14,11 +14,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-runtime-${{ github.ref }}
+  group: ios-apple-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -41,12 +41,14 @@ jobs:
           rustup toolchain install
           rustup target add aarch64-apple-ios-sim aarch64-apple-ios
       - name: Boot an iPhone simulator
-        timeout-minutes: 3
+        timeout-minutes: 8
         run: |
+          export SDK_VERSION=$(xcrun --sdk iphonesimulator --show-sdk-version)
           udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, os, sys
           devices = json.load(sys.stdin)["devices"]
-          for runtime in sorted(devices, key=lambda r: r.endswith("iOS-18-5"), reverse=True):
+          preferred = "iOS-" + os.environ["SDK_VERSION"].replace(".", "-")
+          for runtime in sorted(devices, key=lambda r: (r.endswith(preferred), r), reverse=True):
               if ".iOS-" in runtime:
                   for device in devices[runtime]:
                       if device["name"].startswith("iPhone"):
@@ -73,13 +75,13 @@ jobs:
         timeout-minutes: 5
         run: xcrun simctl bootstatus "$UDID"
       - name: Install the packaged React app
-        timeout-minutes: 3
+        timeout-minutes: 8
         working-directory: examples/tauri-todo
         run: |
           app=(src-tauri/gen/apple/build/*.xcarchive/Products/Applications/*.app)
           xcrun simctl install "$UDID" "${app[0]}"
       - name: Confirm the React app opens its database
-        timeout-minutes: 3
+        timeout-minutes: 8
         run: |
           bundle=dev.nookdb.example.todo
           xcrun simctl launch "$UDID" "$bundle"
@@ -105,6 +107,14 @@ jobs:
         timeout-minutes: 8
         working-directory: examples/tauri-todo
         run: python3 ios-test.py "$UDID"
+      - name: Compile the regular app for physical iPhones without signing
+        working-directory: examples/tauri-todo
+        run: |
+          git restore -- index.html
+          pnpm tauri ios build --debug --target aarch64 --no-sign --archive-only --ci
+          app=(src-tauri/gen/apple/build/*.xcarchive/Products/Applications/*.app)
+          test "$(plutil -extract DTPlatformName raw "${app[0]}/Info.plist")" = iphoneos
+          echo "Unsigned iPhoneOS archive verified"
       - name: Simulator diagnostics
         timeout-minutes: 2
         if: failure() && env.UDID != ''
