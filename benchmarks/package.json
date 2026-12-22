@@ -11,12 +11,12 @@
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "nookdb": "workspace:*",
-    "tinybench": "^2.9.0"
+    "tinybench": "^6.2.5"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.20.7",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3"
   }
 }
