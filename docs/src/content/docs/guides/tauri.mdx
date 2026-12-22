@@ -308,9 +308,12 @@ Register the plugin in that entry point, using the same capability and
 inside the app's data directory. Keep the same app identifier and path across
 launches. A database opened with `:memory:` lasts only for the current process.
 
-The Rust plugin passed target checks for ARM64 Android, iOS and the iOS
-simulator. The example library also passed the Android target check. Device
-behavior on both platforms and the iOS app build still need verification.
+The [Android emulator test](https://github.com/nookwright/nookdb/blob/codex/tauri-mobile/examples/tauri-todo/ANDROID_TEST.md)
+ran on Android 15 (API 35, x86_64, WebView 124) with Tauri 2.13.0. It covers
+live CRUD, pause and resume, pending transactions and process restarts.
+An ARM64 Android debug APK also built. Physical Android devices remain unverified.
+The Rust plugin passed ARM64 target checks for iOS and its simulator.
+The iOS app still needs a build and runtime tests.
 
 ### What happens when the app pauses
 

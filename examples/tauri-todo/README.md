@@ -36,6 +36,9 @@ pnpm tauri android init
 pnpm tauri android dev
 ```
 
+For a packaged Android debug build, follow the [emulator test](ANDROID_TEST.md).
+The Android override uses version 0.0.1 because Tauri rejects 0.0.0 on Android.
+
 For iOS, use a Mac with Xcode and an installed simulator runtime.
 
 ```sh
