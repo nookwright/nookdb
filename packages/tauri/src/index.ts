@@ -1,5 +1,5 @@
 /**
- * `@nookdb/tauri`: nookdb in a Tauri 2 webview.
+ * `@nookdb/tauri`: nookdb in a Tauri webview.
  *
  * `tauri-plugin-nookdb` runs the nookdb core in the app process; this
  * package turns its commands into the same typed handle `open()` returns in

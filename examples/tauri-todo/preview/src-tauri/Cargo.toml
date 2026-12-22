@@ -1,0 +1,32 @@
+[package]
+name = "nookdb-example-tauri-todo"
+version = "0.0.0"
+edition = "2021"
+description = "Minimal Tauri 3 preview + nookdb todo app."
+license = "MIT"
+publish = false
+
+# Its own workspace: kept out of the repository's root workspace, which builds
+# without the system WebView libraries.
+[workspace]
+
+[lib]
+name = "tauri_todo_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=3.0.0-alpha.5", features = [] }
+
+[dependencies]
+tauri = { version = "=3.0.0-alpha.7", features = [] }
+tauri-runtime-wry = "=3.0.0-alpha.7"
+tauri-plugin-nookdb = { path = "../../../../crates/tauri-plugin-nookdb-v3" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[features]
+simulator-test = []

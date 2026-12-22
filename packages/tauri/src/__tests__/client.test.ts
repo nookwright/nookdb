@@ -1,3 +1,5 @@
+import api from '@tauri-apps/api/package.json' with { type: 'json' };
+import manifest from '../../package.json' with { type: 'json' };
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Channel } from '@tauri-apps/api/core';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
@@ -61,6 +63,13 @@ beforeEach(() => {
 afterEach(() => {
   clearMocks();
   delete (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+});
+
+it('declares the tested Tauri API as a peer and pins the alpha', ({ task }) => {
+  const alpha = task.file.projectName === 'tauri-3-alpha';
+  if (!alpha) return expect(api.version).toMatch(/^2\./);
+  expect(api.version).toBe('3.0.0-alpha.4');
+  expect(manifest.peerDependencies['@tauri-apps/api']).toBe(`^2.0.0 || ${api.version}`);
 });
 
 describe('connectNook', () => {

@@ -1041,3 +1041,133 @@ fn a_backup_never_overwrites_the_database_file() {
     assert_eq!(kind(&e.backup(&all(), &file).unwrap_err()), "invalid_arg");
     assert_eq!(e.count(&all(), "todos", "{}", None).unwrap(), 1);
 }
+
+#[test]
+fn suspend_discards_only_the_owners_pending_transactions() {
+    let e = engine();
+    let c = connect(&e);
+    let second = connect(&e);
+    let other = e
+        .open("other", SCHEMA, OpenOptions::default())
+        .unwrap()
+        .connection;
+    let first_tx = e.begin_tx(MAIN, c, true).unwrap();
+    let second_tx = e.begin_tx(MAIN, second, true).unwrap();
+    let other_tx = e.begin_tx("other", other, true).unwrap();
+    e.suspend_owner(MAIN);
+    e.suspend_owner(MAIN);
+    for tx in [first_tx, second_tx] {
+        assert_eq!(kind(&e.commit_tx(MAIN, tx).unwrap_err()), "transaction");
+    }
+    e.commit_tx("other", other_tx).unwrap();
+    assert_eq!(e.connection_count(), 3);
+}
+
+#[test]
+fn suspend_keeps_live_queries_and_commit_watchers_on_the_same_connection() {
+    let e = engine();
+    let c = connect(&e);
+    let (emit, seen) = recorder();
+    e.live(MAIN, &all(), c, "todos", "{}", None, None, emit)
+        .unwrap();
+    let (emit, pings) = recorder();
+    e.watch_commits(MAIN, c, emit).unwrap();
+    let pending = e.begin_tx(MAIN, c, true).unwrap();
+    e.tx_insert(MAIN, &all(), pending, "todos", &todo("pending", "a", false))
+        .unwrap();
+    e.suspend_owner(MAIN);
+    assert_eq!(
+        kind(&e.commit_tx(MAIN, pending).unwrap_err()),
+        "transaction"
+    );
+    let fresh = e.begin_tx(MAIN, c, true).unwrap();
+    e.tx_insert(MAIN, &all(), fresh, "todos", &todo("fresh", "b", false))
+        .unwrap();
+    e.commit_tx(MAIN, fresh).unwrap();
+    wait_until("resumed live query", || {
+        last_value(&seen).is_some_and(|v| v[0]["id"] == "fresh")
+    });
+    wait_until("resumed watcher", || !pings.lock().unwrap().is_empty());
+    e.release_owner(MAIN);
+    assert_eq!(e.connection_count(), 0);
+    assert_eq!(e.subscription_count(), 0);
+}
+
+fn prepare_restart(e: &Engine) -> u64 {
+    let c = connect(e);
+    let saved = e.begin_tx(MAIN, c, true).unwrap();
+    e.tx_insert(MAIN, &all(), saved, "todos", &todo("saved", "a", false))
+        .unwrap();
+    e.commit_tx(MAIN, saved).unwrap();
+    let pending = e.begin_tx(MAIN, c, true).unwrap();
+    e.tx_insert(MAIN, &all(), pending, "todos", &todo("pending", "b", false))
+        .unwrap();
+    pending
+}
+
+#[test]
+fn suspend_and_restart_keep_only_committed_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    {
+        let e = Engine::new(DbLocation::File(path.clone()), None);
+        let pending = prepare_restart(&e);
+        e.suspend_owner(MAIN);
+        assert_eq!(
+            kind(&e.commit_tx(MAIN, pending).unwrap_err()),
+            "transaction"
+        );
+        e.shutdown();
+    }
+    assert_only_saved_survived(path);
+}
+
+fn assert_only_saved_survived(path: std::path::PathBuf) {
+    let e = Engine::new(DbLocation::File(path), None);
+    connect(&e);
+    assert_eq!(e.count(&all(), "todos", "{}", None).unwrap(), 1);
+    assert_eq!(
+        e.count(&all(), "todos", r#"{"id":"saved"}"#, None).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn process_kill_keeps_only_committed_writes() {
+    const CHILD_DIR: &str = "NOOKDB_TAURI_KILL_TEST_DIR";
+    if let Some(dir) = std::env::var_os(CHILD_DIR) {
+        let dir = std::path::PathBuf::from(dir);
+        let e = Engine::new(DbLocation::File(dir.join("app.db")), None);
+        prepare_restart(&e);
+        std::fs::write(dir.join("ready"), []).unwrap();
+        // Bound the child's lifetime even if the parent test process dies.
+        std::thread::sleep(Duration::from_secs(60));
+        panic!("parent did not kill the writer");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let ready = dir.path().join("ready");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "process_kill_keeps_only_committed_writes",
+            "--nocapture",
+        ])
+        .env(CHILD_DIR, dir.path())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ready.exists() && Instant::now() < deadline {
+        if let Ok(Some(status)) = child.try_wait() {
+            panic!("writer exited before kill: {status}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let prepared = ready.exists();
+    let killed = child.kill();
+    let status = child.wait().unwrap();
+    killed.unwrap();
+    assert!(prepared, "writer never signaled readiness");
+    assert!(!status.success());
+    assert_only_saved_survived(dir.path().join("app.db"));
+}

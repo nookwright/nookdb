@@ -299,6 +299,80 @@ Errors are the same `Nook*Error` classes `nookdb` throws (`NookSchemaError`, `No
 | [Attachments](/guides/attachments/) | `putAttachment`, `getAttachment`, `removeAttachment` from a renderer | Not supported: the attachment methods reject with a `NookError`        |
 | [Encryption at rest](/guides/encryption/) | `openHost(path, { encryption: { key } })`                 | Not supported: the plugin opens the database unencrypted, and refuses an encrypted file |
 
+## Android and iOS (experimental)
+
+The [todo example](https://github.com/nookwright/nookdb/tree/main/examples/tauri-todo)
+uses a shared Rust library with `#[cfg_attr(mobile, tauri::mobile_entry_point)]`.
+Register the plugin in that entry point, using the same capability and
+`connectNook` call as on desktop. A relative path such as `todos.db` resolves
+inside the app's data directory. Keep the same app identifier and path across
+launches. A database opened with `:memory:` lasts only for the current process.
+
+The [Android emulator test](https://github.com/nookwright/nookdb/blob/codex/tauri-mobile/examples/tauri-todo/ANDROID_TEST.md)
+ran on Android 15 (API 35, x86_64, WebView 124) with Tauri 2.13.0. It covers
+live CRUD, pause and resume, pending transactions and process restarts.
+An ARM64 Android debug APK also built. Physical Android devices remain unverified.
+The [iOS simulator run](https://github.com/nookwright/nookdb/actions/runs/51015326710/attempts/2)
+opened the React example on an iPhone 17 Pro simulator running iOS 26.5.
+The WebView tests verified live CRUD, cancellation on suspension, recovery
+after termination with an open transaction, and retry across restarts.
+The unsigned ARM64 iPhoneOS archive built with Xcode 26.6. Physical iPhones
+and signed distribution remain unverified.
+
+### What happens when the app pauses
+
+Tauri sends [a suspended window event](https://github.com/tauri-apps/tauri/blob/tauri-v2.13.0/crates/tauri/src/app.rs#L151-L169)
+on Android `onPause`. On iOS this happens on `sceneWillResignActive` or,
+for apps without scenes, `applicationWillResignActive`. Even a brief
+interruption can trigger it. For the example's single webview, the plugin
+discards transactions still pending at that event. A commit already in progress
+can finish. Check the stored result before retrying a write.
+
+Keep transactions short. Finish user prompts and network requests before
+calling `db.transaction()`. If the same page resumes, its connection, live
+queries and commit watchers remain registered. If the OS kills the process,
+connect again on startup. Save changes as they happen because an exit event
+is not guaranteed.
+
+### Tauri 3 alpha
+
+Keep the installation above for Tauri 2. For a [Tauri 3.0.0-alpha.7](https://github.com/tauri-apps/tauri/releases/tag/tauri-v3.0.0-alpha.7)
+app, use the preview manifest in a NookDB source checkout. Both manifests
+compile the same Rust code and expose the same command names, collection
+scopes and capabilities. Cargo [allows one native library per links value](https://doc.rust-lang.org/cargo/reference/resolver.html#links).
+Both Tauri majors use `links = "Tauri"`, so every plugin in a host must
+resolve to the same major.
+
+For an app next to the NookDB checkout, the Rust dependencies in
+`my-app/src-tauri/Cargo.toml` are:
+
+```toml
+[dependencies]
+tauri = "=3.0.0-alpha.7"
+tauri-runtime-wry = "=3.0.0-alpha.7"
+tauri-plugin-nookdb = { path = "../../nookdb/crates/tauri-plugin-nookdb-v3" }
+
+[build-dependencies]
+tauri-build = "=3.0.0-alpha.5"
+```
+
+Select Wry explicitly when building the v3 app:
+
+```rust
+tauri::Builder::default()
+    .runtime(tauri_runtime_wry::Wry::default())
+    .plugin(tauri_plugin_nookdb::Builder::new().path("todos.db").build())
+    .run(tauri::generate_context!())
+    .expect("error running application");
+```
+
+Use the workspace build of `@nookdb/tauri` with `@tauri-apps/api@3.0.0-alpha.4`
+and CLI `3.0.0-alpha.7`. Ensure the app and client resolve the same copy
+of the API. Keep `nookdb:default`, the application identifier, database
+path and `connectNook` call unchanged. The preview is source-only. Store
+a backup before testing with existing data. Other alphas, signing and
+physical devices remain unverified.
+
 ## Example
 
 [`examples/tauri-todo`](https://github.com/nookwright/nookdb/tree/main/examples/tauri-todo) is a minimal Tauri 2 + Vite + React todo app. It has a live list, undo / redo, and the `nookdb:default` capability.

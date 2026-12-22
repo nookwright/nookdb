@@ -2,7 +2,7 @@
 
 # @nookdb/tauri
 
-[nookdb](https://nookdb.js.org/) in a Tauri 2 webview. Pairs with the
+[nookdb](https://nookdb.js.org/) in a Tauri webview. Pairs with the
 [`tauri-plugin-nookdb`](https://crates.io/crates/tauri-plugin-nookdb) crate,
 which runs the nookdb core in the app process.
 
@@ -14,11 +14,16 @@ Live queries are `LiveQuery` objects, so `@nookdb/react`, `@nookdb/vue`,
 ## Install
 
 ```sh
-npm install @nookdb/tauri nookdb @tauri-apps/api
+npm install @nookdb/tauri nookdb @tauri-apps/api@2
 cargo add tauri-plugin-nookdb   # in src-tauri
 ```
 
-Peer dependencies: `nookdb ^2.0.0`, `@tauri-apps/api ^2`. Tauri 2 only.
+Requires `nookdb ^2.0.0`. The default setup above targets Tauri 2.
+For a Tauri 3 preview app, use the local Rust plugin in
+`crates/tauri-plugin-nookdb-v3` as a Cargo path dependency and run
+`npm install --save-exact @tauri-apps/api@3.0.0-alpha.4`. This is the only
+Tauri 3 prerelease covered by the client peer range. Both versions run the
+same client tests with Tauri's official IPC mocks and real `Channel` objects.
 
 ## Setup
 

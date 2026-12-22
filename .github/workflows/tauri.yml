@@ -9,6 +9,7 @@ on:
     paths:
       - 'crates/nookdb-core/**'
       - 'crates/tauri-plugin-nookdb/**'
+      - 'crates/tauri-plugin-nookdb-v3/**'
       - 'examples/tauri-todo/src-tauri/**'
       - 'rust-toolchain.toml'
       - '.github/workflows/tauri.yml'
@@ -17,6 +18,7 @@ on:
     paths:
       - 'crates/nookdb-core/**'
       - 'crates/tauri-plugin-nookdb/**'
+      - 'crates/tauri-plugin-nookdb-v3/**'
       - 'examples/tauri-todo/src-tauri/**'
       - 'rust-toolchain.toml'
       - '.github/workflows/tauri.yml'
@@ -32,6 +34,27 @@ env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target/tauri
 
 jobs:
+  mobile:
+    name: Mobile Rust check (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: aarch64-linux-android }
+          - { runner: macos-latest, target: aarch64-apple-ios }
+          - { runner: macos-latest, target: aarch64-apple-ios-sim }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      # Check the mobile entry point and plugin together. This does not
+      # package the app or run a WebView on a device.
+      - name: Check the example library
+        run: |
+          mkdir -p examples/tauri-todo/dist
+          cargo check --locked --manifest-path examples/tauri-todo/src-tauri/Cargo.toml --lib --target ${{ matrix.target }}
+
   plugin:
     name: Plugin + example (fmt + clippy + test)
     runs-on: ubuntu-24.04
@@ -65,6 +88,12 @@ jobs:
 
       - name: Plugin tests (the command layer, no WebView)
         run: cargo test --manifest-path crates/tauri-plugin-nookdb/Cargo.toml
+
+      - name: Tauri 3 alpha plugin and IPC tests
+        run: |
+          cargo fmt --manifest-path crates/tauri-plugin-nookdb-v3/Cargo.toml --check
+          cargo clippy --locked --manifest-path crates/tauri-plugin-nookdb-v3/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path crates/tauri-plugin-nookdb-v3/Cargo.toml
 
       - name: Plugin build script left the permission files unchanged
         run: git diff --exit-code -- crates/tauri-plugin-nookdb/permissions

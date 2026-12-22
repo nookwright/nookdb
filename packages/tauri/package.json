@@ -1,7 +1,7 @@
 {
   "name": "@nookdb/tauri",
   "version": "2.0.1",
-  "description": "Tauri 2 client for nookdb: the typed database handle, live queries and transactions in the webview, over tauri-plugin-nookdb.",
+  "description": "Tauri client for nookdb: the typed database handle, live queries and transactions in the webview, over tauri-plugin-nookdb.",
   "homepage": "https://nookdb.js.org/guides/tauri/",
   "bugs": {
     "url": "https://github.com/nookwright/nookdb/issues"
@@ -40,7 +40,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.eslint.json --noEmit",
+    "typecheck": "tsc -p tsconfig.eslint.json --noEmit && tsc -p tsconfig.tauri3.json --noEmit",
     "lint": "eslint src --max-warnings=0"
   },
   "engines": {
@@ -51,11 +51,12 @@
     "provenance": true
   },
   "peerDependencies": {
-    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/api": "^2.0.0 || 3.0.0-alpha.4",
     "nookdb": "^2.0.0"
   },
   "devDependencies": {
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/api-v3": "npm:@tauri-apps/api@3.0.0-alpha.4",
     "nookdb": "workspace:*",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"

@@ -157,7 +157,7 @@ struct Conn {
     watch: Option<ObserverHandle>,
 }
 
-struct TxEntry {
+pub(crate) struct TxEntry {
     conn: u64,
     owner: String,
     session: Arc<Mutex<TxSession>>,
@@ -174,7 +174,6 @@ struct SubEntry {
 struct Registry {
     open: Option<OpenDb>,
     conns: HashMap<u64, Conn>,
-    txs: HashMap<u64, TxEntry>,
     subs: HashMap<String, SubEntry>,
     next_id: u64,
 }
@@ -191,10 +190,6 @@ impl Registry {
 
     fn owned_conns(&self, owner: &str) -> usize {
         self.conns.values().filter(|c| c.owner == owner).count()
-    }
-
-    fn owned_txs(&self, owner: &str) -> usize {
-        self.txs.values().filter(|t| t.owner == owner).count()
     }
 
     fn owned_subs(&self, owner: &str) -> usize {
@@ -310,6 +305,9 @@ pub struct Engine {
     location: DbLocation,
     pinned: Option<Arc<SchemaIr>>,
     reg: Mutex<Registry>,
+    // Lock after reg, never across session work or storage I/O. Mobile
+    // suspension needs only this map, even during a slow database open.
+    txs: Mutex<HashMap<u64, TxEntry>>,
 }
 
 impl Engine {
@@ -321,6 +319,7 @@ impl Engine {
             location,
             pinned: pinned.map(Arc::new),
             reg: Mutex::new(Registry::default()),
+            txs: Mutex::default(),
         }
     }
 
@@ -548,7 +547,7 @@ impl Engine {
                 Some(c) if c.owner == owner => {}
                 _ => return Ok(()),
             }
-            let released = Self::take_conns(&mut reg, |id, _| id == conn);
+            let released = self.take_conns(&mut reg, |id, _| id == conn);
             (released, reg.open.as_ref().map(|o| o.live.clone()))
         };
         released.finish(live.as_deref());
@@ -559,10 +558,32 @@ impl Engine {
     /// its window closed).
     pub fn release_owner(&self, owner: &str) {
         let Ok(mut reg) = self.reg() else { return };
-        let released = Self::take_conns(&mut reg, |_, c| c.owner == owner);
+        let released = self.take_conns(&mut reg, |_, c| c.owner == owner);
         let live = reg.open.as_ref().map(|o| o.live.clone());
         drop(reg);
         released.finish(live.as_deref());
+    }
+
+    /// Invalidates pending transactions for this webview without closing
+    /// its connections, live queries or commit watchers. A commit that has
+    /// already removed its handle from the map is allowed to finish.
+    pub fn suspend_owner(&self, owner: &str) {
+        drop(self.detach_owner_txs(owner));
+    }
+
+    // A commit requires the handle, so in-flight operations can finish
+    // with their own Arc without us waiting on any session lock.
+    pub(crate) fn detach_owner_txs(&self, owner: &str) -> Vec<TxEntry> {
+        self.take_txs(|t| t.owner == owner)
+    }
+
+    fn take_txs(&self, pick: impl Fn(&TxEntry) -> bool) -> Vec<TxEntry> {
+        self.txs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extract_if(|_, t| pick(t))
+            .map(|(_, t)| t)
+            .collect()
     }
 
     /// The number of connections currently open.
@@ -571,7 +592,7 @@ impl Engine {
         self.reg.lock().map_or(0, |r| r.conns.len())
     }
 
-    fn take_conns(reg: &mut Registry, pick: impl Fn(u64, &Conn) -> bool) -> Released {
+    fn take_conns(&self, reg: &mut Registry, pick: impl Fn(u64, &Conn) -> bool) -> Released {
         let ids: Vec<u64> = reg
             .conns
             .iter()
@@ -593,22 +614,14 @@ impl Engine {
         for k in subs {
             released.subs.extend(reg.subs.remove(&k));
         }
-        let txs: Vec<u64> = reg
-            .txs
-            .iter()
-            .filter(|(_, t)| ids.contains(&t.conn))
-            .map(|(k, _)| *k)
-            .collect();
-        for k in txs {
-            released.txs.extend(reg.txs.remove(&k));
-        }
+        released.txs = self.take_txs(|t| ids.contains(&t.conn));
         released
     }
 
     /// Releases everything and closes the database (app exit).
     pub fn shutdown(&self) {
         let Ok(mut reg) = self.reg() else { return };
-        let released = Self::take_conns(&mut reg, |_, _| true);
+        let released = self.take_conns(&mut reg, |_, _| true);
         let open = reg.open.take();
         drop(reg);
         released.finish(open.as_ref().map(|o| &*o.live));
@@ -834,9 +847,10 @@ impl Engine {
     pub fn begin_tx(&self, owner: &str, conn: u64, undoable: bool) -> Result<u64> {
         let mut reg = self.reg()?;
         reg.check_conn(owner, conn)?;
+        let mut txs = self.txs.lock().map_err(|_| Error::poisoned())?;
         check_quota(
             "transactions",
-            reg.owned_txs(owner),
+            txs.values().filter(|t| t.owner == owner).count(),
             MAX_TRANSACTIONS_PER_WEBVIEW,
         )?;
         let (db, schema) = {
@@ -844,7 +858,7 @@ impl Engine {
             (o.db.clone(), o.schema.clone())
         };
         let id = reg.mint();
-        reg.txs.insert(
+        txs.insert(
             id,
             TxEntry {
                 conn,
@@ -852,13 +866,14 @@ impl Engine {
                 session: Arc::new(Mutex::new(TxSession::new(db, schema, undoable))),
             },
         );
+        drop(txs);
         drop(reg);
         Ok(id)
     }
 
     fn session(&self, owner: &str, tx: u64) -> Result<Arc<Mutex<TxSession>>> {
-        let reg = self.reg()?;
-        match reg.txs.get(&tx) {
+        let txs = self.txs.lock().map_err(|_| Error::poisoned())?;
+        match txs.get(&tx) {
             Some(t) if t.owner == owner => Ok(t.session.clone()),
             _ => Err(unknown_tx()),
         }
@@ -1114,15 +1129,12 @@ impl Engine {
     /// operation that fails on replay after another writer's commit.
     pub fn commit_tx(&self, owner: &str, tx: u64) -> Result<()> {
         let session = {
-            let mut reg = self.reg()?;
-            match reg.txs.get(&tx) {
+            let mut txs = self.txs.lock().map_err(|_| Error::poisoned())?;
+            match txs.get(&tx) {
                 Some(t) if t.owner == owner => {}
                 _ => return Err(unknown_tx()),
             }
-            reg.txs
-                .remove(&tx)
-                .map(|t| t.session)
-                .ok_or_else(unknown_tx)?
+            txs.remove(&tx).map(|t| t.session).ok_or_else(unknown_tx)?
         };
         let mut s = session.lock().map_err(|_| Error::poisoned())?;
         if s.ended {
@@ -1137,13 +1149,13 @@ impl Engine {
     ///
     /// `[transaction]` for an unknown transaction.
     pub fn rollback_tx(&self, owner: &str, tx: u64) -> Result<()> {
-        let mut reg = self.reg()?;
-        match reg.txs.get(&tx) {
+        let mut txs = self.txs.lock().map_err(|_| Error::poisoned())?;
+        match txs.get(&tx) {
             Some(t) if t.owner == owner => {}
             _ => return Err(unknown_tx()),
         }
-        let entry = reg.txs.remove(&tx);
-        drop(reg);
+        let entry = txs.remove(&tx);
+        drop(txs);
         if let Some(t) = entry {
             if let Ok(mut s) = t.session.lock() {
                 s.ended = true;
