@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Added a separate source manifest for Tauri 3.0.0-alpha.7 and tested the WebView client with API 3.0.0-alpha.4. Tauri 2 remains the default.
 - Added an iOS simulator workflow for the Tauri example covering live CRUD, interrupted transactions and persistence across restarts.
 - Added an experimental Tauri 2 mobile entry point to the todo example. On mobile suspension the plugin cancels pending transactions for the affected webview and keeps its live subscriptions.
 - Fixed Android debug packaging for the Tauri todo example and added an emulator test for live CRUD, backgrounding and transaction recovery.

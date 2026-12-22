@@ -334,13 +334,44 @@ queries and commit watchers remain registered. If the OS kills the process,
 connect again on startup. Save changes as they happen because an exit event
 is not guaranteed.
 
-### Tauri version
+### Tauri 3 alpha
 
-Use Tauri 2. The plugin depends on `tauri ^2.13` and the frontend expects
-`@tauri-apps/api ^2`. In a test app with
-[Tauri 3.0.0-alpha.7](https://github.com/tauri-apps/tauri/releases/tag/tauri-v3.0.0-alpha.7),
-Cargo rejected the two versions because both declare `links = "Tauri"`.
-The current plugin cannot be added directly to that alpha.
+Keep the installation above for Tauri 2. For a [Tauri 3.0.0-alpha.7](https://github.com/tauri-apps/tauri/releases/tag/tauri-v3.0.0-alpha.7)
+app, use the preview manifest in a NookDB source checkout. Both manifests
+compile the same Rust code and expose the same command names, collection
+scopes and capabilities. Cargo [allows one native library per links value](https://doc.rust-lang.org/cargo/reference/resolver.html#links).
+Both Tauri majors use `links = "Tauri"`, so every plugin in a host must
+resolve to the same major.
+
+For an app next to the NookDB checkout, the Rust dependencies in
+`my-app/src-tauri/Cargo.toml` are:
+
+```toml
+[dependencies]
+tauri = "=3.0.0-alpha.7"
+tauri-runtime-wry = "=3.0.0-alpha.7"
+tauri-plugin-nookdb = { path = "../../nookdb/crates/tauri-plugin-nookdb-v3" }
+
+[build-dependencies]
+tauri-build = "=3.0.0-alpha.5"
+```
+
+Select Wry explicitly when building the v3 app:
+
+```rust
+tauri::Builder::default()
+    .runtime(tauri_runtime_wry::Wry::default())
+    .plugin(tauri_plugin_nookdb::Builder::new().path("todos.db").build())
+    .run(tauri::generate_context!())
+    .expect("error running application");
+```
+
+Use the workspace build of `@nookdb/tauri` with `@tauri-apps/api@3.0.0-alpha.4`
+and CLI `3.0.0-alpha.7`. Ensure the app and client resolve the same copy
+of the API. Keep `nookdb:default`, the application identifier, database
+path and `connectNook` call unchanged. The preview is source-only. Store
+a backup before testing with existing data. Other alphas, signing and
+physical devices remain unverified.
 
 ## Example
 

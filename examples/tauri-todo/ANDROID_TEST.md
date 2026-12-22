@@ -48,8 +48,14 @@ using the printed prefix. Expect five PASS lines and exit code zero.
 
 ## Validation scope
 
-The debug test ran on Android 15 (API 35, AOSP x86_64, Pixel 6 profile,
-WebView 124.0.6367.219) with Tauri 2.13.0 and NookDB 2.0.1. Both x86_64
-and arm64-v8a debug APKs passed apksigner verification. Only x86_64 ran on
-the emulator. Physical Android devices, production signing and iOS runtime
-behavior remain unverified.
+The five phases passed on Android 15 (API 35, AOSP x86_64, Pixel 6 profile,
+WebView 124.0.6367.219) with both Tauri 2.13.0 and Tauri 3.0.0-alpha.7.
+Both architectures (x86_64 and arm64-v8a) produced debug APKs that passed
+apksigner verification. Only x86_64 ran on the emulator.
+
+For the upgrade check, create and complete a uniquely named todo on v2.
+Install the v3 preview with `adb install -r` and check the same row and
+completion state. Reinstall the v2 build the same way and check again.
+Keep the same debug key and identifier. This round trip passed with the
+same NookDB 2.0.1 engine, schema and file. It does not establish compatibility
+across database format changes. Physical devices remain unverified.

@@ -22,6 +22,28 @@ cd examples/tauri-todo
 pnpm tauri dev
 ```
 
+## Tauri 3 alpha preview
+
+Build the workspace as above. From this directory, run the following to
+create a separate preview under `.alpha/`. The script overwrites its staged
+sources, leaving the Tauri 2 project and lockfiles intact. It shares the
+built workspace libraries with the parent example and selects the local
+v3 API for all Vite imports. The preview requires the whole checkout.
+
+```sh
+node prepare-v3.mjs
+npm install --prefix .alpha --no-audit --no-fund
+cd .alpha
+npm run tauri -- android init --ci --skip-targets-install
+npm run tauri -- android build --debug --apk --target x86_64 --ci
+```
+
+Add the Android Rust target first as described in [the emulator guide](ANDROID_TEST.md).
+Install the staged APK on a dedicated emulator and run the same test from
+the parent example. Both apps share the identifier and database. Test on
+disposable data. On macOS use the [simulator workflow](IOS_TEST.md).
+To return to v2, run the original commands from the parent directory.
+
 ## Mobile development (experimental)
 
 Install the [mobile prerequisites](https://v2.tauri.app/start/prerequisites/)

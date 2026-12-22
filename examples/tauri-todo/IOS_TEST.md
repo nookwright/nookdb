@@ -1,6 +1,6 @@
 # iOS simulator integration test
 
-The [iOS simulator workflow](../../.github/workflows/ios-simulator.yml) runs on an Apple Silicon macOS runner. It builds an unsigned debug archive with the Tauri 2 CLI. It uses a dedicated iPhone simulator and does not upload an app, require a signing identity or contact App Store Connect for distribution.
+The [iOS simulator workflow](../../.github/workflows/ios-simulator.yml) runs on an Apple Silicon macOS runner. It runs independent jobs for Tauri 2 and the pinned Tauri 3 alpha. Each builds an unsigned debug archive using its own CLI. It uses a dedicated iPhone simulator and does not upload an app, require a signing identity or contact App Store Connect for distribution.
 
 ## How it works
 
@@ -20,6 +20,8 @@ The [iOS simulator workflow](../../.github/workflows/ios-simulator.yml) runs on 
 ## Validation
 
 The [Apple Silicon run](https://github.com/nookwright/nookdb/actions/runs/51015326710/attempts/2) used macOS 26, Xcode 26.6 and an iPhone 17 Pro simulator running iOS 26.5. All six phases passed. The workflow then restored the React entry point, built an unsigned ARM64 device archive and checked that its platform was `iphoneos`. It did not install that archive on a phone.
+
+The [dual-version run](https://github.com/nookwright/nookdb/actions/runs/51100545140) checks the same six phases on Tauri 2 and Tauri 3.0.0-alpha.7. The preview job stages its own frontend and Rust dependencies under `.alpha/` with `node prepare-v3.mjs`. Run that job's build commands from the staged directory.
 
 ## Reproduction
 
