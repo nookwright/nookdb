@@ -26,3 +26,6 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+
+[features]
+simulator-test = []
