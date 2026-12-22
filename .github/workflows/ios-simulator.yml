@@ -1,0 +1,52 @@
+name: iOS simulator
+on:
+  push:
+    branches: [codex/tauri-mobile]
+    paths:
+      - '.github/workflows/ios-simulator.yml'
+      - 'examples/tauri-todo/**'
+      - 'crates/tauri-plugin-nookdb/**'
+      - 'packages/tauri/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Prepare the Apple toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          command -v xcodegen || brew install xcodegen
+          command -v pod || brew install cocoapods
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - name: Build workspace libraries
+        run: |
+          pnpm install --frozen-lockfile --filter @nookdb/example-tauri-todo...
+          pnpm --filter nookdb build
+          pnpm --filter @nookdb/tauri build
+          pnpm --filter @nookdb/react build
+          pnpm --filter @nookdb/example-tauri-todo typecheck
+      - name: Build the iOS simulator app
+        working-directory: examples/tauri-todo
+        run: |
+          pnpm tauri ios init --ci
+          pnpm tauri ios build --debug --target aarch64-sim --no-sign --archive-only --ci
+          find src-tauri/gen/apple -name '*.app'
