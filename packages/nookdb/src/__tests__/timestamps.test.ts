@@ -99,19 +99,23 @@ describe('.timestamps() behaviour', () => {
   it('insert and insertMany set both fields to the same instant', async () => {
     const db = await open(join(dir, 'a.db'), { schema });
     try {
-      const before = new Date().toISOString();
+      // Windows Date.now() and Rust SystemTime can differ by one clock tick.
+      const toleranceMs = process.platform === 'win32' ? 16 : 0;
+      const before = Date.now();
       await db.posts.insert({ id: 'p1', title: 'One' });
       await db.posts.insertMany([
         { id: 'p2', title: 'Two' },
         { id: 'p3', title: 'Three' },
       ]);
-      const after = new Date().toISOString();
+      const after = Date.now();
       const docs = await db.posts.find();
       expect(docs).toHaveLength(3);
       for (const d of docs) {
         expect(d.createdAt).toMatch(ISO);
         expect(d.updatedAt).toBe(d.createdAt);
-        expect(d.createdAt >= before && d.createdAt <= after).toBe(true);
+        const createdAt = Date.parse(d.createdAt);
+        expect(createdAt).toBeGreaterThanOrEqual(before - toleranceMs);
+        expect(createdAt).toBeLessThanOrEqual(after + toleranceMs);
       }
       const batch = docs.filter((d) => d.id !== 'p1');
       expect(batch[0]!.createdAt).toBe(batch[1]!.createdAt);
