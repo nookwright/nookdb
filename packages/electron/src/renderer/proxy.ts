@@ -10,6 +10,7 @@ import {
   NookError,
   RESERVED_COLLECTION_NAMES,
   serializeAggregate,
+  serializeMutationFilter,
   serializeSearchOptions,
   serializeUpdate,
   withDocumentIndex,
@@ -361,8 +362,11 @@ export function remoteQueries<TDoc>(
     async count(filter: Filter<TDoc> = {}, options?: QueryOptions): Promise<number> {
       return call<number>('count', JSON.stringify(filter), serialize(options));
     },
-    async delete(filter: Filter<TDoc> = {}): Promise<number> {
-      return call<number>('delete', JSON.stringify(filter));
+    async delete(filter?: Filter<TDoc>): Promise<number> {
+      return call<number>(
+        'delete',
+        arguments.length === 0 ? '{}' : serializeMutationFilter(filter),
+      );
     },
     async aggregate<const S extends AggregateSpec<TDoc>>(
       spec: ExactAggregateSpec<S>,
@@ -373,7 +377,7 @@ export function remoteQueries<TDoc>(
     },
     async update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number> {
       // One request: the main process applies it in a single transaction.
-      const argsJson = `{"filter":${JSON.stringify(filter)},"ops":${serializeUpdate(ops)}}`;
+      const argsJson = `{"filter":${serializeMutationFilter(filter)},"ops":${serializeUpdate(ops)}}`;
       return call<number>('update', argsJson);
     },
     async upsert(doc: InsertDoc<TDoc>): Promise<UpsertResult> {

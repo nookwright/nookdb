@@ -1145,7 +1145,12 @@ export class Host<TSchema extends SchemaShape> {
 
   /** Runs an authorized operation: exactly the `op` the authorizer saw. */
   async #dispatch(coll: CollectionHandle, op: BridgeOp): Promise<unknown> {
-    const filter = op.filter ?? {};
+    const suppliedFilter = op.filter;
+    // An authorizer may have changed the parsed operation.
+    if ((op.kind === 'delete' || op.kind === 'update') && suppliedFilter == null) {
+      throw new NookInvalidArgError(`missing filter for ${op.kind}`);
+    }
+    const filter = suppliedFilter ?? {};
     switch (op.kind as QueryOp) {
       case 'insert':
         await coll.insert(op.doc);

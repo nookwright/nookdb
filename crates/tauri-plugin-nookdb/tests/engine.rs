@@ -70,6 +70,44 @@ fn kind(err: &Error) -> &'static str {
 }
 
 #[test]
+fn mutations_reject_non_object_filters_without_changing_documents() {
+    let e = engine();
+    connect(&e);
+    e.insert(&all(), "todos", &todo("t1", "milk", false))
+        .unwrap();
+    for filter in ["null", "[]", "false", "1", r#""text""#] {
+        let update = e.update(&all(), "todos", filter, r#"{"done":true}"#);
+        let delete = e.delete_many(&all(), "todos", filter);
+        assert_eq!(kind(&update.unwrap_err()), "invalid_arg", "{filter}");
+        assert_eq!(kind(&delete.unwrap_err()), "invalid_arg", "{filter}");
+    }
+    assert_eq!(
+        e.count(&all(), "todos", r#"{"done":false}"#, None).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn tx_mutations_reject_non_object_filters_without_recording_writes() {
+    let e = engine();
+    let c = connect(&e);
+    let tx = e.begin_tx(MAIN, c, true).unwrap();
+    e.tx_insert(MAIN, &all(), tx, "todos", &todo("t1", "milk", false))
+        .unwrap();
+    for filter in ["null", "[]", "false", "1", r#""text""#] {
+        let update = e.tx_update(MAIN, &all(), tx, "todos", filter, r#"{"done":true}"#);
+        let delete = e.tx_delete_many(MAIN, &all(), tx, "todos", filter);
+        assert_eq!(kind(&update.unwrap_err()), "invalid_arg", "{filter}");
+        assert_eq!(kind(&delete.unwrap_err()), "invalid_arg", "{filter}");
+    }
+    e.commit_tx(MAIN, tx).unwrap();
+    assert_eq!(
+        e.count(&all(), "todos", r#"{"done":false}"#, None).unwrap(),
+        1
+    );
+}
+
+#[test]
 fn collection_operations_round_trip() {
     let e = engine();
     connect(&e);

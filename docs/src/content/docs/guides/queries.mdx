@@ -64,6 +64,17 @@ Each method's result type is inferred from the schema: `find()` returns `Doc[]`,
 
 A filter is a plain object. Each key is a field, and a plain value means "equals". Several keys narrow with AND.
 
+For writes, use `delete()` or `delete({})` to remove every document and
+`update({}, patch)` to update every document. Passing `undefined` explicitly
+to `delete` is an error. Both methods reject non-object filters and conditions
+that would be lost or changed in JSON, including nested `undefined`, sparse
+arrays and non-finite numbers. Valid dates are still converted to ISO strings.
+The same checks apply in transactions.
+
+Check optional input before constructing a filter. For example, wait until
+an ID is available before calling `delete({ id })`. If you serialize a filter
+yourself before calling NookDB, fields already dropped by JSON cannot be recovered.
+
 ```ts
 await db.users.find({ role: 'admin', active: true });   // role = 'admin' AND active = true
 ```
