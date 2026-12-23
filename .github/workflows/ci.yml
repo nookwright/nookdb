@@ -81,8 +81,6 @@ jobs:
 
   js:
     name: JS (build + test + lint + typecheck)
-    needs: rust
-    # Pinned: Playwright 1.60 has no browsers for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,9 +102,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-napi-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-napi-cargo-
 
       - name: Install JS deps
         run: pnpm install --frozen-lockfile
@@ -129,8 +127,9 @@ jobs:
       - name: Test
         run: pnpm test:ts
 
-      - name: Install Playwright browsers
-        run: pnpm --filter @nookdb/electron exec playwright install --with-deps
+      # The tests launch Electron itself, which bundles Chromium.
+      - name: Install Electron system dependencies
+        run: pnpm --filter @nookdb/electron exec playwright install-deps chromium
 
       - name: E2E (Electron under xvfb)
         run: xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24' pnpm --filter @nookdb/electron test:e2e
