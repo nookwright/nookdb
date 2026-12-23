@@ -17,6 +17,7 @@ jobs:
   build:
     uses: ./.github/workflows/build-binding.yml
     with:
+      macos-arm-runner: macos-26
       smoke: true
       test: true
       fail-fast: false

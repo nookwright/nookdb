@@ -7,6 +7,10 @@ name: Build binding
 on:
   workflow_call:
     inputs:
+      macos-arm-runner:
+        description: 'Apple Silicon image for the native binding build'
+        type: string
+        default: macos-15
       smoke:
         description: 'Run the import smoke test on targets the build host can load'
         type: boolean
@@ -47,13 +51,12 @@ jobs:
             setup: |
               cargo install cargo-zigbuild
               pip3 install ziglang
-          # Built natively on the Intel runner. It has its own queue, so it does
-          # not wait behind the arm64 job for a macos-15 runner.
+          # Build and test each macOS architecture on native hardware.
           - target: x86_64-apple-darwin
             runner: macos-15-intel
             smoke: true
           - target: aarch64-apple-darwin
-            runner: macos-15
+            runner: ${{ inputs.macos-arm-runner }}
             smoke: true
           - target: x86_64-pc-windows-msvc
             runner: windows-2022
