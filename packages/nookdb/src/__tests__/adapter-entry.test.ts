@@ -64,6 +64,26 @@ describe('nookdb/adapter entry', () => {
     }
   });
 
+  it('ends live reads without calling back into a closed adapter', async () => {
+    const liveCancel = vi.fn(() => {
+      throw new Error('already closed');
+    });
+    const native = {
+      live: () => Promise.resolve({ subscriptionId: 's1', initialJson: '{"ok":true,"value":[]}' }),
+      liveCancel,
+      close: vi.fn(),
+    } as unknown as NativeSchemaDatabase;
+    const db = makeSchemaDatabase(native, { todos: s.collection({ id: s.id() }) });
+    const iter = db.todos.live()[Symbol.asyncIterator]();
+    await iter.next();
+    const pending = iter.next();
+    const registering = db.todos.live();
+    db.close();
+    await expect(pending).resolves.toMatchObject({ done: true });
+    await registering.ready();
+    expect(liveCancel).not.toHaveBeenCalled();
+  });
+
   it('builds the handle with a supplied history backend', async () => {
     const undo = vi.fn(() => Promise.resolve({ status: 'empty' as const }));
     const backend: HistoryBackend = {

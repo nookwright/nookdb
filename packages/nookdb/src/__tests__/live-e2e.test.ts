@@ -40,6 +40,44 @@ describe('reactive E2E', () => {
     db2.close();
   });
 
+  it('return() completes a pending next() after the initial live snapshot', async () => {
+    const schema = { users: s.collection({ id: s.id() }) };
+    const db = await open(':memory:', { schema });
+    try {
+      const iterator = db.users.live()[Symbol.asyncIterator]();
+      expect(await iterator.next()).toEqual({ value: [], done: false });
+
+      const pending = iterator.next();
+      await iterator.return!();
+      await expect(pending).resolves.toEqual({ value: undefined, done: true });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('closing a database ends its own live iterators, including pending registrations', async () => {
+    const schema = { users: s.collection({ id: s.id() }) };
+    const db = await open(':memory:', { schema });
+    const other = await open(':memory:', { schema });
+    try {
+      const count = db.users.liveCount()[Symbol.asyncIterator]();
+      const separate = other.users.liveCount()[Symbol.asyncIterator]();
+      await count.next();
+      const pending = count.next();
+      const registering = db.users.live();
+      const first = registering[Symbol.asyncIterator]().next();
+      db.close();
+
+      await expect(pending).resolves.toMatchObject({ done: true });
+      await expect(first).resolves.toMatchObject({ done: true });
+      await expect(registering.ready()).resolves.toBeUndefined();
+      await expect(separate.next()).resolves.toEqual({ done: false, value: 0 });
+    } finally {
+      db.close();
+      other.close();
+    }
+  });
+
   it('returns sorted + paginated results end-to-end', async () => {
     const schema = {
       tasks: s.collection({
