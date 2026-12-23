@@ -480,6 +480,17 @@ impl FilterHarness {
                 ),
             }
 
+            // Reads accept non-object filters as match-all, writes reject them.
+            if !case.filter.is_object() {
+                let err = a.delete_in_tx(tx, &case.filter).unwrap_err();
+                assert_eq!(err.kind(), NookErrorKind::InvalidArg);
+                assert_eq!(
+                    a.count_in_tx(tx, &case.filter, &QueryOptions::default())?,
+                    inserted
+                );
+                return Ok(());
+            }
+
             // Delete what the filter matches; nothing must match afterwards.
             let all = QueryOptions::default();
             if let Ok(matched) = a.find_in_tx(tx, &case.filter, &all) {

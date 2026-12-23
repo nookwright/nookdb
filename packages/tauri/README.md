@@ -11,6 +11,8 @@ collections, live queries, transactions, migrations, the change log and undo.
 Live queries are `LiveQuery` objects, so `@nookdb/react`, `@nookdb/vue`,
 `@nookdb/svelte` and `@nookdb/solid` work unchanged.
 
+Upgrade `nookdb` and `@nookdb/tauri` together. Mutation filters must be checked before the client serializes them, since JSON drops undefined fields.
+
 ## Install
 
 ```sh

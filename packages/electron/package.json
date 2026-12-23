@@ -63,7 +63,7 @@
   },
   "peerDependencies": {
     "electron": ">=28",
-    "nookdb": "^2.0.0"
+    "nookdb": "workspace:^"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

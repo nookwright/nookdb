@@ -37,6 +37,7 @@ import {
   parseDocuments,
   withDocumentIndex,
 } from './errors.js';
+import { serializeMutationFilter } from './mutation-filter.js';
 import type { Filter, QueryPlan } from './filter.js';
 import {
   serializeAggregate,
@@ -446,7 +447,7 @@ export interface Collection<
   explainAggregate<const S extends AggregateSpec<TDoc>>(
     spec: ExactAggregateSpec<S>,
   ): Promise<AggregatePlan>;
-  /** Deletes every document matching `filter`, returning the count removed. */
+  /** Deletes matches. Omit the argument or use {} to delete all. Explicit undefined is invalid. */
   delete(filter?: Filter<TDoc>): Promise<number>;
   /**
    * Updates every document matching `filter` with `ops` — operators
@@ -711,9 +712,12 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
       return JSON.parse(plan) as AggregatePlan;
     },
 
-    async delete(filter: Filter<TDoc> = {}): Promise<number> {
+    async delete(filter?: Filter<TDoc>): Promise<number> {
       try {
-        return await native.deleteMany(collName, JSON.stringify(filter));
+        return await native.deleteMany(
+          collName,
+          arguments.length === 0 ? '{}' : serializeMutationFilter(filter),
+        );
       } catch (err) {
         throw mapNativeError(err);
       }
@@ -721,7 +725,7 @@ export function makeCollection<TDoc, TRel = Record<never, never>>(
 
     async update(filter: Filter<TDoc>, ops: UpdateOps<TDoc>): Promise<number> {
       try {
-        return await native.update(collName, JSON.stringify(filter), serializeUpdate(ops));
+        return await native.update(collName, serializeMutationFilter(filter), serializeUpdate(ops));
       } catch (err) {
         throw mapNativeError(err);
       }

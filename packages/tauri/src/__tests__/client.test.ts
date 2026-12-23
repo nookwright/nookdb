@@ -9,6 +9,7 @@ import {
   NookConflictError,
   NookEncryptionError,
   NookError,
+  NookInvalidArgError,
   NookMigrationError,
   NookSchemaError,
   s,
@@ -97,6 +98,23 @@ describe('connectNook', () => {
     const find = p.calls.find((c) => c.cmd === 'find')!;
     expect(JSON.parse(find.args['filterJson'] as string)).toEqual({ done: false });
     expect(await db.todos.count()).toBe(1);
+  });
+
+  it('rejects undefined mutation predicates before sending a broader filter to the plugin', async () => {
+    const p = plugin({ begin_tx: () => 11, commit_tx: () => null });
+    const db = await connectNook({ schema });
+    const filter = { id: undefined } as never;
+    await expect(db.todos.delete(filter)).rejects.toBeInstanceOf(NookInvalidArgError);
+    await expect(db.todos.update(filter, { done: true })).rejects.toBeInstanceOf(
+      NookInvalidArgError,
+    );
+    await db.transaction(async (tx) => {
+      await expect(tx.todos.delete(filter)).rejects.toBeInstanceOf(NookInvalidArgError);
+      await expect(tx.todos.update(filter, { done: true })).rejects.toBeInstanceOf(
+        NookInvalidArgError,
+      );
+    });
+    expect(p.names().slice(2)).toEqual(['begin_tx', 'commit_tx']);
   });
 
   it('refuses to run outside a Tauri webview', async () => {
