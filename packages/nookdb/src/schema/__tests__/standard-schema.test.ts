@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { s } from '../s.js';
 import type { DocOf } from '../s.js';
@@ -200,6 +200,35 @@ describe('field ~standard', () => {
     });
     const id = await s.id()['~standard'].validate(undefined);
     expect(typeof (id as { value: unknown }).value).toBe('string');
+  });
+
+  it('reports gaps at their nested index even when other items need date conversion', async () => {
+    const dates = [new Date(0)];
+    dates.length = 2;
+    const field = s.array(s.array(s.date().nullable()));
+    const result = await field['~standard'].validate([[], dates]);
+    expect(result.issues).toEqual([{ path: [1, 1], message: 'Array items must not be undefined' }]);
+    expect(Object.hasOwn(dates, 1)).toBe(false);
+    expect(await field['~standard'].validate([[new Date(0), null]])).toEqual({
+      value: [[new Date(0).toISOString(), null]],
+    });
+  });
+
+  it('does not read inherited entries or visit items beyond a gap', async () => {
+    const dates = [new Date(0)];
+    Object.setPrototypeOf(dates, [new Date(0), new Date(1)]);
+    const read = vi.fn(() => new Date(2));
+    Object.defineProperty(dates, 2, { get: read });
+
+    const result = await s.array(s.date())['~standard'].validate(dates);
+    expect(result.issues?.[0]?.path).toEqual([1]);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('checks missing slots in array defaults', async () => {
+    const tags = s.array(s.string()).default(() => new Array<string>(2));
+    const result = await s.collection({ id: s.id(), tags })['~standard'].validate({});
+    expect(result.issues?.[0]?.path).toEqual(['tags', 0]);
   });
 
   it('paths inside arrays are relative to the field', async () => {

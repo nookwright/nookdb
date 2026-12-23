@@ -22,8 +22,8 @@
  *
  * Two cases are rejected here although JSON serialisation would let them
  * through as `null`: non-finite numbers (`NaN`, `Infinity`) and `undefined`
- * array items. Silently turning them into `null` hides bugs, so they are
- * reported instead.
+ * array items (including holes). Silently turning them into `null` hides
+ * bugs, so they are reported instead.
  *
  * A reference (`s.ref`) validates as its id type, a string: whether the
  * referenced document exists is checked by the database when the document
@@ -95,12 +95,21 @@ function normalize(value: unknown, path: Path, issues: Issues): unknown {
     return value.toISOString();
   }
   if (Array.isArray(value)) {
+    const items = value as unknown[];
+    const out: unknown[] = [];
     let changed = false;
-    const out = (value as unknown[]).map((item, i) => {
+    for (let i = 0; i < items.length; i++) {
+      if (!Object.hasOwn(items, i)) {
+        // Let checkSlot report the gap as undefined. The remaining length
+        // can be huge, and this array can no longer produce a valid result.
+        out.push(undefined);
+        return out;
+      }
+      const item = items[i];
       const n = normalize(item, [...path, i], issues);
       if (n !== item) changed = true;
-      return n;
-    });
+      out.push(n);
+    }
     return changed ? out : value;
   }
   return value;
@@ -319,9 +328,9 @@ function checkValue(st: FieldStateView, v: unknown, path: Path, issues: Issues):
       }
       const item = st.itemBuilder?._state;
       if (item === undefined) return;
-      (v as unknown[]).forEach((x, i) => {
-        checkSlot(item, x, [...path, i], issues, false);
-      });
+      for (let i = 0; i < v.length; i++) {
+        checkSlot(item, v[i], [...path, i], issues, false);
+      }
       return;
     }
     case 'attachment':
