@@ -52,7 +52,7 @@
   },
   "peerDependencies": {
     "@tauri-apps/api": "^2.0.0 || 3.0.0-alpha.4",
-    "nookdb": "^2.0.0"
+    "nookdb": "workspace:^"
   },
   "devDependencies": {
     "@tauri-apps/api": "^2.13.0",

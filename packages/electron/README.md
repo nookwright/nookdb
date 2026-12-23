@@ -4,6 +4,8 @@
 
 Electron bridge for [`nookdb`](https://www.npmjs.com/package/nookdb): the main process (or a utility process) owns the database file, and every window gets a typed handle with the same API, live queries and transactions included. No IPC code to write.
 
+Upgrade `nookdb` and `@nookdb/electron` together. Mutation filters must be checked before the client serializes them, since JSON drops undefined fields.
+
 ## Install
 
 ```sh

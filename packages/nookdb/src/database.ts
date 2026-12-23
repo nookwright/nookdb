@@ -24,6 +24,7 @@ import {
   type UpdateOps,
   type UpsertResult,
 } from './collection.js';
+import { serializeMutationFilter } from './mutation-filter.js';
 import type { Filter } from './filter.js';
 import type { IncludeKey, RelationsOf, WithIncluded } from './relations.js';
 import {
@@ -908,9 +909,13 @@ function makeTxCollection<TDoc>(
       }
       return JSON.parse(rows) as AggregateRow<TDoc, S>[];
     },
-    async delete(filter: Filter<TDoc> = {}): Promise<number> {
+    async delete(filter?: Filter<TDoc>): Promise<number> {
       try {
-        return await native.txDeleteMany(txHandle, collName, JSON.stringify(filter));
+        return await native.txDeleteMany(
+          txHandle,
+          collName,
+          arguments.length === 0 ? '{}' : serializeMutationFilter(filter),
+        );
       } catch (err) {
         throw mapNativeError(err);
       }
@@ -920,7 +925,7 @@ function makeTxCollection<TDoc>(
         return await native.txUpdate(
           txHandle,
           collName,
-          JSON.stringify(filter),
+          serializeMutationFilter(filter),
           serializeUpdate(ops),
         );
       } catch (err) {

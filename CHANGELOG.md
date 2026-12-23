@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevented invalid filters from expanding a delete or update to every document, including in transactions and desktop clients. Explicit `delete(undefined)` now fails. Use `delete()` or `{}` when targeting all documents.
+
 ### Added
 
 - Added a separate source manifest for Tauri 3.0.0-alpha.7 and tested the WebView client with API 3.0.0-alpha.4. Tauri 2 remains the default.

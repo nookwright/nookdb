@@ -52,6 +52,7 @@ export type {
   TxProxy,
 } from './database.js';
 export { idFieldOf, liveOneFilter, serializeUpdate } from './collection.js';
+export { serializeMutationFilter } from './mutation-filter.js';
 export { serializeAggregate } from './aggregate.js';
 export type { FieldCondition, FieldOperators, Filter, QueryPlan } from './filter.js';
 export type {

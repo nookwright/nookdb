@@ -910,9 +910,21 @@ impl<'a> Collection<'a> {
         Ok(self.execute(tx, filter, opts)?.1)
     }
 
+    /// Reads accept non-objects as match-all for compatibility. Writes
+    /// require an explicit object, including `{}` to target every document.
+    fn mutation_matches(&self, tx: &WriteTx<'_>, filter: &Value) -> Result<Vec<Value>, NookError> {
+        if !filter.is_object() {
+            return Err(NookError::InvalidArg {
+                msg: "mutation filter must be an object; use {} to match all documents".into(),
+            });
+        }
+        self.find_from(tx, filter, &QueryOptions::default())
+    }
+
     /// Deletes every document matching `filter`, removing each document and
     /// all of its index entries atomically. Matches are resolved inside the
-    /// same write transaction that removes them.
+    /// same write transaction that removes them. The filter must be an
+    /// object. Use `{}` to delete all documents.
     ///
     /// Returns the number of documents removed.
     ///
@@ -967,7 +979,7 @@ impl<'a> Collection<'a> {
     /// filter; `NookError::Schema` if any victim document lacks the id
     /// field.
     pub fn delete_in_tx(&self, tx: &mut WriteTx<'_>, filter: &Value) -> Result<usize, NookError> {
-        let victims = self.find_from(&*tx, filter, &QueryOptions::default())?;
+        let victims = self.mutation_matches(tx, filter)?;
         if victims.is_empty() {
             return Ok(0);
         }
@@ -1604,6 +1616,37 @@ mod tests {
             e.to_string().contains(needle),
             "{e} should mention {needle}"
         );
+    }
+
+    #[test]
+    fn non_object_filters_are_rejected_for_mutations_but_still_match_reads() {
+        let (db, ir) = setup();
+        let c = Collection::new(&db, &ir, "u").unwrap();
+        let docs = [
+            json!({"id":"1","email":"a@b","role":"admin"}),
+            json!({"id":"2","email":"b@c","role":"admin"}),
+        ];
+        for doc in &docs {
+            c.insert(doc).unwrap();
+        }
+        let update = json!({"role":"user"});
+        let opts = crate::query::QueryOptions::default();
+
+        for f in [json!(null), json!(false), json!(0), json!("1"), json!([])] {
+            assert_invalid_arg(c.delete(&f), "object");
+            assert_invalid_arg(c.update(&f, &update), "object");
+            assert_eq!(c.find(&f).unwrap(), docs);
+            db.write(|tx| {
+                assert_invalid_arg(c.delete_in_tx(tx, &f), "object");
+                assert_invalid_arg(c.update_in_tx(tx, &f, &update), "object");
+                assert_eq!(c.find_in_tx(tx, &f, &opts)?, docs);
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        assert_eq!(c.update(&json!({}), &update).unwrap(), 2);
+        assert_eq!(c.delete(&json!({})).unwrap(), 2);
     }
 
     #[test]

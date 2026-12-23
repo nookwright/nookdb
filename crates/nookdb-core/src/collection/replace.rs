@@ -14,7 +14,6 @@ use serde_json::Value;
 use super::Collection;
 use crate::codec::doc::encode_document;
 use crate::error::NookError;
-use crate::query::QueryOptions;
 use crate::schema::validate::validate_document;
 use crate::storage::WriteTx;
 use crate::update::UpdateSpec;
@@ -41,7 +40,8 @@ impl UpsertOutcome {
 
 impl Collection<'_> {
     /// Applies the update operators `ops` (see [`crate::update`]) to every
-    /// document matching `filter`, in one write transaction.
+    /// document matching `filter`, in one write transaction. The filter
+    /// must be an object. Use `{}` to update all documents.
     ///
     /// Each updated document is validated against the schema and its
     /// secondary indexes are maintained. If any document fails (invalid
@@ -95,7 +95,7 @@ impl Collection<'_> {
         spec: &UpdateSpec,
     ) -> Result<usize, NookError> {
         let now = self.write_time();
-        let matched = self.find_from(&*tx, filter, &QueryOptions::default())?;
+        let matched = self.mutation_matches(tx, filter)?;
         for old in &matched {
             let new = spec.apply(old, &self.ir.id_field)?;
             let new = match now.as_deref() {

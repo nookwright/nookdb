@@ -179,6 +179,16 @@ describe('Host — envelope validation', () => {
       'insertMany with a null document',
       { collection: 'users', op: 'insertMany', argsJson: '[null]' },
     ],
+    ['delete without filter', { collection: 'users', op: 'delete' }],
+    ['delete with null filter', { collection: 'users', op: 'delete', argsJson: 'null' }],
+    [
+      'delete with non-finite operand',
+      { collection: 'users', op: 'delete', argsJson: '{"n":1e999}' },
+    ],
+    [
+      'update with non-finite operand',
+      { collection: 'users', op: 'update', argsJson: '{"filter":{"n":1e999},"ops":{"n":2}}' },
+    ],
     ['update args not an object', { collection: 'users', op: 'update', argsJson: '[]' }],
     ['update without ops', { collection: 'users', op: 'update', argsJson: '{"filter":{}}' }],
     ['update without filter', { collection: 'users', op: 'update', argsJson: '{"ops":{}}' }],
@@ -233,6 +243,28 @@ describe('Host — envelope validation', () => {
 });
 
 describe('Host — authorizer arguments', () => {
+  it.each(['delete', 'update'])(
+    'never widens %s if the authorizer drops the filter',
+    async (op) => {
+      const { db, t } = await connected({
+        authorize: (_sender, request) => {
+          delete request.filter;
+          return true;
+        },
+      });
+      const user = { id: 'a', role: 'user' } as const;
+      await db.users.insert(user);
+      const filter = { id: 'other' };
+      const argsJson = JSON.stringify(
+        op === 'delete' ? filter : { filter, ops: { role: 'admin' } },
+      );
+      t.inject({ type: 'query', id: 'q', collection: 'users', op, argsJson });
+      await waitForResponse(t, 'q');
+      expect(errorKindFor(t, 'q')).toBe('invalid_arg');
+      expect(await db.users.find()).toEqual([user]);
+    },
+  );
+
   it('receives parsed filter, doc and options for every op kind', async () => {
     const ops: BridgeOp[] = [];
     const { t } = await connected({
