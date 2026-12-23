@@ -11,7 +11,7 @@
  * and `better-sqlite3` rows of this case.
  */
 
-import { Bench } from 'tinybench';
+import { benchmarkRow, createBench } from '../result.js';
 import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -54,7 +54,7 @@ export async function runInsertSuite(seed: number): Promise<SuiteResult> {
     };
   };
 
-  const bench = new Bench({ time: 1500 });
+  const bench = createBench(1500);
   bench
     .add('nookdb · single insert', async () => {
       await nook.users.insert(nextRow());
@@ -79,11 +79,6 @@ export async function runInsertSuite(seed: number): Promise<SuiteResult> {
   return {
     case: 'insert',
     seed,
-    rows: bench.tasks.map((t) => ({
-      name: t.name,
-      hz: t.result?.hz ?? 0,
-      meanMs: t.result?.mean ?? 0, // tinybench 2.x already reports mean in ms
-      samples: t.result?.samples.length ?? 0,
-    })),
+    rows: bench.tasks.map(benchmarkRow),
   };
 }

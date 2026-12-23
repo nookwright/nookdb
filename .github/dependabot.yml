@@ -9,6 +9,10 @@ updates:
         dependency-type: development
       npm-production:
         dependency-type: production
+    # Commander 15 requires Node >=22.12.0. The CLI supports all of Node 22.
+    ignore:
+      - dependency-name: commander
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
     directory: /

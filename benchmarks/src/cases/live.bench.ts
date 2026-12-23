@@ -11,7 +11,7 @@
  * Uses: Collection.live(filter?) → LiveQuery.
  */
 
-import { Bench } from 'tinybench';
+import { benchmarkRow, createBench } from '../result.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,7 +42,7 @@ export async function runLiveSuite(seed: number): Promise<SuiteResult> {
     // just the commit→emit cost.
   });
 
-  const bench = new Bench({ time: 2000 });
+  const bench = createBench(2000);
   bench.add('nookdb · live() — 1 insert + emit', async () => {
     await nook.items.insert({ id: `extra-${Math.random().toString(36).slice(2)}`, value: -1 });
     // Wait one tick so the emit lands (coalesced) — coarse but representative.
@@ -59,11 +59,6 @@ export async function runLiveSuite(seed: number): Promise<SuiteResult> {
   return {
     case: 'live',
     seed,
-    rows: bench.tasks.map((t) => ({
-      name: t.name,
-      hz: t.result?.hz ?? 0,
-      meanMs: t.result?.mean ?? 0, // tinybench 2.x already reports mean in ms
-      samples: t.result?.samples.length ?? 0,
-    })),
+    rows: bench.tasks.map(benchmarkRow),
   };
 }
