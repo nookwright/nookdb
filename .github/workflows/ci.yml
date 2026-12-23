@@ -117,8 +117,11 @@ jobs:
       - name: Build TS packages
         run: pnpm build:ts
 
-      - name: Typecheck examples
-        run: pnpm -r --filter "./examples/**" --if-present typecheck
+      - name: Typecheck examples and benchmarks
+        run: pnpm -r --filter "./examples/**" --filter @nookdb/benchmarks --if-present typecheck
+
+      - name: Test benchmark reporting
+        run: pnpm --filter @nookdb/benchmarks test
 
       - name: Lint + typecheck
         run: pnpm lint:ts

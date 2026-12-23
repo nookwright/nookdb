@@ -10,7 +10,7 @@
  *   - insertMany of 100 rows (one commit per batch)
  */
 
-import { Bench } from 'tinybench';
+import { benchmarkRow, createBench } from '../result.js';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -49,7 +49,7 @@ export async function runEncryptionSuite(seed: number): Promise<SuiteResult> {
 
   // Reads first, while both collections hold exactly `seed` documents;
   // the inserts that follow grow them by different amounts.
-  const bench = new Bench({ time: 1500 });
+  const bench = createBench(1500);
   for (const [label, db] of [
     ['plain', plain],
     ['encrypted', enc],
@@ -87,11 +87,6 @@ export async function runEncryptionSuite(seed: number): Promise<SuiteResult> {
   return {
     case: 'encryption',
     seed,
-    rows: bench.tasks.map((t) => ({
-      name: t.name,
-      hz: t.result?.hz ?? 0,
-      meanMs: t.result?.mean ?? 0,
-      samples: t.result?.samples.length ?? 0,
-    })),
+    rows: bench.tasks.map(benchmarkRow),
   };
 }

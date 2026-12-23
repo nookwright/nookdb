@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "run": "tsx src/runner.ts",
+    "test": "tsx --test src/result.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
