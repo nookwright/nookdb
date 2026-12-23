@@ -260,6 +260,19 @@ describe('live queries', () => {
     expect(p.calls.find((c) => c.cmd === 'live_cancel')!.args).toEqual({ subscriptionId: 's1' });
   });
 
+  it('ends pending reads when the connection closes', async () => {
+    const p = plugin({
+      live: () => ({ subscriptionId: 's1', initialJson: '{"ok":true,"value":[]}' }),
+    });
+    const db = await connectNook({ schema });
+    const iter = db.todos.live()[Symbol.asyncIterator]();
+    await iter.next();
+    const pending = iter.next();
+    db.close();
+    await expect(pending).resolves.toMatchObject({ done: true });
+    expect(p.names()).not.toContain('live_cancel');
+  });
+
   it('count queries pass their kind', async () => {
     const p = plugin({
       live: () => ({ subscriptionId: 's2', initialJson: JSON.stringify({ ok: true, value: 3 }) }),

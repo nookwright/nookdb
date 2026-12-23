@@ -25,6 +25,7 @@ import {
   type UpsertResult,
 } from './collection.js';
 import type { Filter } from './filter.js';
+import { trackLiveQueries } from './live.js';
 import type { IncludeKey, RelationsOf, WithIncluded } from './relations.js';
 import {
   serializeAggregate,
@@ -720,6 +721,7 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
   const backend =
     historyBackend ?? nativeHistoryBackend(native as NativeSchemaDatabase & Partial<HistoryNative>);
   const history = makeHistoryMembers<TSchema>(backend);
+  const disposeLiveQueries = trackLiveQueries(native);
   const handle: Record<string, unknown> = {
     close(): void {
       history.control.dispose();
@@ -727,6 +729,8 @@ export function makeSchemaDatabase<TSchema extends SchemaShape>(
         native.close();
       } catch (err) {
         throw mapNativeError(err);
+      } finally {
+        disposeLiveQueries();
       }
     },
     async backup(destPath: string): Promise<BackupStats> {
