@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Sandboxed the Todo and Notes Electron examples, restricted navigation and pop-ups, and stopped rendering database connection errors as HTML.
 - Fixed hanging `LiveQuery` reads after iterator return or database close. Concurrent reads now settle in order, and a throwing subscriber no longer blocks other listeners or cleanup.
 - Prevented invalid filters from expanding a delete or update to every document, including in transactions and desktop clients. Explicit `delete(undefined)` now fails. Use `delete()` or `{}` when targeting all documents.
 

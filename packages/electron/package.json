@@ -50,7 +50,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "pnpm -r --filter @nookdb/example-electron-todo --filter @nookdb/example-electron-notes build && playwright test",
     "typecheck": "tsc -p tsconfig.eslint.json --noEmit",
     "lint": "eslint src --max-warnings=0"
   },
