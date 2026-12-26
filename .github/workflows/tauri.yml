@@ -4,6 +4,7 @@ name: Tauri
 # excluded from the root one: Tauri's dependency tree (and webkit2gtk for
 # the example app) stays out of the core Rust job. This workflow covers them.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
