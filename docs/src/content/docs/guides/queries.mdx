@@ -177,7 +177,7 @@ if (last) {
 
 On an unencrypted primary-key scan, NookDB seeks directly past that id even if it has since been deleted. Each call sees its own snapshot. This pattern does not preserve a different sort order. Encrypted keys require restoring id order before filtering.
 
-An `offset` still walks past earlier keys. When the plan already supplies the requested order and matches exactly, the engine can skip those keys before loading documents. A residual filter must be checked before counting a match. Without a suitable index, a limited sort still checks every candidate but keeps only the leading sort keys and ids needed for the page. Large offsets increase that working set.
+An `offset` still requires a key walk. For an unfiltered read past the midpoint of the entire unencrypted table, a snapshot can locate the page from the end instead. When the plan already supplies the requested order and matches exactly, the engine can skip those keys before loading documents. A residual filter must be checked before counting a match. Without a suitable index, a limited sort still checks every candidate but keeps only the leading sort keys and ids needed for the page. Large offsets increase that working set.
 
 ### Include
 

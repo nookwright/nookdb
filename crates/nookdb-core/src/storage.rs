@@ -302,6 +302,88 @@ impl ReadTx {
         )
     }
 
+    /// Skip keys before opening values. redb has no seek by rank, but
+    /// its table length lets a deep offset start from the nearer end.
+    pub(crate) fn visit_collection_page(
+        &self,
+        collection: &str,
+        mut skip: usize,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        use redb::ReadableTableMetadata;
+
+        if skip == 0 || self.crypto().is_some() {
+            return self.visit_collection(collection, None, &mut |id, value| {
+                if skip == 0 {
+                    return f(id, value);
+                }
+                skip -= 1;
+                Ok(true)
+            });
+        }
+        let mut lo = collection_prefix_lower(collection)?;
+        let hi = collection_prefix_upper(collection)?;
+        let Some(table) = &self.table else {
+            return Ok(());
+        };
+        let total = table.len().map_err(map_redb_storage_error)?;
+        let mut tail = total.saturating_sub(skip as u64);
+        if tail == 0 {
+            return Ok(());
+        }
+        if tail < skip as u64 {
+            // Offset is relative to this collection. Subtract earlier
+            // collections from the suffix length; later ones stay in it.
+            for entry in table
+                .range::<&[u8]>(..lo.as_slice())
+                .map_err(map_redb_storage_error)?
+            {
+                entry.map_err(map_redb_storage_error)?;
+                tail -= 1;
+                if tail == 0 {
+                    return Ok(());
+                }
+            }
+            let mut end = table.iter().map_err(map_redb_storage_error)?.rev();
+            for _ in 1..tail {
+                end.next().transpose().map_err(map_redb_storage_error)?;
+            }
+            let Some((key, _)) = end.next().transpose().map_err(map_redb_storage_error)? else {
+                return Ok(());
+            };
+            lo = key.value().to_vec();
+            if lo >= hi {
+                return Ok(());
+            }
+            skip = 0;
+        }
+        let mut range = table
+            .range::<&[u8]>(lo.as_slice()..hi.as_slice())
+            .map_err(map_redb_storage_error)?;
+        for _ in 0..skip {
+            if range
+                .next()
+                .transpose()
+                .map_err(map_redb_storage_error)?
+                .is_none()
+            {
+                return Ok(());
+            }
+        }
+        for entry in range {
+            let (key, value) = entry.map_err(map_redb_storage_error)?;
+            let id = strip_collection_prefix(key.value(), collection).ok_or_else(|| {
+                NookError::Corruption {
+                    msg: format!("missing collection prefix for {collection:?}"),
+                }
+            })?;
+            if !f(id, value.value())? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Calls `f` with every raw secondary-index `(key, value)` pair in
     /// `[lo, hi)`, in key order, without copying them. The value is the
     /// document id, sealed on an encrypted database.
@@ -1545,6 +1627,32 @@ mod tests {
 
     fn fresh_db() -> Database {
         Database::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn offset_walk_stays_inside_the_collection_from_either_end() {
+        let db = fresh_db();
+        db.write(|tx| {
+            tx.put("a", b"first", b"")?;
+            tx.put("z", b"last", b"")?;
+            for i in 0..16u8 {
+                tx.put("items", &[i], b"")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        db.read(|tx| {
+            for skip in (0..=19).chain([usize::MAX]) {
+                let mut got = Vec::new();
+                tx.visit_collection_page("items", skip, &mut |k, _| {
+                    got.push(k[0]);
+                    Ok(got.len() < 2)
+                })?;
+                assert_eq!(got, (0..16u8).skip(skip).take(2).collect::<Vec<_>>());
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

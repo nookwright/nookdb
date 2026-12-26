@@ -46,6 +46,17 @@ trait DocSource {
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError>;
     fn count_docs(&self, collection: &str) -> Result<usize, NookError>;
 
+    /// Skip exactly matching rows before decoding their values.
+    fn visit_page(&self, collection: &str, mut skip: usize, f: Visit<'_>) -> Result<(), NookError> {
+        self.visit_docs(collection, None, &mut |id, value| {
+            if skip == 0 {
+                return f(id, value);
+            }
+            skip -= 1;
+            Ok(true)
+        })
+    }
+
     /// Calls `f` with every document of `collection` as `(id, stored
     /// bytes)`, in id order, until it returns `Ok(false)`. Like
     /// [`Self::list_docs`] without holding every document at once.
@@ -268,6 +279,9 @@ impl DocSource for ReadTx {
     }
     fn count_docs(&self, collection: &str) -> Result<usize, NookError> {
         self.count_collection(collection)
+    }
+    fn visit_page(&self, collection: &str, skip: usize, f: Visit<'_>) -> Result<(), NookError> {
+        self.visit_collection_page(collection, skip, f)
     }
     fn visit_docs(
         &self,
@@ -611,11 +625,10 @@ impl<'a> Collection<'a> {
                 }
                 Ok(())
             }
+            Access::Scan(None) if skip != 0 => src.visit_page(&self.name, skip, &mut |id, v| {
+                f(id, self.stored_json_ref(v)?)
+            }),
             Access::Scan(after) => src.visit_docs(&self.name, *after, &mut |id, v| {
-                if skip != 0 {
-                    skip -= 1;
-                    return Ok(true);
-                }
                 f(id, self.stored_json_ref(v)?)
             }),
         }
