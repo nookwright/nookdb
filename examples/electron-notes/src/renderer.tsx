@@ -12,6 +12,8 @@ async function boot(): Promise<void> {
   root.render(<App db={db} />);
 }
 
-boot().catch((err: unknown) => {
-  document.body.innerHTML = `<pre style="color:red">${(err as Error).stack ?? String(err)}</pre>`;
+boot().catch(() => {
+  const root = document.getElementById('root') ?? document.body;
+  root.setAttribute('role', 'alert');
+  root.textContent = 'Could not open the database.';
 });

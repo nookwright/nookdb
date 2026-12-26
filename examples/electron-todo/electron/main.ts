@@ -17,23 +17,43 @@ async function createWindow() {
     width: 720,
     height: 600,
     webPreferences: {
-      preload: join(HERE, 'preload.mjs'),
+      preload: join(HERE, 'preload.cjs'),
       contextIsolation: true,
-      sandbox: false,
+      nodeIntegration: false,
+      sandbox: true,
     },
   });
 
-  // Gives this window its line to the database, now and after every reload.
+  // attach() grants a fresh database port after each page load.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('will-redirect', (event) => event.preventDefault());
   host.attach(win);
 
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    await win.loadURL(process.env['ELECTRON_RENDERER_URL']);
+  const server = import.meta.env.DEV && !app.isPackaged && process.env['ELECTRON_RENDERER_URL'];
+  if (server) {
+    const url = new URL(server);
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      url.username ||
+      url.password
+    ) {
+      throw new Error('Expected a local renderer dev server');
+    }
+    await win.loadURL(url.href);
   } else {
     await win.loadFile(join(HERE, '../dist/index.html'));
   }
 }
 
-app.whenReady().then(createWindow).catch(console.error);
+app
+  .whenReady()
+  .then(createWindow)
+  .catch((error) => {
+    console.error(error);
+    app.exit(1);
+  });
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

@@ -130,7 +130,7 @@ const db = await connectNook({ schema });
 const admins = await db.users.find({ role: 'admin' });   // same API, typed
 ```
 
-This needs an ESM project (`"type": "module"` in `package.json`) and a window created with `sandbox: false`. The [Electron bridge guide](/guides/electron-bridge/) has the complete `main.ts`, the reasons, authorizers, renderer transactions, and the short list of things a renderer cannot do.
+Use ESM for the main process and bundle the preload as CommonJS (`preload.cjs`) to keep the renderer sandboxed. The [Electron bridge guide](/guides/electron-bridge/) has the complete `main.ts`, the reasons, authorizers, renderer transactions, and the short list of things a renderer cannot do.
 
 The wire protocol is structured-clone over `MessageChannel`. A schema handshake rejects mismatched schemas on connect; per-renderer subscriptions clean up on disconnect.
 

@@ -32,12 +32,16 @@ app.whenReady().then(async () => {
 
   const win = new BrowserWindow({
     webPreferences: {
-      preload: join(here, 'preload.mjs'),
+      preload: join(here, 'preload.cjs'),
       contextIsolation: true,
-      sandbox: false,
+      nodeIntegration: false,
+      sandbox: true,
     },
   });
 
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('will-redirect', (event) => event.preventDefault());
   host.attach(win);
   await win.loadFile(join(here, '../dist/index.html'));
 });
@@ -47,7 +51,9 @@ Three details matter here:
 
 - **Pass an `authorizer`.** Without one, `openHost` refuses every renderer operation and logs a warning. `allowCollections([...])` allows everything on the listed collections; see [Authorizer](#authorizer) for finer rules.
 - **`host.attach(win)`** gives the window its port, again after every reload or navigation, and disconnects it when the window is destroyed. Call it once per window. (`host.connectPort(port, sender)` with your own `MessageChannelMain` still works if you need to manage ports yourself; post the other end on the `nook:port` channel.)
-- **`sandbox: false`.** In an ESM project the preload is built as an ES module (`preload.mjs`), and Electron only loads ES-module preloads in unsandboxed windows. A sandboxed window works too if your bundler emits the preload as CommonJS.
+- **Bundle the preload as CommonJS.** The examples use electron-vite with `preload.build.externalizeDeps: false`, `lib.formats: ['cjs']` and `rollupOptions.output.entryFileNames: 'preload.cjs'`. This bundles the bridge and leaves only Electron to load at runtime. Keep the main process in ESM and the native binding external.
+
+Only load trusted application pages in an attached window. The handlers above block page-initiated navigation, redirects and pop-ups. Main-process calls to `loadURL` and `loadFile` must also use trusted destinations.
 
 ### `preload.ts`
 
