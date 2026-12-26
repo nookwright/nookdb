@@ -383,27 +383,9 @@ impl<'a> Collection<'a> {
         parse_json(&self.stored_json(bytes)?)
     }
 
-    /// Reads the JSON text of the candidates of an unordered plan. Unless
-    /// the plan has no residual filter, callers re-check every candidate
-    /// with `matches`.
-    fn candidates<S: DocSource + ?Sized>(
-        &self,
-        src: &S,
-        access: &Access<'_>,
-    ) -> Result<Vec<Vec<u8>>, NookError> {
-        let mut out = Vec::new();
-        self.for_each_candidate(src, access, &mut |json| {
-            out.push(json.into_owned());
-            Ok(true)
-        })?;
-        Ok(out)
-    }
-
-    /// Calls `f` with the JSON text of each candidate of an unordered plan,
-    /// in the order [`Self::candidates`] returns them, until it returns
-    /// `Ok(false)`. Documents are handed over one at a time, borrowed from
-    /// storage when the codec allows it, so nothing but the current
-    /// document is held.
+    /// Visits candidate JSON in plan order until `f` returns `Ok(false)`.
+    /// Borrow from storage when the codec permits, so skipped documents
+    /// do not need an owned copy.
     fn for_each_candidate<S: DocSource + ?Sized>(
         &self,
         src: &S,
@@ -417,14 +399,19 @@ impl<'a> Collection<'a> {
                 }
                 Ok(())
             }
-            Access::Index { ranges, .. } if src.crypto().is_some() => {
-                let mut ids = Vec::new();
-                for (lo, hi) in ranges {
-                    ids.extend(src.index_values(lo, hi)?);
-                }
-                // Entries end with id tokens, not ids: return id order,
-                // like a scan, instead of an order that depends on the key.
-                ids.sort();
+            Access::Index { ranges, order, .. } if order.is_some() || src.crypto().is_some() => {
+                let ids = if let Some((dir, offset)) = order {
+                    Self::ordered_ids(src, ranges, *dir, *offset)?
+                } else {
+                    // Encrypted entries end with id tokens. Restore id order
+                    // so the order of results does not depend on the key.
+                    let mut ids = Vec::new();
+                    for (lo, hi) in ranges {
+                        ids.extend(src.index_values(lo, hi)?);
+                    }
+                    ids.sort();
+                    ids
+                };
                 for id in ids {
                     if let Some(bytes) = src.get_doc(&self.name, &id)? {
                         if !f(Cow::Owned(self.owned_json(bytes)?))? {
@@ -522,68 +509,51 @@ impl<'a> Collection<'a> {
         opts.validate_sort_fields(field_ty)?;
         let plan = planner::plan(&self.name, self.ir, filter, opts, src.crypto());
         let mut examined = 0;
-        let docs = match &plan.access {
-            Access::Index {
-                ranges,
-                order: Some((dir, offset)),
-                ..
-            } => {
-                let mut out = Vec::new();
-                if opts.limit != Some(0) {
-                    let mut skipped = 0;
-                    for id in Self::ordered_ids(src, ranges, *dir, *offset)? {
-                        let Some(bytes) = src.get_doc(&self.name, &id)? else {
-                            continue;
-                        };
-                        let json = self.stored_json(&bytes)?;
-                        examined += 1;
-                        let doc = if plan.residual {
-                            let doc = parse_json(&json)?;
-                            if !matches(&doc, filter) {
-                                continue;
-                            }
-                            Some(doc)
-                        } else {
-                            None
-                        };
-                        if skipped < opts.offset {
-                            skipped += 1;
-                            continue;
-                        }
-                        out.push(Hit { json, doc });
-                        if opts.limit.is_some_and(|l| out.len() >= l) {
-                            break;
-                        }
-                    }
+        let docs = if opts.limit == Some(0) {
+            Vec::new()
+        } else if opts.has_sort() && !plan.sorted_by_index() {
+            // Any later match may sort ahead of the current page.
+            let mut matched = Vec::new();
+            self.for_each_candidate(src, &plan.access, &mut |json| {
+                examined += 1;
+                let doc = parse_json(&json)?;
+                if !plan.residual || matches(&doc, filter) {
+                    matched.push((doc, json.into_owned()));
                 }
-                out
-            }
-            access => {
-                let candidates = self.candidates(src, access)?;
-                examined = candidates.len();
-                if plan.residual || opts.has_sort() {
-                    let mut matched = Vec::with_capacity(candidates.len());
-                    for json in candidates {
-                        let doc = parse_json(&json)?;
-                        if !plan.residual || matches(&doc, filter) {
-                            matched.push((doc, json));
-                        }
+                Ok(true)
+            })?;
+            opts.apply_by(matched, |(doc, _)| doc, &self.ir.id_field, field_ty)?
+                .into_iter()
+                .map(|(doc, json)| Hit {
+                    json,
+                    doc: Some(doc),
+                })
+                .collect()
+        } else {
+            let mut out = Vec::new();
+            let mut skip = opts.offset;
+            self.for_each_candidate(src, &plan.access, &mut |json| {
+                examined += 1;
+                let doc = if plan.residual {
+                    let doc = parse_json(&json)?;
+                    if !matches(&doc, filter) {
+                        return Ok(true);
                     }
-                    opts.apply_by(matched, |(doc, _)| doc, &self.ir.id_field, field_ty)?
-                        .into_iter()
-                        .map(|(doc, json)| Hit {
-                            json,
-                            doc: Some(doc),
-                        })
-                        .collect()
+                    Some(doc)
                 } else {
-                    let all = candidates
-                        .into_iter()
-                        .map(|json| Hit { json, doc: None })
-                        .collect();
-                    opts.paginate(all)
+                    None
+                };
+                if skip > 0 {
+                    skip -= 1;
+                    return Ok(true);
                 }
-            }
+                out.push(Hit {
+                    json: json.into_owned(),
+                    doc,
+                });
+                Ok(opts.limit.is_none_or(|limit| out.len() < limit))
+            })?;
+            out
         };
         let explain = Explain {
             index: plan.index().map(|i| i.fields.clone()),

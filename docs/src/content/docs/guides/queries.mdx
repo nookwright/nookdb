@@ -191,6 +191,8 @@ Other conditions in the same filter (`$ne`, `$nin`, `$exists`, `$contains`, `$al
 
 **Sorting through an index.** A sort on one field, `{ sort: { field: dir }, limit }`, reads that field's index in order and stops once `offset + limit` documents matched, instead of reading and sorting the whole collection. For a composite index on `['a', 'b']` this works for a sort on `b` with equality on `a`. The results are the same as an in-memory sort: missing and `null` values last, ties broken by id. Without a `limit`, an index that narrows the filter is preferred and the sort runs in memory.
 
+For an unsorted `find`, the engine skips `offset` **matches** and stops once the page is full. For example, `find({}, { limit: 1 })` examines one document on a nonempty collection. A selective filter may need to scan to the end. Sorting in memory requires all matches.
+
 ## Explain
 
 `explain(filter, options)` runs the query and tells you how it ran:
@@ -207,7 +209,7 @@ const plan = await db.posts.explain({ authorId, createdAt: { $gte: since } }, { 
 // }
 ```
 
-`kind` is `'id'` for a lookup by id, `'eq'`, `'in'`, `'range'` and `'prefix'` for the index reads in the table above, `'ordered'` when a whole index was walked to serve a sort, and `'scan'` when every document was read. The result type is `QueryPlan`. `explain` is available where the database was opened with `open()`; it is not on the [Electron renderer handle](/guides/electron-bridge/#what-a-renderer-cannot-do).
+`kind` is `'id'` for a lookup by id, `'eq'`, `'in'`, `'range'` and `'prefix'` for the index reads in the table above, `'ordered'` when a whole index was walked to serve a sort, and `'scan'` when the query walks the collection in storage order. `examined` counts documents visited by the query. It excludes work to restore key order for encrypted collections and to prepare ordered index entries. The result type is `QueryPlan`. `explain` is available where the database was opened with `open()`; it is not on the [Electron renderer handle](/guides/electron-bridge/#what-a-renderer-cannot-do).
 
 ## Aggregations
 

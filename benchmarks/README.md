@@ -16,7 +16,7 @@ The runner writes `results.json` and prints a Markdown-friendly summary.
 | Case          | What it measures                                                                                                                  |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `insert`      | Single-row insert (one commit each); 100-row batch (`insertMany` / one sqlite transaction)                                        |
-| `find`        | Primary id, secondary index equality, full scan                                                                                   |
+| `find`        | Primary id, secondary index equality, first row, full scan                                                                        |
 | `count`       | Count under a filter                                                                                                              |
 | `transaction` | Read-modify-write loop of 100 docs: one commit per op, and inside one `db.transaction`                                            |
 | `live`        | One insert, then wait for the live query's emission (nookdb only)                                                                 |

@@ -424,6 +424,77 @@ fn sort_is_served_by_the_index_and_stops_early() {
 }
 
 #[test]
+fn unsorted_pages_stop_after_enough_matches() {
+    let f = Fixture::new();
+    f.seed();
+    let c = f.b();
+    for (filter, offset, limit, want, examined) in [
+        (json!({}), 0, 1, vec!["1"], 1),
+        (json!({}), 0, 0, vec![], 0),
+        (json!({"flag":false}), 0, 1, vec!["2"], 2),
+        (json!({"flag":false}), 1, 2, vec!["3", "5"], 5),
+        (json!({"flag":false}), 3, 1, vec![], 7),
+        (json!({"name":"absent"}), 0, 1, vec![], 7),
+    ] {
+        let o = QueryOptions {
+            offset,
+            limit: Some(limit),
+            ..none()
+        };
+        let docs = c.find_with(&filter, &o).unwrap();
+        assert_eq!(ids(&docs), want);
+        let json = c.find_json_with(&filter, &o).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Value>>(&json).unwrap(), docs);
+        let e = c.explain_with(&filter, &o).unwrap();
+        assert_eq!(e.kind, PlanKind::Scan);
+        assert_eq!((e.examined, e.returned), (examined, want.len()));
+    }
+}
+
+#[test]
+fn pagination_respects_order_and_filter_validation() {
+    let f = Fixture::new();
+    f.seed();
+    let filter = json!({});
+    let page = opts(r#"{"sort":[["n","desc"]],"limit":1}"#);
+    assert_eq!(ids(&f.b().find_with(&filter, &page).unwrap()), ["3"]);
+    assert_eq!(f.b().explain_with(&filter, &page).unwrap().examined, 7);
+    let empty = opts(r#"{"limit":0}"#);
+    assert!(f.b().find_with(&json!({"n":{"$bad":1}}), &empty).is_err());
+    let bad_sort = opts(r#"{"sort":[["missing","asc"]],"limit":0}"#);
+    assert!(f.b().find_with(&filter, &bad_sort).is_err());
+
+    let page = opts(r#"{"limit":1}"#);
+    let indexed = f.a().explain_with(&json!({"n":3}), &page).unwrap();
+    assert!(indexed.index.is_some());
+    assert_eq!((indexed.examined, indexed.returned), (1, 1));
+}
+
+#[test]
+fn unsorted_pages_see_prior_writes_in_the_transaction() {
+    let f = Fixture::new();
+    f.seed();
+    let c = f.b();
+    let filter = json!({"flag":false});
+    let page = opts(r#"{"offset":1,"limit":1}"#);
+    assert_eq!(c.find_one_with(&filter, &page).unwrap().unwrap()["id"], "3");
+    f.db.write(|tx| {
+        c.delete_in_tx(tx, &json!({"id":"2"}))?;
+        let mut inserted = c.find_one_in_tx(tx, &filter, &none())?.unwrap();
+        inserted["id"] = json!("0");
+        c.insert_in_tx(tx, &inserted)?;
+        assert_eq!(c.find_one_in_tx(tx, &filter, &none())?, Some(inserted));
+        let docs = c.find_in_tx(tx, &filter, &page)?;
+        assert_eq!(ids(&docs), ["3"]);
+        let json = c.find_one_json_in_tx(tx, &filter, &page)?.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), docs[0]);
+        assert_eq!(c.explain_in_tx(tx, &filter, &page)?.examined, 3);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn equal_sort_values_tie_break_by_id_in_both_directions() {
     let f = Fixture::new();
     f.seed();
