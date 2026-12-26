@@ -205,7 +205,7 @@ impl ReadTx {
         };
         let lower = collection_prefix_lower(collection)?;
         let upper = collection_prefix_upper(collection)?;
-        let raw = collect_visit(|f| visit_table(table, &lower, &upper, f))?;
+        let raw = collect_visit(|f| visit_table(table, &lower, &upper, false, f))?;
         open_collection(self.crypto(), collection, raw)
     }
 
@@ -221,7 +221,7 @@ impl ReadTx {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<Vec<Entry>, NookError> {
-        let mut lower = collection_prefix_lower(collection)?;
+        let lower = collection_start(collection, after)?;
         if limit == 0 {
             return Ok(Vec::new());
         }
@@ -232,11 +232,6 @@ impl ReadTx {
                 .filter(|(key, _)| after.is_none_or(|cursor| key.as_slice() > cursor))
                 .take(limit)
                 .collect());
-        }
-        if let Some(cursor) = after {
-            // Appending zero gives the smallest byte string greater than cursor.
-            lower.extend_from_slice(cursor);
-            lower.push(0);
         }
         let upper = collection_prefix_upper(collection)?;
         let mut entries = Vec::new();
@@ -291,8 +286,13 @@ impl ReadTx {
     /// # Errors
     ///
     /// As [`Self::list_collection`], and any error of `f`.
-    pub(crate) fn visit_collection(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
-        let lower = collection_prefix_lower(collection)?;
+    pub(crate) fn visit_collection(
+        &self,
+        collection: &str,
+        after: Option<&str>,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        let lower = collection_start(collection, after.map(str::as_bytes))?;
         let upper = collection_prefix_upper(collection)?;
         visit_documents(
             self.crypto(),
@@ -305,8 +305,16 @@ impl ReadTx {
     /// Calls `f` with every raw secondary-index `(key, value)` pair in
     /// `[lo, hi)`, in key order, without copying them. The value is the
     /// document id, sealed on an encrypted database.
-    pub(crate) fn index_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
-        self.raw_visit(TableSel::Index, lo, hi, f)
+    pub(crate) fn index_visit(
+        &self,
+        lo: &[u8],
+        hi: &[u8],
+        reverse: bool,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        self.index_table
+            .as_ref()
+            .map_or(Ok(()), |t| visit_table(t, lo, hi, reverse, f))
     }
 
     /// Returns every `(composite_key, value)` pair across the entire
@@ -379,6 +387,17 @@ impl ReadTx {
 /// duration of the call. Returns `Ok(false)` to stop the walk early.
 pub(crate) type Visit<'f> = &'f mut dyn FnMut(&[u8], &[u8]) -> Result<bool, NookError>;
 
+/// Drive the snapshot and the overlay in the same direction.
+fn walk<I: DoubleEndedIterator>(mut iter: I, reverse: bool) -> impl Iterator<Item = I::Item> {
+    std::iter::from_fn(move || {
+        if reverse {
+            iter.next_back()
+        } else {
+            iter.next()
+        }
+    })
+}
+
 /// Calls `f` with every `(key, value)` pair of the redb table `t` in
 /// `[lo, hi)`, in key order, without copying them, until `f` returns
 /// `Ok(false)`.
@@ -386,12 +405,14 @@ fn visit_table<T: ReadableTable<&'static [u8], &'static [u8]>>(
     t: &T,
     lo: &[u8],
     hi: &[u8],
+    reverse: bool,
     f: Visit<'_>,
 ) -> Result<(), NookError> {
     if lo >= hi {
         return Ok(());
     }
-    for r in t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)? {
+    let range = t.range::<&[u8]>(lo..hi).map_err(map_redb_storage_error)?;
+    for r in walk(range, reverse) {
         let (k, v) = r.map_err(map_redb_storage_error)?;
         if !f(k.value(), v.value())? {
             break;
@@ -410,6 +431,16 @@ fn collect_visit(
         Ok(true)
     })?;
     Ok(out)
+}
+
+fn collection_start(collection: &str, after: Option<&[u8]>) -> Result<Vec<u8>, NookError> {
+    let mut lower = collection_prefix_lower(collection)?;
+    if let Some(cursor) = after {
+        // Appending zero gives the smallest byte string greater than cursor.
+        lower.extend_from_slice(cursor);
+        lower.push(0);
+    }
+    Ok(lower)
 }
 
 /// Visits the documents of `collection` as `(id, stored value)` pairs in id
@@ -529,7 +560,7 @@ impl ReadTx {
         f: Visit<'_>,
     ) -> Result<(), NookError> {
         self.table_for(sel)
-            .map_or(Ok(()), |t| visit_table(t, lo, hi, f))
+            .map_or(Ok(()), |t| visit_table(t, lo, hi, false, f))
     }
 
     /// Calls `f` with every raw search-table `(key, value)` pair in
@@ -649,15 +680,28 @@ impl OverlayData {
     /// Calls `f` with the snapshot's entries in `[lo, hi)` with the
     /// buffered writes applied, in key order, until it returns `Ok(false)`.
     /// The snapshot is streamed and merged with the buffer as it goes.
-    fn visit(&self, sel: TableSel, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
+    fn visit(
+        &self,
+        sel: TableSel,
+        lo: &[u8],
+        hi: &[u8],
+        reverse: bool,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
         if lo >= hi {
             return Ok(());
         }
-        let mut buffered = self.buffered_range(sel, lo, hi).peekable();
+        let mut buffered = walk(self.buffered_range(sel, lo, hi), reverse).peekable();
         let mut stopped = false;
         let mut merge = |bk: &[u8], bv: &[u8]| -> Result<bool, NookError> {
             // Buffered keys before this snapshot key come first.
-            while let Some((k, v)) = buffered.next_if(|(k, _)| k.as_slice() < bk) {
+            while let Some((k, v)) = buffered.next_if(|(k, _)| {
+                if reverse {
+                    k.as_slice() > bk
+                } else {
+                    k.as_slice() < bk
+                }
+            }) {
                 if let Some(v) = v {
                     if !f(k, v)? {
                         stopped = true;
@@ -674,7 +718,9 @@ impl OverlayData {
             stopped = !go;
             Ok(go)
         };
-        self.base.raw_visit(sel, lo, hi, &mut merge)?;
+        if let Some(t) = self.base.table_for(sel) {
+            visit_table(t, lo, hi, reverse, &mut merge)?;
+        }
         if stopped {
             return Ok(());
         }
@@ -1021,17 +1067,26 @@ impl<'tx> WriteTx<'tx> {
                     TableSel::Search => search_table,
                     TableSel::Attach => attach_table,
                 };
-                visit_table(t, lo, hi, f)
+                visit_table(t, lo, hi, false, f)
             }
-            Store::Overlay(o) => o.visit(sel, lo, hi, f),
+            Store::Overlay(o) => o.visit(sel, lo, hi, false, f),
         }
     }
 
     /// Calls `f` with every raw secondary-index `(key, value)` pair in
     /// `[lo, hi)` in the uncommitted state of this transaction (see
     /// [`ReadTx::index_visit`]).
-    pub(crate) fn index_visit(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
-        self.raw_visit(TableSel::Index, lo, hi, f)
+    pub(crate) fn index_visit(
+        &self,
+        lo: &[u8],
+        hi: &[u8],
+        reverse: bool,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        match &self.store {
+            Store::Redb { index_table, .. } => visit_table(index_table, lo, hi, reverse, f),
+            Store::Overlay(o) => o.visit(TableSel::Index, lo, hi, reverse, f),
+        }
     }
 
     /// Calls `f` with every raw search-table `(key, value)` pair in
@@ -1454,8 +1509,13 @@ impl<'tx> WriteTx<'tx> {
     /// # Errors
     ///
     /// As [`Self::list_collection`], and any error of `f`.
-    pub(crate) fn visit_collection(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
-        let lower = collection_prefix_lower(collection)?;
+    pub(crate) fn visit_collection(
+        &self,
+        collection: &str,
+        after: Option<&str>,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        let lower = collection_start(collection, after.map(str::as_bytes))?;
         let upper = collection_prefix_upper(collection)?;
         visit_documents(
             self.crypto(),

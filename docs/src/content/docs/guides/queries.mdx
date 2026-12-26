@@ -163,6 +163,22 @@ await db.posts.find({}, { sort: [['authorId', 'asc'], ['createdAt', 'desc']] });
 
 Use the array form when you sort by several fields and one of their names looks like an integer (`"2024"`). JavaScript reorders such keys in an object, so nookdb throws a `NookInvalidArgError` instead of guessing the priority.
 
+### Paging through a collection by id
+
+For an unfiltered walk in id order, use the last id from each nonempty page as the exclusive lower bound for the next one. Use the actual id field name from your schema. As with an id lookup, the storage key must match the document id. Schema writes enforce this automatically. If you also write raw bytes, use the UTF-8 bytes of the id as the key.
+
+```ts
+const first = await db.posts.find({}, { limit: 25 });
+const last = first.at(-1);
+if (last) {
+  const next = await db.posts.find({ id: { $gt: last.id } }, { limit: 25 });
+}
+```
+
+On an unencrypted primary-key scan, NookDB seeks directly past that id even if it has since been deleted. Each call sees its own snapshot. This pattern does not preserve a different sort order. Encrypted keys require restoring id order before filtering.
+
+An `offset` still walks past earlier keys. When the plan already supplies the requested order and matches exactly, the engine can skip those keys before loading documents. A residual filter must be checked before counting a match. Without a suitable index, a limited sort still checks every candidate but keeps only the leading sort keys and ids needed for the page. Large offsets increase that working set.
+
 ### Include
 
 On a collection with [references](/guides/relations/), `find`, `findOne`, `live` and `liveOne` also take `include`, a list of relation names. Each adds the referenced document under the relation name (`null` when there is none), typed from the schema:
@@ -209,7 +225,7 @@ const plan = await db.posts.explain({ authorId, createdAt: { $gte: since } }, { 
 // }
 ```
 
-`kind` is `'id'` for a lookup by id, `'eq'`, `'in'`, `'range'` and `'prefix'` for the index reads in the table above, `'ordered'` when a whole index was walked to serve a sort, and `'scan'` when the query walks the collection in storage order. `examined` counts documents visited by the query. It excludes work to restore key order for encrypted collections and to prepare ordered index entries. The result type is `QueryPlan`. `explain` is available where the database was opened with `open()`; it is not on the [Electron renderer handle](/guides/electron-bridge/#what-a-renderer-cannot-do).
+`kind` is `'id'` for a lookup by id, `'eq'`, `'in'`, `'range'` and `'prefix'` for the index reads in the table above, `'ordered'` when an index supplies the sort order without a narrower range, and `'scan'` when the query walks the collection in storage order. `examined` counts documents visited by the query. It excludes skipped keys, index traversal and the work to restore key order for encrypted collections. The result type is `QueryPlan`. `explain` is available where the database was opened with `open()`; it is not on the [Electron renderer handle](/guides/electron-bridge/#what-a-renderer-cannot-do).
 
 ## Aggregations
 

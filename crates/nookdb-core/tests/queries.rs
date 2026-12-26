@@ -471,6 +471,35 @@ fn pagination_respects_order_and_filter_validation() {
 }
 
 #[test]
+fn deep_pages_skip_payloads_and_seek_after_the_last_id() {
+    let f = Fixture::new();
+    f.seed();
+    let c = f.b();
+    let page = opts(r#"{"limit":2}"#);
+    let after = json!({"id":{"$gt":"5"}});
+    assert_eq!(ids(&c.find_with(&after, &page).unwrap()), ["6", "7"]);
+    assert_eq!(c.explain_with(&after, &page).unwrap().examined, 2);
+    assert_eq!(c.count_with(&after, &none()).unwrap(), 2);
+    let offset = opts(r#"{"offset":5,"limit":2}"#);
+    assert_eq!(ids(&c.find_with(&json!({}), &offset).unwrap()), ["6", "7"]);
+    assert_eq!(c.explain_with(&json!({}), &offset).unwrap().examined, 2);
+    let beyond = json!({"id":{"$gt":"9"}});
+    assert_eq!(c.explain_with(&beyond, &page).unwrap().examined, 0);
+    let bounded = json!({"id":{"$gt":"2","$lt":"6"},"flag":false});
+    assert_eq!(ids(&c.find_with(&bounded, &page).unwrap()), ["3", "5"]);
+    f.db.write(|tx| {
+        let mut row = c.find_one_in_tx(tx, &after, &page)?.unwrap();
+        row["id"] = json!("50");
+        c.insert_in_tx(tx, &row)?;
+        c.delete_in_tx(tx, &json!({"id":"6"}))?;
+        assert_eq!(ids(&c.find_in_tx(tx, &after, &page)?), ["50", "7"]);
+        assert_eq!(c.explain_in_tx(tx, &after, &page)?.examined, 2);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn unsorted_pages_see_prior_writes_in_the_transaction() {
     let f = Fixture::new();
     f.seed();
