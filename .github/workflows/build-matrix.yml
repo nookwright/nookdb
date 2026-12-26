@@ -14,10 +14,15 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
   build:
+    needs: scope
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/build-binding.yml
     with:
       macos-arm-runner: macos-26
       smoke: true
       test: true
-      fail-fast: false
+      scope: ${{ needs.scope.result == 'success' && needs.scope.outputs.bindings || 'full' }}

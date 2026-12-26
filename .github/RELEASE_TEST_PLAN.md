@@ -2,6 +2,14 @@
 
 Run from a clean checkout with Node 24, pinned pnpm, Rust toolchain and the target platform's prerequisites. Use temporary profiles and synthetic data. Record the commit, OS, counts, skipped tests, and failed or unrun gates. A successful retry must be traceable to its original failure. Keep artifacts local. No signing, uploads, tags, publishing or deployments are part of this procedure.
 
+## GitHub Actions coverage
+
+On pull requests and pushes to main, CI and Build Matrix use the union of changed paths. Documentation and metadata on the allowlist skip both suites. Benchmarks and selected JavaScript examples run the JS suite. Package code adds native builds for Linux x64, Windows x64 and both Mac architectures. Rust sources, manifests, shared configuration, unknown paths and unavailable diffs select all Rust, JS and binding checks. Tauri, iOS, dependency and security workflows have their own triggers.
+
+Before publishing, run **Full CI** from Actions on the exact candidate revision, or use `gh workflow run full-ci.yml --ref <candidate-branch>` once the workflow is on main. Verify the run SHA. This workflow stores test and build artifacts in Actions without publishing packages. It bypasses path selection and runs Rust, MSRV, JS, all seven binding builds, native smoke and platform tests, Tauri, the iOS simulator, dependency checks, fuzz smoke tests and CodeQL. Cross-compiled binaries still need runtime checks on matching hardware.
+
+The standard Release workflow requires Full CI on the same commit before publishing and uses its binding artifacts. Keep the manual checks below, including device testing. Post-publication install checks and the separate crates.io recovery workflow are outside Full CI.
+
 ## 1. Mutation safety
 
 1. Seed two distinct documents with indexed fields. Apply each invalid input to update and delete, both directly and in a transaction. Check for an invalid argument, then compare the full rows, counts and index lookups after the transaction. Check rejected writes leave no pending effects and a valid follow-up can commit.

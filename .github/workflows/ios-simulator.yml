@@ -1,8 +1,9 @@
 name: iOS simulator
 on:
+  workflow_call:
   push:
     branches: [main, codex/tauri-mobile]
-    paths:
+    paths: &mobile-paths
       - '.github/workflows/ios-simulator.yml'
       - 'examples/tauri-todo/**'
       - 'crates/nookdb-core/**'
@@ -12,11 +13,17 @@ on:
       - 'packages/react/**'
       - 'packages/tauri/**'
       - 'pnpm-lock.yaml'
+      - 'rust-toolchain.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  pull_request:
+    branches: [main]
+    paths: *mobile-paths
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ios-apple-${{ github.ref }}
+  group: ios-apple-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   simulator:

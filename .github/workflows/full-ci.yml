@@ -1,0 +1,42 @@
+name: Full CI
+
+# Safe to run on a candidate without creating a tag or publishing packages.
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+
+  build:
+    uses: ./.github/workflows/build-binding.yml
+    with:
+      scope: full
+      macos-arm-runner: macos-26
+      smoke: true
+      test: true
+
+  tauri:
+    uses: ./.github/workflows/tauri.yml
+
+  ios:
+    uses: ./.github/workflows/ios-simulator.yml
+
+  dependencies:
+    uses: ./.github/workflows/dependencies.yml
+
+  fuzz:
+    uses: ./.github/workflows/fuzz.yml
+
+  codeql:
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
