@@ -25,6 +25,7 @@ import {
 
 /** The part of a `LiveQuery` the source uses. */
 export interface LiveLike<V> {
+  ready?(): Promise<void>;
   subscribe(next: (value: V) => void, onError?: (err: unknown) => void): () => void;
   dispose(): void;
 }
@@ -318,13 +319,28 @@ export async function createStudioSource(
         settled(c);
         if (!stopped) onError(err);
       };
+      const follow = <T>(query: LiveLike<T>, accept: (value: T) => void): void => {
+        const done = (): void => settled(c);
+        const unsubscribe = query.subscribe((value) => {
+          if (stopped) return;
+          accept(value);
+          done();
+        }, failed);
+        // Closing the handle can dispose a query without a value or error.
+        void query.ready?.().then(done, done);
+        const dispose = (): void => {
+          unsubscribe();
+          query.dispose();
+        };
+        if (stopped) dispose();
+        else stops.push(dispose);
+      };
       const target = coll(c.name);
       const n = await target.count({});
       if (stopped) return;
       if (n > liveDiffLimit) {
         let previous: number | undefined;
-        const lq = target.liveCount({});
-        const unsub = lq.subscribe((count) => {
+        follow(target.liveCount({}), (count) => {
           if (previous !== undefined && count !== previous) {
             onChange({
               seq: ++seq,
@@ -339,17 +355,11 @@ export async function createStudioSource(
             });
           }
           previous = count;
-          settled(c);
-        }, failed);
-        stops.push(() => {
-          unsub();
-          lq.dispose();
         });
         return;
       }
       let known: Map<string, Doc> | undefined;
-      const lq = target.live({});
-      const unsub = lq.subscribe((docs) => {
+      follow(target.live({}), (docs) => {
         const next = new Map<string, Doc>();
         for (const d of docs) next.set(String(d[c.idField]), d);
         if (known !== undefined) {
@@ -385,11 +395,6 @@ export async function createStudioSource(
           }
         }
         known = next;
-        settled(c);
-      }, failed);
-      stops.push(() => {
-        unsub();
-        lq.dispose();
       });
     };
     for (const c of collections) {

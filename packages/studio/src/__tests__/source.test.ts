@@ -317,6 +317,26 @@ describe('createStudioSource over a main-process handle', () => {
     },
   );
 
+  it('releases startup when the database disposes the query before its first value', async () => {
+    const { db } = await seeded();
+    const users = {
+      count: () => Promise.resolve(0),
+      live() {
+        const query = db.users.live({});
+        db.close();
+        return query;
+      },
+    };
+    const source = await createStudioSource(
+      { users },
+      { schema: { users: schema.users }, mode: 'offline', title: 'test' },
+    );
+    cleanup.push(() => source.close());
+    const stop = source.changes(() => {});
+    await stop.ready;
+    stop();
+  });
+
   it('releases a stopped feed without skipping another listener still starting', async () => {
     const { source } = await seeded({ write: true });
     const cancelled: StudioChange[] = [];
