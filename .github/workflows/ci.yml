@@ -1,6 +1,11 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: true
   push:
     branches: [main]
   pull_request:
@@ -14,7 +19,13 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    if: ${{ !inputs.full }}
+    uses: ./.github/workflows/ci-scope.yml
+
   rust:
+    needs: scope
+    if: ${{ !cancelled() && (inputs.full || needs.scope.result != 'success' || needs.scope.outputs.rust != 'false') }}
     name: Rust (fmt + clippy + test)
     runs-on: ubuntu-latest
     steps:
@@ -53,6 +64,8 @@ jobs:
         run: cargo nextest run --workspace --exclude nookdb-napi
 
   msrv:
+    needs: scope
+    if: ${{ !cancelled() && (inputs.full || needs.scope.result != 'success' || needs.scope.outputs.rust != 'false') }}
     name: Rust MSRV (nookdb-core)
     runs-on: ubuntu-latest
     steps:
@@ -80,6 +93,8 @@ jobs:
         run: cargo +1.85 check -p nookdb-core --locked
 
   js:
+    needs: scope
+    if: ${{ !cancelled() && (inputs.full || needs.scope.result != 'success' || needs.scope.outputs.js != 'false') }}
     name: JS (build + test + lint + typecheck)
     runs-on: ubuntu-24.04
     steps:
@@ -91,6 +106,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+
+      - name: Test CI path selection
+        if: inputs.full
+        run: node --test .github/scripts/ci-scope.test.mjs
 
       - name: Install Rust toolchain (needed for napi build)
         run: rustup toolchain install
