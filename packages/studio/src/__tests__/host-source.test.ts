@@ -164,11 +164,21 @@ describe('createStudioSource over the Electron bridge', () => {
     const { source, db } = await bridged();
     expect((await source.info()).changes).toBe('live');
     const seen: StudioChange[] = [];
-    source.changes((c) => seen.push(c));
-    await new Promise((r) => setTimeout(r, 80));
+    const stop = source.changes((c) => seen.push(c));
+    await stop.ready;
     await db.posts.update({ id: 'p01' }, { title: 'Edited in the app' });
     await eventually(() => expect(seen).toHaveLength(1));
     expect(seen[0]).toMatchObject({ collection: 'posts', op: 'update', id: 'p01' });
+  });
+
+  it('reports a Studio write made immediately after subscribing over the bridge', async () => {
+    const { source } = await bridged({ write: true });
+    const seen: StudioChange[] = [];
+    const stop = source.changes((c) => seen.push(c));
+    await source.insert('users', user(4));
+    await eventually(() => expect(seen).toHaveLength(1));
+    expect(seen[0]).toMatchObject({ op: 'insert', collection: 'users', id: 'u04' });
+    stop();
   });
 
   it('streams the change log over the bridge when the host records one', async () => {

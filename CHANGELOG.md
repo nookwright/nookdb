@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Studio now waits for initial live query results before applying edits, so the first change after connecting appears in the change feed.
 - Sandboxed the Todo and Notes Electron examples, restricted navigation and pop-ups, and stopped rendering database connection errors as HTML.
 - Standard Schema now reports the first missing index in sparse arrays, including nested arrays and defaults.
 - Fixed hanging `LiveQuery` reads after iterator return or database close. Concurrent reads now settle in order, and a throwing subscriber no longer blocks other listeners or cleanup.

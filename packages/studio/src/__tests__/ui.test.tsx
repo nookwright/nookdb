@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { open } from 'nookdb';
 import { createStudioSource } from '../source/create-source.js';
+import { httpSource } from '../ui/sources/http.js';
 import { App } from '../ui/app.js';
 import { eventually, post, schema, user } from './fixtures/schema.js';
 
@@ -139,4 +140,39 @@ describe('Studio UI', () => {
     await act(() => key('2'));
     await eventually(() => expect(text(root.querySelector('.verdict'))).toMatch(/full scan/i));
   });
+});
+
+describe('offline Studio event stream', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['open', 'error', 'close'])(
+    'orders the first edit after stream startup (%s)',
+    async (event) => {
+      const stream = new EventTarget();
+      vi.stubGlobal(
+        'EventSource',
+        class {
+          addEventListener = stream.addEventListener.bind(stream);
+          removeEventListener = stream.removeEventListener.bind(stream);
+          close() {}
+        },
+      );
+      const request = vi.fn(() =>
+        Promise.resolve({ json: () => Promise.resolve({ ok: true, value: true }) }),
+      );
+      vi.stubGlobal('fetch', request);
+      const source = httpSource(new URL('http://localhost/test/'));
+      source.changes(() => {});
+      const writing = source.remove('users', 'u01');
+      await source.info();
+      expect(request).toHaveBeenCalledTimes(1);
+      if (event === 'close') source.close();
+      else stream.dispatchEvent(new Event(event));
+      await expect(writing).resolves.toBe(true);
+      expect(request).toHaveBeenCalledTimes(2);
+      source.close();
+    },
+  );
 });
