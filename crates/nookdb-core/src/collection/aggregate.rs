@@ -935,12 +935,13 @@ impl Collection<'_> {
             Access::Index {
                 index: i, ranges, ..
             } if !plan.residual && covers(i) => Some((i.fields.clone(), ranges.clone(), plan.kind)),
-            Access::Scan if !plan.residual => covering_index(self.ir, cols, &spec.group_by, crypto)
-                .map(|i| {
+            Access::Scan(None) if !plan.residual => {
+                covering_index(self.ir, cols, &spec.group_by, crypto).map(|i| {
                     let lo = index_prefix(&self.name, &i.fields);
                     let hi = prefix_successor(&lo).unwrap_or_default();
                     (i.fields.clone(), vec![(lo, hi)], PlanKind::Ordered)
-                }),
+                })
+            }
             Access::Id(_) => None,
             _ => {
                 // Plan again with only the covering indexes: a range over
@@ -1004,7 +1005,7 @@ impl Collection<'_> {
             if lo >= hi {
                 continue;
             }
-            src.visit_index(lo, hi, &mut |key, _| {
+            src.visit_index(lo, hi, false, &mut |key, _| {
                 examined += 1;
                 comps.clear();
                 let mut pos = prefix_len;
@@ -1052,7 +1053,7 @@ impl Collection<'_> {
         let mut slots: Vec<Option<Value>> = vec![None; cols.len()];
         // One document at a time, streamed from storage: nothing but the
         // current document's JSON is held besides the accumulators.
-        self.for_each_candidate(src, &plan.access, &mut |json| {
+        self.for_each_candidate(src, &plan.access, &mut |_, json| {
             examined += 1;
             if plan.residual {
                 let mut doc = Value::Object(project(&json, &fields)?);

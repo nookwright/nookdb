@@ -88,6 +88,8 @@ for (const example of ['todo', 'notes'] as const) {
 
   test(example + ' shows a safe alert when the bridge fails to connect', async () => {
     await withExample(example, async ([page]) => {
+      // Wait for the initial navigation to finish before testing a reload.
+      await expect(page.getByRole('main')).toBeVisible();
       await page.addInitScript(() => {
         const post = window.postMessage.bind(window);
         window.postMessage = new Proxy(post, {

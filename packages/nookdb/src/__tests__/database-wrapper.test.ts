@@ -60,3 +60,13 @@ describe('Database (wrapper-level error mapping)', () => {
     expect(() => db.close()).toThrow(NookClosedError);
   });
 });
+
+it('paginates a complete collection from a legacy native binding', async () => {
+  const rows = ['a', 'b', 'c'].map((id) => ({ key: Buffer.from(id), value: Buffer.from('v') }));
+  const db = new Database({ listCollection: () => Promise.resolve(rows) } as never);
+  expect(await db.listCollection('c', { limit: 1 })).toEqual(rows.slice(0, 1));
+  expect(await db.listCollection('c', { after: Buffer.from('b'), limit: 5 })).toEqual(
+    rows.slice(2),
+  );
+  expect(await db.listCollection('c')).toEqual(rows);
+});

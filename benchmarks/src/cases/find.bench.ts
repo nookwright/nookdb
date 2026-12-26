@@ -44,6 +44,7 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
   const targetId = `u${Math.floor(seed / 2)}`;
   const sqliteByPk = sqlite.prepare('SELECT * FROM users WHERE id = ?');
   const sqliteByRole = sqlite.prepare('SELECT * FROM users WHERE role = ?');
+  const sqliteFirst = sqlite.prepare('SELECT * FROM users ORDER BY id LIMIT 1');
   const sqliteScan = sqlite.prepare('SELECT * FROM users');
 
   const bench = createBench(1500);
@@ -59,6 +60,12 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
     })
     .add('better-sqlite3 · by indexed role', () => {
       sqliteByRole.all('admin');
+    })
+    .add('nookdb · first row', async () => {
+      await nook.users.find({}, { limit: 1 });
+    })
+    .add('better-sqlite3 · first row', () => {
+      sqliteFirst.get();
     })
     .add('nookdb · full scan', async () => {
       await nook.users.find();

@@ -349,15 +349,27 @@ impl JsDatabase {
             .map_err(map_nook_error)
     }
 
-    /// Returns every `(key, value)` pair in `collection`, in key order.
+    /// Returns entries in key order, optionally restricted to one page.
     #[napi(js_name = "listCollection")]
-    pub async fn list_collection(&self, collection: String) -> napi::Result<Vec<DbEntry>> {
+    pub async fn list_collection(
+        &self,
+        collection: String,
+        limit: Option<u32>,
+        after: Option<Buffer>,
+    ) -> napi::Result<Vec<DbEntry>> {
         let db = self.get_db()?;
-        let entries =
-            tokio::task::spawn_blocking(move || db.read(|tx| tx.list_collection(&collection)))
-                .await
-                .map_err(map_join_error)?
-                .map_err(map_nook_error)?;
+        let after = after.map(Vec::<u8>::from);
+        let entries = tokio::task::spawn_blocking(move || {
+            db.read(|tx| {
+                limit.map_or_else(
+                    || tx.list_collection(&collection),
+                    |n| tx.list_collection_page(&collection, after.as_deref(), n as usize),
+                )
+            })
+        })
+        .await
+        .map_err(map_join_error)?
+        .map_err(map_nook_error)?;
         Ok(entries
             .into_iter()
             .map(|(k, v)| DbEntry {
@@ -982,26 +994,12 @@ impl JsDatabase {
     /// Returns every distinct collection name observed in the `entries`
     /// table by scanning composite-key prefixes (`{name}\0{user_key}`).
     /// Reserved internal collections (the migration ledger) are omitted.
-    /// Used by the CLI `inspect` command. Cheap on small DBs; O(N)
-    /// on large DBs.
+    /// Used by the CLI `inspect` command and the MCP server.
     #[napi(js_name = "listCollectionNames")]
     pub async fn list_collection_names(&self) -> napi::Result<Vec<String>> {
         let db = self.get_db()?;
         let names = tokio::task::spawn_blocking(move || {
-            db.read(|tx| {
-                let entries = tx.list_entries_raw()?;
-                let mut seen = std::collections::BTreeSet::new();
-                for (k, _v) in entries {
-                    if let Some(pos) = k.iter().position(|b| *b == 0) {
-                        if let Ok(name) = std::str::from_utf8(&k[..pos]) {
-                            if !is_reserved_collection(name) {
-                                seen.insert(name.to_string());
-                            }
-                        }
-                    }
-                }
-                Ok::<_, nookdb_core::NookError>(seen.into_iter().collect::<Vec<_>>())
-            })
+            db.read(nookdb_core::ReadTx::list_collection_names)
         })
         .await
         .map_err(map_join_error)?

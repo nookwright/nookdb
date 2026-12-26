@@ -82,6 +82,51 @@ describe('Database (bytes API end-to-end)', () => {
     }
   });
 
+  it.each([false, true])(
+    'pages byte keys without splitting prefixes (encrypted: %s)',
+    async (encrypted) => {
+      const db = await open(
+        ':memory:',
+        encrypted ? { encryption: { key: Buffer.alloc(32, 7) } } : {},
+      );
+      try {
+        const keys = [[], [0], [0, 0], [0, 255], [255], [255, 0]].map((k) => Buffer.from(k));
+        for (const k of keys.slice().reverse()) await db.put('a', k, Buffer.from('value'));
+        for (const name of ['aa', 'a\x01', 'ç']) await db.put(name, keys[1]!, keys[1]!);
+        expect(await db.listCollectionNames()).toEqual(['a', 'a\x01', 'aa', 'ç']);
+        expect(await db.listCollection('a', { limit: 0 })).toEqual([]);
+        const all = await db.listCollection('a');
+        expect(all.map((entry) => entry.key)).toEqual(keys);
+        expect(await db.listCollection('a', { limit: 2 })).toEqual(all.slice(0, 2));
+        for (const [i, after] of keys.entries()) {
+          expect(await db.listCollection('a', { after, limit: 2 })).toEqual(
+            all.slice(i + 1, i + 3),
+          );
+        }
+        expect(await db.listCollection('a', { after: Buffer.from([1]), limit: 2 })).toEqual(
+          all.slice(4),
+        );
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it('validates page options before the native boundary', async () => {
+    const db = await open(':memory:');
+    try {
+      for (const limit of [-1, 0.5, NaN, 2 ** 32]) {
+        await expect(db.listCollection('a', { limit })).rejects.toThrow(NookInvalidArgError);
+      }
+      await expect(db.listCollection('a', { limit: 1, after: 'a' as never })).rejects.toThrow(
+        NookInvalidArgError,
+      );
+      await expect(db.listCollection('', { limit: 0 })).rejects.toThrow(NookInvalidArgError);
+    } finally {
+      db.close();
+    }
+  });
+
   it('listCollection returns [] for an unknown collection', async () => {
     const db = await open(':memory:');
     try {

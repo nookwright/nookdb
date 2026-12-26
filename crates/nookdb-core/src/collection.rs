@@ -9,7 +9,8 @@ use crate::database::Database;
 use crate::error::NookError;
 use crate::filter::{matches, validate_filter};
 use crate::index::engine::{
-    component_len, delete_doc_entry, open_entry_id, put_doc_entry, tuple_exists_writing, TAG_NULL,
+    component_len, delete_doc_entry, open_entry_id, prefix_successor, put_doc_entry,
+    tuple_exists_writing, TAG_NULL,
 };
 use crate::planner::{self, Access, PlanKind};
 use crate::query::{QueryOptions, SortDir};
@@ -45,12 +46,28 @@ trait DocSource {
     fn index_count(&self, lo: &[u8], hi: &[u8]) -> Result<usize, NookError>;
     fn count_docs(&self, collection: &str) -> Result<usize, NookError>;
 
+    /// Skip exactly matching rows before decoding their values.
+    fn visit_page(&self, collection: &str, mut skip: usize, f: Visit<'_>) -> Result<(), NookError> {
+        self.visit_docs(collection, None, &mut |id, value| {
+            if skip == 0 {
+                return f(id, value);
+            }
+            skip -= 1;
+            Ok(true)
+        })
+    }
+
     /// Calls `f` with every document of `collection` as `(id, stored
     /// bytes)`, in id order, until it returns `Ok(false)`. Like
     /// [`Self::list_docs`] without holding every document at once.
-    fn visit_docs(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
+    fn visit_docs(
+        &self,
+        collection: &str,
+        after: Option<&str>,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
         for (id, v) in self.list_docs(collection)? {
-            if !f(&id, &v)? {
+            if after.is_none_or(|cursor| id.as_slice() > cursor.as_bytes()) && !f(&id, &v)? {
                 break;
             }
         }
@@ -60,8 +77,18 @@ trait DocSource {
     /// Calls `f` with every index entry in `[lo, hi)` as `(key, document
     /// id)`, in key order, until it returns `Ok(false)`: the entries of
     /// [`Self::index_entries`] without collecting them first.
-    fn visit_index(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
-        for (k, id) in self.index_entries(lo, hi)? {
+    fn visit_index(
+        &self,
+        lo: &[u8],
+        hi: &[u8],
+        reverse: bool,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        let mut entries = self.index_entries(lo, hi)?;
+        if reverse {
+            entries.reverse();
+        }
+        for (k, id) in entries {
             if !f(&k, &id)? {
                 break;
             }
@@ -89,7 +116,120 @@ fn visit_opened_index(
 
 /// A visitor over documents' JSON text, borrowed from storage when
 /// possible; returns `Ok(false)` to stop.
-type JsonVisit<'f> = &'f mut dyn FnMut(Cow<'_, [u8]>) -> Result<bool, NookError>;
+type JsonVisit<'f> = &'f mut dyn FnMut(&[u8], Cow<'_, [u8]>) -> Result<bool, NookError>;
+
+/// Prefix through the final sort component, excluding the id suffix.
+fn group_prefix(key: &[u8], offset: usize) -> Result<&[u8], NookError> {
+    let len = key
+        .get(offset..)
+        .and_then(component_len)
+        .ok_or_else(|| NookError::Corruption {
+            msg: "malformed secondary index key".to_string(),
+        })?;
+    Ok(&key[..offset + len])
+}
+
+/// Unencrypted entries already have ascending id order. Encrypted ids
+/// must be ordered within each group of equal sort values.
+fn visit_ascending<S: DocSource + ?Sized>(
+    src: &S,
+    lo: &[u8],
+    hi: &[u8],
+    offset: Option<usize>,
+    f: &mut impl FnMut(&[u8]) -> Result<bool, NookError>,
+) -> Result<bool, NookError> {
+    let mut more = true;
+    if let Some(offset) = offset.filter(|_| src.crypto().is_some()) {
+        let mut prefix = Vec::new();
+        let mut group = Vec::new();
+        let mut flush = |ids: &mut Vec<Vec<u8>>| -> Result<bool, NookError> {
+            ids.sort_unstable();
+            for id in ids.drain(..) {
+                if !f(&id)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        src.visit_index(lo, hi, false, &mut |key, id| {
+            let next = group_prefix(key, offset)?;
+            if prefix != next {
+                more = flush(&mut group)?;
+                if !more {
+                    return Ok(false);
+                }
+                prefix.clear();
+                prefix.extend_from_slice(next);
+            }
+            group.push(id.to_vec());
+            Ok(true)
+        })?;
+        return Ok(more && flush(&mut group)?);
+    }
+    src.visit_index(lo, hi, false, &mut |_, id| {
+        more = f(id)?;
+        Ok(more)
+    })?;
+    Ok(more)
+}
+
+/// Walk values backwards. A singleton can be emitted directly once we
+/// see the next group. On a tie, seek forward within that group once
+/// to keep ascending id order without buffering an arbitrarily large run.
+fn visit_descending<S: DocSource + ?Sized>(
+    src: &S,
+    ranges: &[(Vec<u8>, Vec<u8>)],
+    offset: usize,
+    f: &mut impl FnMut(&[u8]) -> Result<bool, NookError>,
+) -> Result<(), NookError> {
+    let mut nulls = None;
+    let mut visit_group = |prefix: &[u8], pending: Option<&[u8]>| {
+        if let Some(id) = pending {
+            return f(id);
+        }
+        let hi = prefix_successor(prefix).ok_or_else(|| NookError::Corruption {
+            msg: "malformed secondary index prefix".into(),
+        })?;
+        visit_ascending(src, prefix, &hi, Some(offset), f)
+    };
+    for (lo, hi) in ranges.iter().rev() {
+        let mut prefix = Vec::new();
+        let mut first = Vec::new();
+        let mut pending = false;
+        let mut more = true;
+        src.visit_index(lo, hi, true, &mut |key, id| {
+            let next = group_prefix(key, offset)?;
+            if next[offset] == TAG_NULL {
+                nulls.get_or_insert_with(|| next.to_vec());
+                return Ok(true);
+            }
+            if next == prefix {
+                if pending {
+                    pending = false;
+                    more = visit_group(&prefix, None)?;
+                }
+            } else {
+                if pending && !visit_group(&prefix, Some(&first))? {
+                    more = false;
+                    return Ok(false);
+                }
+                prefix.clear();
+                prefix.extend_from_slice(next);
+                first.clear();
+                first.extend_from_slice(id);
+                pending = true;
+            }
+            Ok(more)
+        })?;
+        if !more || (pending && !visit_group(&prefix, Some(&first))?) {
+            return Ok(());
+        }
+    }
+    if let Some(prefix) = nulls {
+        visit_group(&prefix, None)?;
+    }
+    Ok(())
+}
 
 /// Opens the ids stored as the values of index `entries`.
 fn open_index_entries(
@@ -140,11 +280,29 @@ impl DocSource for ReadTx {
     fn count_docs(&self, collection: &str) -> Result<usize, NookError> {
         self.count_collection(collection)
     }
-    fn visit_docs(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
-        self.visit_collection(collection, f)
+    fn visit_page(&self, collection: &str, skip: usize, f: Visit<'_>) -> Result<(), NookError> {
+        self.visit_collection_page(collection, skip, f)
     }
-    fn visit_index(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
-        visit_opened_index(Self::crypto(self), |g| self.index_visit(lo, hi, g), f)
+    fn visit_docs(
+        &self,
+        collection: &str,
+        after: Option<&str>,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        self.visit_collection(collection, after, f)
+    }
+    fn visit_index(
+        &self,
+        lo: &[u8],
+        hi: &[u8],
+        reverse: bool,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        visit_opened_index(
+            Self::crypto(self),
+            |g| self.index_visit(lo, hi, reverse, g),
+            f,
+        )
     }
 }
 
@@ -180,11 +338,26 @@ impl DocSource for WriteTx<'_> {
     fn count_docs(&self, collection: &str) -> Result<usize, NookError> {
         self.count_collection(collection)
     }
-    fn visit_docs(&self, collection: &str, f: Visit<'_>) -> Result<(), NookError> {
-        self.visit_collection(collection, f)
+    fn visit_docs(
+        &self,
+        collection: &str,
+        after: Option<&str>,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        self.visit_collection(collection, after, f)
     }
-    fn visit_index(&self, lo: &[u8], hi: &[u8], f: Visit<'_>) -> Result<(), NookError> {
-        visit_opened_index(Self::crypto(self), |g| self.index_visit(lo, hi, g), f)
+    fn visit_index(
+        &self,
+        lo: &[u8],
+        hi: &[u8],
+        reverse: bool,
+        f: Visit<'_>,
+    ) -> Result<(), NookError> {
+        visit_opened_index(
+            Self::crypto(self),
+            |g| self.index_visit(lo, hi, reverse, g),
+            f,
+        )
     }
 }
 
@@ -383,126 +556,82 @@ impl<'a> Collection<'a> {
         parse_json(&self.stored_json(bytes)?)
     }
 
-    /// Reads the JSON text of the candidates of an unordered plan. Unless
-    /// the plan has no residual filter, callers re-check every candidate
-    /// with `matches`.
-    fn candidates<S: DocSource + ?Sized>(
-        &self,
-        src: &S,
-        access: &Access<'_>,
-    ) -> Result<Vec<Vec<u8>>, NookError> {
-        let mut out = Vec::new();
-        self.for_each_candidate(src, access, &mut |json| {
-            out.push(json.into_owned());
-            Ok(true)
-        })?;
-        Ok(out)
-    }
-
-    /// Calls `f` with the JSON text of each candidate of an unordered plan,
-    /// in the order [`Self::candidates`] returns them, until it returns
-    /// `Ok(false)`. Documents are handed over one at a time, borrowed from
-    /// storage when the codec allows it, so nothing but the current
-    /// document is held.
+    /// Visits candidate JSON in plan order until `f` returns `Ok(false)`.
+    /// Borrow from storage when the codec permits, so skipped documents
+    /// do not need an owned copy.
     fn for_each_candidate<S: DocSource + ?Sized>(
         &self,
         src: &S,
         access: &Access<'_>,
         f: JsonVisit<'_>,
     ) -> Result<(), NookError> {
+        self.for_each_candidate_skipping(src, access, 0, f)
+    }
+
+    /// When no filter remains to evaluate, offset counts keys. Do not
+    /// retrieve or decode the corresponding documents just to discard them.
+    fn for_each_candidate_skipping<S: DocSource + ?Sized>(
+        &self,
+        src: &S,
+        access: &Access<'_>,
+        mut skip: usize,
+        f: JsonVisit<'_>,
+    ) -> Result<(), NookError> {
         match access {
             Access::Id(id) => {
                 if let Some(bytes) = src.get_doc(&self.name, id.as_bytes())? {
-                    f(Cow::Owned(self.owned_json(bytes)?))?;
+                    f(id.as_bytes(), Cow::Owned(self.owned_json(bytes)?))?;
                 }
                 Ok(())
             }
-            Access::Index { ranges, .. } if src.crypto().is_some() => {
-                let mut ids = Vec::new();
-                for (lo, hi) in ranges {
-                    ids.extend(src.index_values(lo, hi)?);
-                }
-                // Entries end with id tokens, not ids: return id order,
-                // like a scan, instead of an order that depends on the key.
-                ids.sort();
-                for id in ids {
-                    if let Some(bytes) = src.get_doc(&self.name, &id)? {
-                        if !f(Cow::Owned(self.owned_json(bytes)?))? {
+            Access::Index { ranges, order, .. } => {
+                let mut visit = |id: &[u8]| {
+                    if skip != 0 {
+                        skip -= 1;
+                        return Ok(true);
+                    }
+                    match src.get_doc(&self.name, id)? {
+                        Some(bytes) => f(id, Cow::Owned(self.owned_json(bytes)?)),
+                        None => Ok(true),
+                    }
+                };
+                if src.crypto().is_some() && order.is_none() {
+                    // Encrypted entries end with id tokens. Restore id order
+                    // so results do not depend on the encryption key.
+                    let mut ids = Vec::new();
+                    for (lo, hi) in ranges {
+                        ids.extend(src.index_values(lo, hi)?);
+                    }
+                    ids.sort();
+                    for id in ids {
+                        if !visit(&id)? {
+                            break;
+                        }
+                    }
+                } else if let Some((SortDir::Desc, offset)) = order {
+                    visit_descending(src, ranges, *offset, &mut visit)?;
+                } else {
+                    for (lo, hi) in ranges {
+                        if !visit_ascending(
+                            src,
+                            lo,
+                            hi,
+                            order.map(|(_, offset)| offset),
+                            &mut visit,
+                        )? {
                             break;
                         }
                     }
                 }
                 Ok(())
             }
-            Access::Index { ranges, .. } => {
-                let mut go = true;
-                for (lo, hi) in ranges {
-                    if !go {
-                        break;
-                    }
-                    src.visit_index(lo, hi, &mut |_, id| {
-                        if let Some(bytes) = src.get_doc(&self.name, id)? {
-                            go = f(Cow::Owned(self.owned_json(bytes)?))?;
-                        }
-                        Ok(go)
-                    })?;
-                }
-                Ok(())
-            }
-            Access::Scan => src.visit_docs(&self.name, &mut |_, v| f(self.stored_json_ref(v)?)),
+            Access::Scan(None) if skip != 0 => src.visit_page(&self.name, skip, &mut |id, v| {
+                f(id, self.stored_json_ref(v)?)
+            }),
+            Access::Scan(after) => src.visit_docs(&self.name, *after, &mut |id, v| {
+                f(id, self.stored_json_ref(v)?)
+            }),
         }
-    }
-
-    /// Doc ids of the index entries in `ranges`, in sort order: ascending
-    /// key order for `Asc`. For `Desc` the groups of equal sort values are
-    /// reversed, but ids stay ascending inside a group and null/missing
-    /// values stay last, matching [`QueryOptions::apply`].
-    fn ordered_ids<S: DocSource + ?Sized>(
-        src: &S,
-        ranges: &[(Vec<u8>, Vec<u8>)],
-        dir: SortDir,
-        offset: usize,
-    ) -> Result<Vec<Vec<u8>>, NookError> {
-        let mut entries = Vec::new();
-        for (lo, hi) in ranges {
-            entries.extend(src.index_entries(lo, hi)?);
-        }
-        // On an encrypted database entries with equal values are ordered by
-        // token, not id: group them and order each group by id below.
-        let encrypted = src.crypto().is_some();
-        if dir == SortDir::Asc && !encrypted {
-            return Ok(entries.into_iter().map(|(_, id)| id).collect());
-        }
-        let corrupt = || NookError::Corruption {
-            msg: "malformed secondary index key".to_string(),
-        };
-        // (component bytes, ids) per run of equal sort values.
-        let mut groups: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
-        for (key, id) in entries {
-            let rest = key.get(offset..).ok_or_else(corrupt)?;
-            let comp = &rest[..component_len(rest).ok_or_else(corrupt)?];
-            match groups.last_mut() {
-                Some((c, ids)) if c.as_slice() == comp => ids.push(id),
-                _ => groups.push((comp.to_vec(), vec![id])),
-            }
-        }
-        if encrypted {
-            for (_, ids) in &mut groups {
-                ids.sort();
-            }
-            if dir == SortDir::Asc {
-                return Ok(groups.into_iter().flat_map(|(_, ids)| ids).collect());
-            }
-        }
-        let (nulls, values): (Vec<_>, Vec<_>) = groups
-            .into_iter()
-            .partition(|(c, _)| c.first() == Some(&TAG_NULL));
-        Ok(values
-            .into_iter()
-            .rev()
-            .chain(nulls)
-            .flat_map(|(_, ids)| ids)
-            .collect())
     }
 
     /// Plans and runs a read: the documents `find_with` returns and how the
@@ -522,68 +651,78 @@ impl<'a> Collection<'a> {
         opts.validate_sort_fields(field_ty)?;
         let plan = planner::plan(&self.name, self.ir, filter, opts, src.crypto());
         let mut examined = 0;
-        let docs = match &plan.access {
-            Access::Index {
-                ranges,
-                order: Some((dir, offset)),
-                ..
-            } => {
-                let mut out = Vec::new();
-                if opts.limit != Some(0) {
-                    let mut skipped = 0;
-                    for id in Self::ordered_ids(src, ranges, *dir, *offset)? {
-                        let Some(bytes) = src.get_doc(&self.name, &id)? else {
-                            continue;
-                        };
-                        let json = self.stored_json(&bytes)?;
-                        examined += 1;
-                        let doc = if plan.residual {
-                            let doc = parse_json(&json)?;
-                            if !matches(&doc, filter) {
-                                continue;
-                            }
-                            Some(doc)
-                        } else {
-                            None
-                        };
-                        if skipped < opts.offset {
-                            skipped += 1;
-                            continue;
-                        }
-                        out.push(Hit { json, doc });
-                        if opts.limit.is_some_and(|l| out.len() >= l) {
-                            break;
-                        }
+        let docs = if opts.limit == Some(0) {
+            Vec::new()
+        } else if opts.has_sort() && !plan.sorted_by_index() {
+            let mut page = opts
+                .limit
+                .map(|limit| crate::query::SortedPage::new(opts, &self.ir.id_field, limit));
+            let mut matched = Vec::new();
+            self.for_each_candidate(src, &plan.access, &mut |key, json| {
+                examined += 1;
+                let doc = parse_json(&json)?;
+                if !plan.residual || matches(&doc, filter) {
+                    if let Some(page) = &mut page {
+                        page.push(key, doc);
+                    } else {
+                        matched.push((doc, json.into_owned()));
                     }
                 }
-                out
+                Ok(true)
+            })?;
+            if let Some(page) = page {
+                // Re-read only the winners, using the same snapshot or transaction.
+                let mut hits = Vec::new();
+                for key in page.finish() {
+                    let bytes =
+                        src.get_doc(&self.name, &key)?
+                            .ok_or_else(|| NookError::Corruption {
+                                msg: "missing document in sorted page".into(),
+                            })?;
+                    hits.push(Hit {
+                        json: self.owned_json(bytes)?,
+                        doc: None,
+                    });
+                }
+                hits
+            } else {
+                opts.apply_by(matched, |(doc, _)| doc, &self.ir.id_field, field_ty)?
+                    .into_iter()
+                    .map(|(doc, json)| Hit {
+                        json,
+                        doc: Some(doc),
+                    })
+                    .collect()
             }
-            access => {
-                let candidates = self.candidates(src, access)?;
-                examined = candidates.len();
-                if plan.residual || opts.has_sort() {
-                    let mut matched = Vec::with_capacity(candidates.len());
-                    for json in candidates {
-                        let doc = parse_json(&json)?;
-                        if !plan.residual || matches(&doc, filter) {
-                            matched.push((doc, json));
-                        }
+        } else {
+            let mut out = Vec::new();
+            // An exact plan can skip keys before fetching or decoding documents.
+            // With a residual predicate the offset counts only matching rows.
+            let early = !plan.residual && !matches!(plan.access, Access::Id(_));
+            let mut skip = if early { 0 } else { opts.offset };
+            let key_skip = if early { opts.offset } else { 0 };
+            self.for_each_candidate_skipping(src, &plan.access, key_skip, &mut |_, json| {
+                examined += 1;
+                let doc = if plan.residual {
+                    let doc = parse_json(&json)?;
+                    if !matches(&doc, filter) {
+                        return Ok(true);
                     }
-                    opts.apply_by(matched, |(doc, _)| doc, &self.ir.id_field, field_ty)?
-                        .into_iter()
-                        .map(|(doc, json)| Hit {
-                            json,
-                            doc: Some(doc),
-                        })
-                        .collect()
+                    Some(doc)
                 } else {
-                    let all = candidates
-                        .into_iter()
-                        .map(|json| Hit { json, doc: None })
-                        .collect();
-                    opts.paginate(all)
+                    None
+                };
+                if skip > 0 {
+                    skip -= 1;
+                    return Ok(true);
                 }
-            }
+                out.push(Hit {
+                    json: json.into_owned(),
+                    doc,
+                });
+                Ok(opts.limit.is_none_or(|limit| out.len() < limit))
+            })?;
+            out
         };
         let explain = Explain {
             index: plan.index().map(|i| i.fields.clone()),
@@ -682,7 +821,7 @@ impl<'a> Collection<'a> {
         );
         let total = if plan.residual {
             let mut n = 0;
-            self.for_each_candidate(src, &plan.access, &mut |json| {
+            self.for_each_candidate(src, &plan.access, &mut |_, json| {
                 if matches(&parse_json(&json)?, filter) {
                     n += 1;
                 }
@@ -699,7 +838,7 @@ impl<'a> Collection<'a> {
                     }
                     n
                 }
-                Access::Scan => src.count_docs(&self.name)?,
+                Access::Scan(_) => src.count_docs(&self.name)?,
             }
         };
         let after_offset = total.saturating_sub(opts.offset);

@@ -69,7 +69,7 @@ export interface NativeDatabase {
   put(collection: string, key: Buffer, value: Buffer): Promise<void>;
   get(collection: string, key: Buffer): Promise<Buffer | null>;
   delete(collection: string, key: Buffer): Promise<boolean>;
-  listCollection(collection: string): Promise<{ key: Buffer; value: Buffer }[]>;
+  listCollection(collection: string, limit?: number, after?: Buffer): Promise<DbEntry[]>;
   backup(destPath: string): Promise<{ entryCount: number; bytesWritten: number }>;
   restore(
     srcPath: string,
@@ -134,9 +134,31 @@ export class Database {
     }
   }
 
-  async listCollection(collection: string): Promise<DbEntry[]> {
+  /** Each call reads a new snapshot. Pass the last key as an exclusive cursor. */
+  async listCollection(
+    collection: string,
+    page?: { limit: number; after?: Buffer },
+  ): Promise<DbEntry[]> {
+    if (page !== undefined) {
+      if (!Number.isInteger(page?.limit) || page.limit < 0 || page.limit > 0xffff_ffff) {
+        throw new NookInvalidArgError(
+          'listCollection: limit must be a non-negative 32-bit integer',
+        );
+      }
+      if (page.after !== undefined && !Buffer.isBuffer(page.after)) {
+        throw new NookInvalidArgError('listCollection: after must be a Buffer');
+      }
+    }
     try {
-      return await this.inner.listCollection(collection);
+      if (page === undefined) return await this.inner.listCollection(collection);
+      const { limit, after } = page;
+      const rows = await this.inner.listCollection(collection, limit, after);
+      // Older bindings ignore both extra arguments and return the full list.
+      if (after && rows.length && rows[0]!.key.compare(after) <= 0) {
+        const start = rows.findIndex(({ key }) => key.compare(after) > 0);
+        return start < 0 ? [] : rows.slice(start, start + limit);
+      }
+      return rows.length > limit ? rows.slice(0, limit) : rows;
     } catch (err) {
       throw mapNativeError(err);
     }

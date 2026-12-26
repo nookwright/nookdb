@@ -130,7 +130,10 @@ class Database {
   put(collection: string, key: Buffer, value: Buffer): Promise<void>;
   get(collection: string, key: Buffer): Promise<Buffer | null>;
   delete(collection: string, key: Buffer): Promise<boolean>;
-  listCollection(collection: string): Promise<{ key: Buffer; value: Buffer }[]>;
+  listCollection(
+    collection: string,
+    page?: { limit: number; after?: Buffer },
+  ): Promise<{ key: Buffer; value: Buffer }[]>;
   listCollectionNames(): Promise<string[]>;
   backup(destPath: string): Promise<BackupStats>;
   restore(srcPath: string, opts?: RestoreOptions): Promise<RestoreStats>;
@@ -142,6 +145,8 @@ class Database {
   close(): void;
 }
 ```
+
+Without a page, `listCollection` returns every entry in byte-key order. To continue after a page, pass its last key as `after` and a `limit` from 0 to 4,294,967,295. The cursor is exclusive. Each call reads a new snapshot, so concurrent writes can affect later pages. Encrypted collections restore key order before applying the page.
 
 ## `SchemaDatabase<TSchema>` (typed handle)
 
