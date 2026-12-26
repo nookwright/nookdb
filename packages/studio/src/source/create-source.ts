@@ -291,14 +291,33 @@ export async function createStudioSource(
   };
 
   // ── Change stream: from live queries ─────────────────────────────────────
-  const liveChanges = (
-    onChange: (c: StudioChange) => void,
-    onError: (err: unknown) => void,
-  ): (() => void) => {
+  // A delete can cascade into other collections. Establish every live
+  // baseline before a Studio write can become part of the initial state.
+  const pendingFeeds = new Set<Promise<void>>();
+
+  const liveChanges = (onChange: (c: StudioChange) => void, onError: (err: unknown) => void) => {
     let seq = 0;
     let stopped = false;
     const stops: (() => void)[] = [];
+    const pending = new Set(collections);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    if (pending.size === 0) release();
+    else pendingFeeds.add(ready);
+    const settled = (c: CollectionInfo): void => {
+      if (pending.delete(c) && pending.size === 0) {
+        pendingFeeds.delete(ready);
+        release();
+      }
+    };
+
     const watchOne = async (c: CollectionInfo): Promise<void> => {
+      const failed = (err: unknown): void => {
+        settled(c);
+        if (!stopped) onError(err);
+      };
       const target = coll(c.name);
       const n = await target.count({});
       if (stopped) return;
@@ -320,7 +339,8 @@ export async function createStudioSource(
             });
           }
           previous = count;
-        }, onError);
+          settled(c);
+        }, failed);
         stops.push(() => {
           unsub();
           lq.dispose();
@@ -365,7 +385,8 @@ export async function createStudioSource(
           }
         }
         known = next;
-      }, onError);
+        settled(c);
+      }, failed);
       stops.push(() => {
         unsub();
         lq.dispose();
@@ -373,13 +394,17 @@ export async function createStudioSource(
     };
     for (const c of collections) {
       watchOne(c).catch((err: unknown) => {
+        settled(c);
         if (!stopped) onError(err);
       });
     }
-    return () => {
+    const stop = track(() => {
       stopped = true;
+      pendingFeeds.delete(ready);
+      release();
       for (const s of stops.splice(0)) s();
-    };
+    });
+    return Object.assign(stop, { ready });
   };
 
   return {
@@ -456,6 +481,7 @@ export async function createStudioSource(
     async insert(name: string, doc: Doc): Promise<Doc> {
       requireWrite();
       if (!isRecord(doc)) throw new NookInvalidArgError('a document must be an object');
+      if (pendingFeeds.size) await Promise.all(pendingFeeds);
       const [id] = await coll(name).insertMany([doc]);
       const stored = id === undefined ? null : await getDoc(name, id);
       return stored ?? doc;
@@ -468,6 +494,7 @@ export async function createStudioSource(
       if (doc[idField] !== undefined && doc[idField] !== id) {
         throw new NookInvalidArgError(`the id field '${idField}' cannot be changed`);
       }
+      if (pendingFeeds.size) await Promise.all(pendingFeeds);
       const current = await getDoc(name, id);
       if (current === null) {
         throw new NookInvalidArgError(
@@ -493,6 +520,7 @@ export async function createStudioSource(
 
     async remove(name: string, id: string): Promise<boolean> {
       requireWrite();
+      if (pendingFeeds.size) await Promise.all(pendingFeeds);
       const deleted = await coll(name).delete({ [infoOf(name).idField]: id });
       return deleted > 0;
     },
@@ -554,9 +582,9 @@ export async function createStudioSource(
       });
     },
 
-    changes(onChange: (c: StudioChange) => void, onError?: (err: unknown) => void): () => void {
+    changes(onChange: (c: StudioChange) => void, onError?: (err: unknown) => void) {
       const fail = onError ?? (() => undefined);
-      return track(feed === 'log' ? logChanges(onChange, fail) : liveChanges(onChange, fail));
+      return feed === 'log' ? track(logChanges(onChange, fail)) : liveChanges(onChange, fail);
     },
 
     close(): void {
