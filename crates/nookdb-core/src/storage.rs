@@ -209,6 +209,80 @@ impl ReadTx {
         open_collection(self.crypto(), collection, raw)
     }
 
+    /// Reads at most `limit` entries in key order, strictly after `after`.
+    /// Encrypted collections must first recover the original key order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::list_collection`].
+    pub fn list_collection_page(
+        &self,
+        collection: &str,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Vec<Entry>, NookError> {
+        let mut lower = collection_prefix_lower(collection)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        if self.crypto().is_some() {
+            return Ok(self
+                .list_collection(collection)?
+                .into_iter()
+                .filter(|(key, _)| after.is_none_or(|cursor| key.as_slice() > cursor))
+                .take(limit)
+                .collect());
+        }
+        if let Some(cursor) = after {
+            // Appending zero gives the smallest byte string greater than cursor.
+            lower.extend_from_slice(cursor);
+            lower.push(0);
+        }
+        let upper = collection_prefix_upper(collection)?;
+        let mut entries = Vec::new();
+        visit_documents(
+            None,
+            collection,
+            |f| self.raw_visit(TableSel::Entries, &lower, &upper, f),
+            &mut |id, value| {
+                entries.push((id.to_vec(), value.to_vec()));
+                Ok(entries.len() < limit)
+            },
+        )?;
+        Ok(entries)
+    }
+
+    /// Lists nonempty user collections without copying document values.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error if a range seek fails.
+    pub fn list_collection_names(&self) -> Result<Vec<String>, NookError> {
+        let Some(table) = &self.table else {
+            return Ok(Vec::new());
+        };
+        let mut lower = Vec::new();
+        let mut names = Vec::new();
+        loop {
+            let mut range = table
+                .range::<&[u8]>(lower.as_slice()..)
+                .map_err(map_redb_storage_error)?;
+            let Some(entry) = range.next() else { break };
+            let (key, _) = entry.map_err(map_redb_storage_error)?;
+            if let Some(name) = collection_of_composite(key.value()) {
+                if !crate::migrate::is_reserved_collection(name) {
+                    names.push(name.to_owned());
+                }
+                lower = collection_prefix_upper(name)?;
+            } else {
+                // Skip malformed keys just as the old full scan did.
+                lower = key.value().to_vec();
+                lower.push(0);
+            }
+        }
+        Ok(names)
+    }
+
     /// Calls `f` with every document of `collection` as `(id, stored
     /// value)`, in id order, like [`Self::list_collection`] but without
     /// collecting them first on an unencrypted database. `f` returns

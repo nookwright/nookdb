@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Unsorted queries stop when the requested page is full. The bytes API accepts an optional `{ limit, after }` page in `listCollection`, and the schema-less MCP server reads unencrypted collections in batches.
+
 ### Fixed
 
 - Sandboxed the Todo and Notes Electron examples, restricted navigation and pop-ups, and stopped rendering database connection errors as HTML.

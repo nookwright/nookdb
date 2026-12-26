@@ -9,6 +9,7 @@ import {
   toDescriptor,
   type Collection,
   type Database,
+  type DbEntry,
   type QueryOptions,
   type SchemaDatabase,
   type SchemaShape,
@@ -17,13 +18,7 @@ import {
 } from 'nookdb';
 import { MAX_RESULTS_LIMIT } from './args.js';
 import { isLockedError, toolError, toolJson, type ToolResult } from './errors.js';
-import {
-  matchesFilter,
-  sortDocuments,
-  validateFilter,
-  type RawDocument,
-  type RawSortKey,
-} from './raw-query.js';
+import { matchesFilter, sortDocuments, validateFilter, type RawDocument } from './raw-query.js';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json') as { version: string };
@@ -65,6 +60,8 @@ export interface NookMcpServer {
 export const DEFAULT_MAX_RESULTS = 100;
 /** Most documents sampled per collection by `describe_schema` without a schema. */
 const SAMPLE_SIZE = 50;
+/** Maximum raw entries fetched in one unencrypted scan batch. */
+const RAW_BATCH_SIZE = 128;
 /** Most characters of documents one `find` response carries. */
 const MAX_RESPONSE_CHARS = 1_000_000;
 /** Most documents one `insert` call takes. */
@@ -150,37 +147,57 @@ function typedBackend(db: SchemaDatabase<SchemaShape>, schema: SchemaShape): Bac
   };
 }
 
-function rawBackend(db: Database): Backend {
-  const documents = async (name: string): Promise<RawDocument[]> => {
-    const out: RawDocument[] = [];
-    for (const { value } of await db.listCollection(name)) {
-      try {
-        const doc: unknown = JSON.parse(value.toString('utf8'));
-        if (typeof doc === 'object' && doc !== null && !Array.isArray(doc)) {
-          out.push(doc as RawDocument);
-        }
-      } catch {
-        // Not a JSON document (a bytes-level value): not queryable here.
-      }
-    }
-    return out;
-  };
-  const matching = async (
+function rawBackend(db: Database, encrypted: boolean): Backend {
+  // This server owns the file exclusively and never writes in raw mode.
+  // Encrypted keys need a single full read to recover document key order.
+  async function scan(
     name: string,
     filter: Record<string, unknown>,
-  ): Promise<RawDocument[]> => {
+    visit?: (doc: RawDocument, index: number) => boolean,
+  ): Promise<number> {
     validateFilter(filter);
-    return (await documents(name)).filter((d) => matchesFilter(d, filter));
-  };
+    const all = isEmptyFilter(filter);
+    let count = 0;
+    let after: Buffer | undefined;
+    for (;;) {
+      const rows: DbEntry[] = encrypted
+        ? await db.listCollection(name)
+        : await db.listCollection(name, { limit: RAW_BATCH_SIZE, ...(after && { after }) });
+      // Older bindings that ignore page options can repeat a full batch.
+      if (!rows.length || (after && rows[0]!.key.compare(after) <= 0)) break;
+      for (const { value } of rows) {
+        let doc: unknown;
+        try {
+          doc = JSON.parse(value.toString('utf8'));
+        } catch {
+          continue; // A bytes-level value, not a JSON document.
+        }
+        if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) continue;
+        const record = doc as RawDocument;
+        if (!all && !matchesFilter(record, filter)) continue;
+        count++;
+        if (visit && !visit(record, count - 1)) return count;
+      }
+      if (encrypted || rows.length !== RAW_BATCH_SIZE) break;
+      after = rows[rows.length - 1]!.key;
+    }
+    return count;
+  }
+
   return {
     mode: 'raw',
     collectionNames: async () => (await db.listCollectionNames()).sort(),
-    countAll: async (name) => (await documents(name)).length,
+    countAll: (name) => scan(name, {}),
     find: async (name, { filter, sort, limit, offset }) => {
-      const sorted = sortDocuments(await matching(name, filter), sort as RawSortKey[]);
-      return sorted.slice(offset, offset + limit);
+      const needsSort = sort.length > 0;
+      const rows: RawDocument[] = [];
+      await scan(name, filter, (doc, index) => {
+        if (needsSort || index >= offset) rows.push(doc);
+        return needsSort || rows.length < limit;
+      });
+      return needsSort ? sortDocuments(rows, sort).slice(offset, offset + limit) : rows;
     },
-    count: async (name, filter) => (await matching(name, filter)).length,
+    count: (name, filter) => scan(name, filter),
     close: () => db.close(),
   };
 }
@@ -329,7 +346,8 @@ async function openDatabase(
   }
   try {
     const encryption = key === undefined ? {} : { encryption: { key } };
-    if (schema === undefined) return { backend: rawBackend(await open(path, encryption)) };
+    if (schema === undefined)
+      return { backend: rawBackend(await open(path, encryption), key !== undefined) };
     const typedDb = await open(path, { schema, ...encryption });
     return { backend: typedBackend(typedDb, schema), typedDb };
   } catch (err) {
@@ -351,7 +369,8 @@ function instructions(mode: 'typed' | 'raw', writable: boolean, maxResults: numb
   ];
   if (mode === 'raw') {
     lines.push(
-      'The database was opened without its schema: documents are read as stored and filters are evaluated by the server over every document of a collection.',
+      'Without a schema the server filters stored documents in key order. An unsorted find can stop once it knows whether another page exists. ' +
+        'Sorting, counting and reading encrypted collections require a full scan.',
     );
   } else {
     lines.push(
