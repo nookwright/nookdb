@@ -1,6 +1,7 @@
 name: CodeQL
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -9,7 +10,7 @@ on:
     - cron: '23 4 * * 1' # Mondays, so new queries also run on unchanged code
 
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

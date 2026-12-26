@@ -6,6 +6,7 @@ name: Dependencies
 # code that has not changed.
 
 on:
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -29,7 +30,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: dependencies-${{ github.ref }}
+  group: dependencies-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -46,6 +47,7 @@ jobs:
         tree:
           - .
           - crates/tauri-plugin-nookdb
+          - crates/tauri-plugin-nookdb-v3
           - examples/tauri-todo/src-tauri
           - fuzz
     steps:

@@ -20,17 +20,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build bindings
+  verify:
     permissions:
       contents: read
-    uses: ./.github/workflows/build-binding.yml
-    with:
-      fail-fast: true
+      actions: read
+      security-events: write
+    uses: ./.github/workflows/full-ci.yml
 
   publish-bindings:
     name: Publish binding packages
-    needs: build
+    needs: verify
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:

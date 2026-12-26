@@ -1,8 +1,8 @@
 name: Build binding
 
-# Reusable workflow: builds the native binding for every supported target and
-# uploads one `binding-<target>` artifact per target. Called by
-# build-matrix.yml (push / pull request) and release.yml.
+# Keep a stable check name for every protected target. GitHub evaluates a
+# job's condition before expanding its matrix, so split the targets into jobs
+# and share the build steps instead.
 
 on:
   workflow_call:
@@ -19,54 +19,24 @@ on:
         description: 'Run the TypeScript test suites on the macOS and Windows targets that run the smoke test'
         type: boolean
         default: false
-      fail-fast:
-        description: 'Cancel the remaining targets when one fails'
-        type: boolean
-        default: false
+      scope:
+        description: 'full builds all targets, desktop builds the four native targets, none skips all'
+        type: string
+        default: full
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: ${{ matrix.target }} (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
+  linux-x64:
+    name: x86_64-unknown-linux-gnu (ubuntu-22.04)
+    if: inputs.scope != 'none'
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: ${{ inputs.fail-fast }}
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-22.04
-            smoke: true
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-22.04
-            cross: true
-            setup: |
-              cargo install cargo-zigbuild
-              pip3 install ziglang
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-22.04
-            cross: true
-            setup: |
-              cargo install cargo-zigbuild
-              pip3 install ziglang
-          # Build and test each macOS architecture on native hardware.
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            smoke: true
-          - target: aarch64-apple-darwin
-            runner: ${{ inputs.macos-arm-runner }}
-            smoke: true
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2022
-            smoke: true
-          # Cross-compiled on the x64 runner with the MSVC ARM64 build tools that
-          # ship on the image; no zig needed. Not loadable on the host: no smoke.
-          - target: aarch64-pc-windows-msvc
-            runner: windows-2022
-
-    steps:
+    env:
+      BINDING_TARGET: x86_64-unknown-linux-gnu
+      SMOKE: 'true'
+    steps: &binding-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -80,7 +50,7 @@ jobs:
         shell: bash
         run: |
           rustup toolchain install
-          rustup target add ${{ matrix.target }}
+          rustup target add ${{ env.BINDING_TARGET }}
 
       - name: Cache cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -89,22 +59,24 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-${{ env.BINDING_TARGET }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.target }}-cargo-
+            ${{ runner.os }}-${{ env.BINDING_TARGET }}-cargo-
 
       - name: Platform setup
-        if: matrix.setup != ''
-        run: ${{ matrix.setup }}
+        if: env.USE_ZIGBUILD == 'true'
+        run: |
+          cargo install cargo-zigbuild
+          pip3 install ziglang
 
       - name: Install JS deps
         run: pnpm install --frozen-lockfile
 
       - name: Build binding
-        run: pnpm --filter @nookdb/binding exec napi build --platform --release --target ${{ matrix.target }} --js index.js --dts index.d.ts ${{ matrix.cross && '--cross-compile' || '' }}
+        run: pnpm --filter @nookdb/binding exec napi build --platform --release --target ${{ env.BINDING_TARGET }} --js index.js --dts index.d.ts ${{ env.USE_ZIGBUILD == 'true' && '--cross-compile' || '' }}
 
       - name: Smoke import
-        if: inputs.smoke && matrix.smoke
+        if: inputs.smoke && env.SMOKE == 'true'
         shell: bash
         run: |
           pnpm build:ts
@@ -113,14 +85,74 @@ jobs:
       # The JS job in ci.yml runs the suites on Linux. Native code is where
       # platforms differ, so run them here against the binding just built.
       - name: Test TypeScript packages
-        if: inputs.test && matrix.smoke && runner.os != 'Linux'
+        if: inputs.test && env.SMOKE == 'true' && runner.os != 'Linux'
         shell: bash
         run: pnpm test:ts
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: binding-${{ matrix.target }}
+          name: binding-${{ env.BINDING_TARGET }}
           path: crates/nookdb-napi/*.node
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'push' && 90 || 7 }}
+
+  linux-arm64:
+    name: aarch64-unknown-linux-gnu (ubuntu-22.04)
+    if: inputs.scope != 'none' && inputs.scope != 'desktop'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      BINDING_TARGET: aarch64-unknown-linux-gnu
+      USE_ZIGBUILD: 'true'
+    steps: *binding-steps
+
+  linux-musl:
+    name: x86_64-unknown-linux-musl (ubuntu-22.04)
+    if: inputs.scope != 'none' && inputs.scope != 'desktop'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      BINDING_TARGET: x86_64-unknown-linux-musl
+      USE_ZIGBUILD: 'true'
+    steps: *binding-steps
+
+  macos-intel:
+    name: x86_64-apple-darwin (macos-15-intel)
+    if: inputs.scope != 'none'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    env:
+      BINDING_TARGET: x86_64-apple-darwin
+      SMOKE: 'true'
+    steps: *binding-steps
+
+  macos-arm:
+    name: aarch64-apple-darwin (${{ inputs.macos-arm-runner }})
+    if: inputs.scope != 'none'
+    runs-on: ${{ inputs.macos-arm-runner }}
+    timeout-minutes: 30
+    env:
+      BINDING_TARGET: aarch64-apple-darwin
+      SMOKE: 'true'
+    steps: *binding-steps
+
+  windows-x64:
+    name: x86_64-pc-windows-msvc (windows-2022)
+    if: inputs.scope != 'none'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      BINDING_TARGET: x86_64-pc-windows-msvc
+      SMOKE: 'true'
+    steps: *binding-steps
+
+  # The x64 runner uses MSVC ARM64 build tools and cannot load the result.
+  windows-arm64:
+    name: aarch64-pc-windows-msvc (windows-2022)
+    if: inputs.scope != 'none' && inputs.scope != 'desktop'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      BINDING_TARGET: aarch64-pc-windows-msvc
+    steps: *binding-steps
