@@ -18,7 +18,6 @@ jobs:
     uses: ./.github/workflows/build-binding.yml
     with:
       scope: full
-      macos-arm-runner: macos-26
       smoke: true
       test: true
 
