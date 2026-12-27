@@ -7,10 +7,6 @@ name: Build binding
 on:
   workflow_call:
     inputs:
-      macos-arm-runner:
-        description: 'Apple Silicon image for the native binding build'
-        type: string
-        default: macos-15
       smoke:
         description: 'Run the import smoke test on targets the build host can load'
         type: boolean
@@ -127,10 +123,11 @@ jobs:
       SMOKE: 'true'
     steps: *binding-steps
 
+  # Skipped jobs report the literal name before GitHub evaluates expressions.
   macos-arm:
-    name: aarch64-apple-darwin (${{ inputs.macos-arm-runner }})
+    name: aarch64-apple-darwin (macos-26)
     if: inputs.scope != 'none'
-    runs-on: ${{ inputs.macos-arm-runner }}
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       BINDING_TARGET: aarch64-apple-darwin

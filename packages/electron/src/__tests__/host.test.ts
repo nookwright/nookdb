@@ -92,7 +92,7 @@ describe('Host — handshake', () => {
       });
       await waitForHelloAck(t);
       const ack = t.sent.find((e) => e.type === 'hello-ack');
-      expect(ack).toBeDefined();
+      expect(ack?.sessionId).toMatch(/^s-[a-f0-9]{32}$/);
     } finally {
       await ctx.cleanup();
     }

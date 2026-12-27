@@ -453,6 +453,7 @@ describe('host upload checks', () => {
       h.post(begin('a', 4));
       const a = await h.next('a');
       const { uploadId } = (a as { value: { uploadId: string } }).value;
+      expect(uploadId).toMatch(/^u-[a-f0-9]{32}$/);
       h.post({ type: 'attachment-chunk', uploadId, data: new ArrayBuffer(3) });
       h.post({ type: 'attachment-chunk', uploadId, data: new ArrayBuffer(3) });
       h.post({ type: 'attachment-put-end', id: 'a2', uploadId });
