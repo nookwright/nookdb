@@ -1,81 +1,39 @@
 version: 2
+multi-ecosystem-groups:
+  weekly:
+    schedule:
+      interval: weekly
+
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: weekly
-    groups:
-      # Keep framework migrations and new lint rules out of routine dev bumps.
-      npm-lint:
-        patterns: ['eslint', '@typescript-eslint/*']
-      npm-development-majors:
-        dependency-type: development
-        update-types: ['major']
-      npm-development:
-        dependency-type: development
-      npm-production:
-        dependency-type: production
-    # Commander 15 requires Node >=22.12.0. The CLI supports all of Node 22.
+    patterns: ['*']
+    multi-ecosystem-group: weekly
+    # Review runtime and peer migrations separately from routine updates.
     ignore:
       - dependency-name: commander
         update-types: ['version-update:semver-major']
-
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
-    groups:
-      cargo:
-        patterns: ['*']
-    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
-    # they are planned work, not weekly bumps. Security fixes still arrive.
-    ignore:
-      - dependency-name: '*'
+      - dependency-name: solid-js
+        update-types: ['version-update:semver-major']
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
-    directory: /crates/tauri-plugin-nookdb
-    schedule:
-      interval: weekly
-    groups:
-      cargo-tauri-plugin:
-        patterns: ['*']
-    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
-    # they are planned work, not weekly bumps. Security fixes still arrive.
-    ignore:
-      - dependency-name: '*'
-        update-types: ['version-update:semver-major']
-
-  - package-ecosystem: cargo
-    directory: /examples/tauri-todo/src-tauri
-    schedule:
-      interval: weekly
-    groups:
-      cargo-tauri-todo:
-        patterns: ['*']
-    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
-    # they are planned work, not weekly bumps. Security fixes still arrive.
-    ignore:
-      - dependency-name: '*'
-        update-types: ['version-update:semver-major']
-
-  - package-ecosystem: cargo
-    directory: /fuzz
-    schedule:
-      interval: weekly
-    groups:
-      cargo-fuzz:
-        patterns: ['*']
-    # Major upgrades change file formats or APIs (redb, RustCrypto, schemars):
-    # they are planned work, not weekly bumps. Security fixes still arrive.
+    directories:
+      - /
+      - /crates/tauri-plugin-nookdb
+      - /examples/tauri-todo/src-tauri
+      - /fuzz
+    patterns: ['*']
+    multi-ecosystem-group: weekly
+    # Major upgrades can change file formats and public APIs.
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-    groups:
-      github-actions:
-        patterns: ['*']
+    patterns: ['*']
+    multi-ecosystem-group: weekly
