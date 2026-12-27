@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Electron now uses cryptographically random session and upload identifiers.
+- The local Studio server checks resolved asset paths and reads each file through a single handle. Unexpected errors no longer expose internal details to clients.
+
 ## [2.1.0]
 
 Upgrade `nookdb` alongside the Electron or Tauri adapter. Replace explicit `delete(undefined)` calls with `delete()` only when you intend to remove every document.
