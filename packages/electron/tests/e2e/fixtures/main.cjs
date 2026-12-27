@@ -46,7 +46,7 @@ async function main() {
     import(schemaUrl),
   ]);
 
-  const { schema, alternateSchema, deniedAuthorizer } = schemaModule;
+  const { schema, deniedAuthorizer } = schemaModule;
 
   // Main ALWAYS opens with the canonical `schema`.
   // In 'mismatch' mode, the RENDERER connects with `alternateSchema` — causing descriptor mismatch.

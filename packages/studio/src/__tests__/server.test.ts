@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -152,6 +152,14 @@ describe('Studio server', () => {
     const bare = await http(server.port, `/${server.token}`);
     expect(bare.status).toBe(308);
     expect(bare.headers.location).toBe(`/${server.token}/`);
+  });
+
+  it('rejects UI links that resolve outside the asset directory', async () => {
+    await symlink(dir, join(uiDir, 'outside'), 'junction');
+    const server = await start();
+    const res = await http(server.port, '/' + server.token + '/outside/secret.txt');
+    expect(res.status).toBe(404);
+    expect(res.body).not.toContain('do not serve');
   });
 
   it('never serves files outside the UI directory', async () => {
