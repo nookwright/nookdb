@@ -155,6 +155,14 @@ Scopes: `core`, `napi`, `nookdb`, `electron`, `tauri`, `react`, `vue`, `svelte`,
 - **Dependencies:** `cargo deny check` (install with `cargo install cargo-deny --locked`) checks the Rust dependencies for known vulnerabilities and licenses we cannot ship, using the rules in `deny.toml`. CI runs it weekly and whenever a lockfile changes.
 - **No `unsafe` in `nookdb-core`** (enforced via `unsafe_code = "forbid"`). `nookdb-napi` is the only crate allowed `unsafe`, and only where `napi-rs` requires it.
 
+### Apple CI and dependency updates
+
+A full run requests three Apple Silicon runners and one Intel Mac. The native desktop builds keep their own jobs. The mobile Rust job checks both Apple targets, even when the first check fails. The simulator job shares toolchain setup and workspace builds across Tauri 2 and the Tauri 3 preview. Each step gets a clean iPhone clone and runs the React app, WebView persistence and transaction tests, and unsigned device build. A failure in either version fails the job. Expand the individual steps to identify the affected version.
+
+If GitHub reports that a hosted runner was never acquired, rerun only failed jobs. Check the logs before retrying a build or test failure. Use **Full CI** for a release candidate.
+
+Dependabot groups weekly npm, Cargo and GitHub Actions version updates in one PR. Review major changes to the supported Node types, Solid, TypeScript, Commander and Rust dependencies separately. Security updates can arrive independently. If a grouped update breaks compatibility, isolate the offending change and rerun the checks on the remaining updates.
+
 ### Versions and the changelog
 
 Pull requests never change version numbers. Leave every `package.json` and `Cargo.toml` version as it is, and instead add one line to `CHANGELOG.md` under `## [Unreleased]`, in the section that fits: `Added`, `Changed`, `Fixed` or `Security`.
