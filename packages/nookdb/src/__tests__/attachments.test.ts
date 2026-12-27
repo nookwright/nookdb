@@ -84,6 +84,12 @@ describe('s.attachment()', () => {
     expectTypeOf<AttachmentField<Note>>().toEqualTypeOf<'photo' | 'doc'>();
   });
 
+  it('respects attachment nullability before validating metadata', async () => {
+    const { validate } = schema.notes['~standard'];
+    expect((await validate({ title: 't', photo: null })).issues).toBeUndefined();
+    expect((await validate({ title: 't', doc: null })).issues).toBeDefined();
+  });
+
   it('validates metadata through the Standard Schema interface', async () => {
     const meta = { id: 'x', name: 'a', mime: 'image/png', size: 3, sha256: 'a'.repeat(64) };
     const ok = await schema.notes['~standard'].validate({ title: 't', photo: meta });

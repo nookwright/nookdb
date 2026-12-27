@@ -142,6 +142,12 @@ describe('parseFilter', () => {
 });
 
 describe('wire errors', () => {
+  it('keeps unexpected errors and thrown values off the wire', () => {
+    for (const err of [new Error('private path'), 'sensitive details']) {
+      expect(toWireError(err)).toEqual({ kind: 'internal', message: 'Internal error' });
+    }
+  });
+
   it('round-trips the kind', () => {
     const wire = toWireError(new StudioReadOnlyError());
     expect(wire.kind).toBe('forbidden');
