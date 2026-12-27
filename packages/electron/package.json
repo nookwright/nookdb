@@ -66,10 +66,10 @@
     "nookdb": "workspace:^"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
-    "electron": "^45.6.1",
+    "@playwright/test": "^1.66.1",
+    "electron": "^45.8.2",
     "nookdb": "workspace:*",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }
