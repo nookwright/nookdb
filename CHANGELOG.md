@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.0]
+
+Upgrade `nookdb` alongside the Electron or Tauri adapter. Replace explicit `delete(undefined)` calls with `delete()` only when you intend to remove every document.
+
 ### Changed
 
 - Limited sorts keep compact candidates and ordered indexes stream results. Exact plans skip offset keys before decoding documents. Unencrypted scans seek past a direct `$gt` bound on the id field.
@@ -289,7 +293,8 @@ First stable release.
 - Node 20+ supported. Node 18 explicitly not supported.
 - Electron 28+ supported (MessagePortMain modern API requirement).
 
-[Unreleased]: https://github.com/nookwright/nookdb/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/nookwright/nookdb/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/nookwright/nookdb/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/nookwright/nookdb/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/nookwright/nookdb/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/nookwright/nookdb/compare/v1.0.1...v1.1.0

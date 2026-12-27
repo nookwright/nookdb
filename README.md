@@ -60,7 +60,7 @@ nookdb is for the data a desktop app keeps about itself. It is deliberately smal
 
 ## Status
 
-**Stable, 2.0.0.** [CHANGELOG.md](./CHANGELOG.md) lists what each release changed. Prebuilt native binaries ship for 7 targets: Linux x64 (glibc and musl) and arm64 (glibc), macOS x64 and arm64, Windows x64 and arm64. Requires **Node 22+** (Electron 28+ for the Electron bridge, Tauri 2 for the Tauri plugin).
+**Stable, 2.1.0.** [CHANGELOG.md](./CHANGELOG.md) lists what each release changed. Prebuilt native binaries ship for 7 targets: Linux x64 (glibc and musl) and arm64 (glibc), macOS x64 and arm64, Windows x64 and arm64. Requires **Node 22+** (Electron 28+ for the Electron bridge, Tauri 2 for the Tauri plugin).
 
 ## Docs & examples
 

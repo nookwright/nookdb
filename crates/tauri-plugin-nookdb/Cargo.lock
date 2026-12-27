@@ -1762,7 +1762,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nookdb-core"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2882,7 +2882,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-nookdb"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "nookdb-core",
  "schemars 0.8.22",
