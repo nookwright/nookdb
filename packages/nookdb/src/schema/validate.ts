@@ -251,12 +251,9 @@ function mimeAccepted(accept: readonly string[], mime: string): boolean {
  * Checks attachment metadata. Whether its content is stored can only be
  * checked by the database, on write.
  */
-function checkAttachment(st: FieldStateView, v: unknown, path: Path, issues: Issues): void {
-  const o = v as Record<string, unknown>;
+function checkAttachment(st: FieldStateView, o: unknown, path: Path, issues: Issues): void {
   const ok =
-    typeof v === 'object' &&
-    v !== null &&
-    !Array.isArray(v) &&
+    isPlainObject(o) &&
     Object.keys(o).sort().join(',') === ATTACHMENT_KEYS.join(',') &&
     typeof o.id === 'string' &&
     typeof o.name === 'string' &&
