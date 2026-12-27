@@ -22,7 +22,6 @@ jobs:
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/build-binding.yml
     with:
-      macos-arm-runner: macos-26
       smoke: true
       test: true
       scope: ${{ needs.scope.result == 'success' && needs.scope.outputs.bindings || 'full' }}
