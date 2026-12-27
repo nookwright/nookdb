@@ -58,7 +58,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/api-v3": "npm:@tauri-apps/api@3.0.0-alpha.4",
     "nookdb": "workspace:*",
-    "typescript": "^7.1.2",
+    "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   }
 }

@@ -5,6 +5,12 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Keep framework migrations and new lint rules out of routine dev bumps.
+      npm-lint:
+        patterns: ['eslint', '@typescript-eslint/*']
+      npm-development-majors:
+        dependency-type: development
+        update-types: ['major']
       npm-development:
         dependency-type: development
       npm-production:
