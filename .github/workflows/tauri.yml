@@ -37,25 +37,32 @@ env:
 
 jobs:
   mobile:
-    name: Mobile Rust check (${{ matrix.target }})
+    name: Mobile Rust check (${{ matrix.targets }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, target: aarch64-linux-android }
-          - { runner: macos-latest, target: aarch64-apple-ios }
-          - { runner: macos-latest, target: aarch64-apple-ios-sim }
+          - { runner: ubuntu-24.04, targets: aarch64-linux-android }
+          # Share host build scripts and proc macros between device and simulator.
+          - { runner: macos-latest, targets: aarch64-apple-ios aarch64-apple-ios-sim }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
-      - run: rustup target add ${{ matrix.target }}
+      - run: rustup target add ${{ matrix.targets }}
       # Check the mobile entry point and plugin together. This does not
       # package the app or run a WebView on a device.
       - name: Check the example library
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           mkdir -p examples/tauri-todo/dist
-          cargo check --locked --manifest-path examples/tauri-todo/src-tauri/Cargo.toml --lib --target ${{ matrix.target }}
+          status=0
+          for target in $TARGETS; do
+            echo "Checking $target"
+            cargo check --locked --manifest-path examples/tauri-todo/src-tauri/Cargo.toml --lib --target "$target" || status=1
+          done
+          exit "$status"
 
   plugin:
     name: Plugin + example (fmt + clippy + test)
