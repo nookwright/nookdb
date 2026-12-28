@@ -1,3 +1,4 @@
+import { WRITE_METHODS } from '../../source/rpc.js';
 import { fromWireError, type WireError } from '../../source/errors.js';
 import type {
   AggregateResult,
@@ -25,7 +26,12 @@ export function httpSource(base: URL): StudioSource {
   const apiUrl = new URL('api', base).href;
   const eventsUrl = new URL('events', base).href;
 
+  let opening: Promise<void> | undefined;
+  let finishOpening: (() => void) | undefined;
+
   const call = async <T>(method: string, ...params: unknown[]): Promise<T> => {
+    // The server registers the change feed when it handles the event request.
+    if (opening && WRITE_METHODS.has(method)) await opening;
     const res = await fetch(apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -51,7 +57,20 @@ export function httpSource(base: URL): StudioSource {
   let es: EventSource | undefined;
   const ensureEvents = (): void => {
     if (es !== undefined) return;
-    es = new EventSource(eventsUrl);
+    const stream = new EventSource(eventsUrl);
+    es = stream;
+    opening = new Promise<void>((resolve) => {
+      const finish = (): void => {
+        stream.removeEventListener('open', finish);
+        stream.removeEventListener('error', finish);
+        opening = undefined;
+        finishOpening = undefined;
+        resolve();
+      };
+      finishOpening = finish;
+      stream.addEventListener('open', finish);
+      stream.addEventListener('error', finish);
+    });
     es.addEventListener('commit', () => {
       for (const l of [...commitListeners]) l();
     });
@@ -118,6 +137,7 @@ export function httpSource(base: URL): StudioSource {
     },
 
     close(): void {
+      finishOpening?.();
       es?.close();
       es = undefined;
       commitListeners.clear();

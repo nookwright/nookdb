@@ -32,28 +32,16 @@ export function App({ db }: { db: DB }) {
   }
 
   return (
-    <main
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '240px 1fr',
-        height: '100vh',
-        fontFamily: 'ui-sans-serif, system-ui',
-      }}
-    >
-      <aside style={{ borderRight: '1px solid #ddd', overflow: 'auto' }}>
+    <main className="app">
+      <aside className="sidebar">
         <input
           type="search"
-          placeholder='Search notes (try nook* or "exact phrase")'
+          className="search"
+          aria-label="Search notes"
+          placeholder="Search notes"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
-          }}
-          style={{
-            width: '100%',
-            boxSizing: 'border-box',
-            padding: '8px 12px',
-            border: 0,
-            borderBottom: '1px solid #ddd',
           }}
         />
         <NoteList
@@ -64,10 +52,13 @@ export function App({ db }: { db: DB }) {
             await db.notes.insert({ title: 'Untitled' });
           }}
         />
+        <LaunchHistory db={db} />
       </aside>
-      <section style={{ padding: 16, overflow: 'auto' }}>
+      <section className="content">
         {selected === null ? (
-          <p style={{ color: '#888' }}>No note selected. Create one from the sidebar.</p>
+          <p className="empty">
+            {searching ? 'No matching notes.' : 'No note selected. Create one from the sidebar.'}
+          </p>
         ) : (
           <NoteEditor
             key={selected.id}
@@ -83,5 +74,19 @@ export function App({ db }: { db: DB }) {
         )}
       </section>
     </main>
+  );
+}
+
+function LaunchHistory({ db }: { db: DB }) {
+  const [latest] = useLive(
+    () => db.launches.live({}, { sort: { openedAt: 'desc' }, limit: 1 }),
+    [db],
+  );
+  const count = useLive(() => db.launches.liveCount(), [db]);
+  if (!latest) return null;
+  return (
+    <footer className="launches">
+      Version {latest.version}, opened {count} {count === 1 ? 'time' : 'times'}
+    </footer>
   );
 }

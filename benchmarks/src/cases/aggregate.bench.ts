@@ -9,7 +9,7 @@
  * Uses: Collection.aggregate(spec).
  */
 
-import { Bench } from 'tinybench';
+import { benchmarkRow, createBench } from '../result.js';
 import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -79,7 +79,7 @@ export async function runAggregateSuite(seed: number): Promise<SuiteResult> {
     'SELECT year, SUM(total) AS sum FROM orders WHERE status = ? GROUP BY year ORDER BY year',
   );
 
-  const bench = new Bench({ time: 1500 });
+  const bench = createBench(1500);
   bench
     .add('nookdb · count by status', async () => {
       await nook.orders.aggregate({ groupBy: 'status', count: true });
@@ -109,11 +109,6 @@ export async function runAggregateSuite(seed: number): Promise<SuiteResult> {
   return {
     case: 'aggregate',
     seed,
-    rows: bench.tasks.map((t) => ({
-      name: t.name,
-      hz: t.result?.hz ?? 0,
-      meanMs: t.result?.mean ?? 0, // tinybench 2.x already reports mean in ms
-      samples: t.result?.samples.length ?? 0,
-    })),
+    rows: bench.tasks.map(benchmarkRow),
   };
 }

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { open as openFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
@@ -146,6 +146,7 @@ export async function serveStudio(
       `the Studio UI is not built (no index.html in ${uiDir}); run the package build first`,
     );
   }
+  const assetRoot = await realpath(uiDir);
   const info = await source.info();
   const token = randomBytes(32).toString('base64url');
   const events = new Set<ServerResponse>();
@@ -182,14 +183,9 @@ export async function serveStudio(
       method = body.method;
       params = body.params ?? [];
     } catch (err) {
-      sendJson(res, 400, {
-        ok: false,
-        error: toWireError(
-          err instanceof NookInvalidArgError
-            ? err
-            : new NookInvalidArgError('request body is not JSON'),
-        ),
-      });
+      const message =
+        err instanceof NookInvalidArgError ? 'request body too large' : 'request body is not JSON';
+      sendJson(res, 400, { ok: false, error: { kind: 'invalid_arg', message } });
       return;
     }
     if (typeof method === 'string' && WRITE_METHODS.has(method) && !info.write) {
@@ -254,12 +250,26 @@ export async function serveStudio(
       return;
     }
     try {
-      const st = await stat(file);
-      if (!st.isFile()) throw new Error('not a file');
-      const body = await readFile(file);
+      const target = await realpath(file);
+      if (!target.startsWith(assetRoot + sep)) {
+        send(res, 404, 'Not found');
+        return;
+      }
+      // Inspect and read the same open file, even if its path is replaced.
+      const asset = await openFile(target, 'r');
+      let body: Buffer | undefined;
+      try {
+        if (!(await asset.stat()).isFile()) {
+          send(res, 404, 'Not found');
+          return;
+        }
+        if (req.method !== 'HEAD') body = await asset.readFile();
+      } finally {
+        await asset.close();
+      }
       const type = CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
       res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type });
-      res.end(req.method === 'HEAD' ? undefined : body);
+      res.end(body);
     } catch {
       send(res, 404, 'Not found');
     }

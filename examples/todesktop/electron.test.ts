@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { open } from 'nookdb';
 import { schema } from '../electron-todo/src/schema.js';
-import { databasePath, launch, rendererURL } from './electron.js';
+import { databasePath, launch } from './electron.js';
 
 function lifecycle(isPackaged: boolean) {
   const events: unknown[] = [];
@@ -106,12 +106,6 @@ test('failed legacy copy leaves no partial database in userData', async (t) => {
   const app = { isPackaged: true, getPath: () => profile };
   await assert.rejects(databasePath(app, join(root, 'dist-electron'), 'notes.db'));
   assert.deepEqual(await readdir(profile), []);
-});
-
-test('only development trusts the renderer server', () => {
-  const server = 'http://localhost:5173';
-  assert.equal(rendererURL({ isPackaged: true }, server), undefined);
-  assert.equal(rendererURL({ isPackaged: false }, server), server);
 });
 
 test('only successful boot marks a packaged update healthy', async () => {

@@ -15,50 +15,31 @@ export function NoteEditor(props: {
   const { note, onChange, onDelete } = props;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <input
-        value={note.title}
-        onChange={(e) => {
-          onChange({ title: e.target.value });
-        }}
-        style={{
-          fontSize: 22,
-          padding: 4,
-          border: 'none',
-          borderBottom: '1px solid #ddd',
-          outline: 'none',
-        }}
-      />
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+    <div className="editor">
+      <div className="editor-header">
+        <input
+          className="title"
+          aria-label="Title"
+          value={note.title}
+          onChange={(e) => {
+            onChange({ title: e.target.value });
+          }}
+        />
         <button
+          className="delete"
           onClick={() => {
             void onDelete();
-          }}
-          style={{
-            color: 'crimson',
-            background: 'none',
-            border: '1px solid crimson',
-            borderRadius: 4,
-            padding: '4px 10px',
-            cursor: 'pointer',
           }}
         >
           Delete
         </button>
       </div>
       <textarea
+        aria-label="Note"
+        placeholder="Write something. The other window updates as you type."
         value={note.body}
         onChange={(e) => {
           onChange({ body: e.target.value });
-        }}
-        style={{
-          flex: 1,
-          minHeight: 320,
-          fontFamily: 'ui-monospace, monospace',
-          padding: 8,
-          border: '1px solid #ddd',
-          borderRadius: 4,
-          resize: 'vertical',
         }}
       />
     </div>

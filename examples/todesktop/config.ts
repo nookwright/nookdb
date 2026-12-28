@@ -12,7 +12,7 @@ export function configFor(name: Example, appId: string | undefined) {
     productName,
     description: 'NookDB ' + name + ' example',
     maintainer: 'Nookwright',
-    version: '0.0.0',
+    version: '0.1.0',
     updates: {
       check: { every: '1h' },
       download: 'automatic',
@@ -22,11 +22,13 @@ export function configFor(name: Example, appId: string | undefined) {
     windows: {
       apps: { x64: 'out/windows-x64' },
       executable: binary + '.exe',
+      icon: '../todesktop/icons/icon.ico',
       formats: ['exe'],
     },
     linux: {
       apps: { x64: 'out/linux-x64' },
       executable: binary,
+      icon: '../todesktop/icons/icon.png',
       // ToDesktop smoke tests Linux builds through the AppImage only.
       formats: tauri ? ['tar.gz'] : ['appimage', 'tar.gz'],
     },

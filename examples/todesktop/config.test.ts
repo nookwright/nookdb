@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { configFor } from './config.js';
 
 test('each desktop target checks hourly, downloads automatically and installs on quit', () => {
@@ -23,4 +25,11 @@ test('Electron apps ship the AppImage that ToDesktop smoke tests on Linux', () =
     assert.deepEqual(configFor(name, 'local-check').linux.formats, ['appimage', 'tar.gz']);
   }
   assert.deepEqual(configFor('tauri-todo', 'local-check').linux.formats, ['tar.gz']);
+});
+
+test('every icon the packages reference exists', () => {
+  const { windows, linux } = configFor('electron-notes', 'local-check');
+  for (const icon of [windows.icon, linux.icon, '../todesktop/icons/icon.icns']) {
+    assert.ok(icon && existsSync(resolve(import.meta.dirname, '../electron-notes', icon)), icon);
+  }
 });

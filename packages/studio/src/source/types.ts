@@ -170,9 +170,15 @@ export interface StudioSource {
   /**
    * Streams changes: recent history first (change log only), then new
    * changes as they happen. `onError` gets a failure that stopped the
-   * stream. Returns a function that stops it.
+   * stream. Returns a function that stops it. For live queries from
+   * `createStudioSource`, await `stop.ready` before writing directly to the
+   * underlying handle. It settles after initial snapshots, errors or stop.
+   * Writes through this source already wait for initialization.
    */
-  changes(onChange: (change: StudioChange) => void, onError?: (err: unknown) => void): () => void;
+  changes(
+    onChange: (change: StudioChange) => void,
+    onError?: (err: unknown) => void,
+  ): (() => void) & { readonly ready?: Promise<void> };
   /** Releases the source (live queries, streams). Does not close the database. */
   close(): void;
 }

@@ -1,0 +1,175 @@
+/* Colors follow the nookdb mark: navy ink on warm paper. */
+:root {
+  color-scheme: light;
+  --ink: #1c3767;
+  --muted: #66718a;
+  --paper: #f3efe3;
+  --selected: #e3ddcb;
+  --line: #d9d2bf;
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.app {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  height: 100vh;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--paper);
+  border-right: 1px solid var(--line);
+}
+
+.search {
+  margin: 12px 12px 4px;
+  padding: 6px 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.notes {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.notes ul {
+  margin: 0;
+  padding: 0 6px;
+  list-style: none;
+}
+
+.notes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+}
+
+.notes-header h1 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.new-note {
+  padding: 3px 10px;
+  color: #fff;
+  background: var(--ink);
+  border: 0;
+  border-radius: 6px;
+}
+
+.note {
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+.note[aria-current='true'] {
+  background: var(--selected);
+}
+
+.note-title {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note time,
+.launches {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.launches {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.content {
+  min-width: 0;
+  padding: 16px 20px;
+}
+
+.empty {
+  color: var(--muted);
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+
+.editor-header {
+  display: flex;
+  gap: 12px;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  font-size: 20px;
+  font-weight: 600;
+  border: 0;
+}
+
+.delete {
+  align-self: center;
+  padding: 4px 10px;
+  color: #a3262a;
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+
+.editor textarea {
+  flex: 1;
+  padding: 0;
+  resize: none;
+  border: 0;
+}
+
+.title:focus,
+.editor textarea:focus {
+  outline: none;
+}

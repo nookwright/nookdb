@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { connectNook } from '@nookdb/electron/renderer';
 import { App } from './App.js';
 import { schema } from './schema.js';
+import './styles.css';
 
 async function boot(): Promise<void> {
   const db = await connectNook({ schema });
@@ -12,6 +13,8 @@ async function boot(): Promise<void> {
   root.render(<App db={db} />);
 }
 
-boot().catch((err: unknown) => {
-  document.body.innerHTML = `<pre style="color:red">${(err as Error).stack ?? String(err)}</pre>`;
+boot().catch(() => {
+  const root = document.getElementById('root') ?? document.body;
+  root.setAttribute('role', 'alert');
+  root.textContent = 'Could not open the database.';
 });

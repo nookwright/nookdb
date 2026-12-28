@@ -20,17 +20,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build bindings
+  verify:
     permissions:
       contents: read
-    uses: ./.github/workflows/build-binding.yml
-    with:
-      fail-fast: true
+      actions: read
+      security-events: write
+    uses: ./.github/workflows/full-ci.yml
 
   publish-bindings:
     name: Publish binding packages
-    needs: build
+    needs: verify
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
@@ -230,7 +229,7 @@ jobs:
             exit 1
           fi
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           body_path: .release-notes.md
           name: ${{ steps.changelog.outputs.VERSION }}

@@ -61,7 +61,7 @@ The server speaks MCP over stdio, so MCP clients start it as a child process. A 
 
 ## Without a schema
 
-The stored file holds documents but not the schema, so without `--schema` the server opens the database schema-less and read-only: `find` and `count` read every document of the collection and evaluate the filter and sort in the server, with the same operators and rules as the core. This is fine for app-sized data; give `--schema` for large collections so queries use indexes.
+Without a schema the server opens the file read-only. It samples up to 50 documents per collection for `describe_schema`. For unencrypted collections it reads entries in batches and stops an unsorted `find` after the requested page and one extra match to detect truncation. Counts and sorted queries scan the whole collection. Encrypted collections require a full read to restore key order. Pass `--schema` to use indexes.
 
 ## Library
 

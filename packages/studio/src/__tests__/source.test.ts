@@ -216,11 +216,147 @@ describe('createStudioSource over a main-process handle', () => {
     expect(changes).toBe(before);
   });
 
+  it.each(['insert', 'update', 'delete', 'count'] as const)(
+    'reports an immediate %s as the first live change',
+    async (op) => {
+      const { source } = await seeded({ write: true, liveDiffLimit: op === 'count' ? 3 : 4 });
+      const current = (await source.get('users', 'u04'))!;
+      const seen: StudioChange[] = [];
+      const stop = source.changes((change) => seen.push(change));
+      try {
+        if (op === 'update') {
+          await source.update('users', 'u04', { ...current, name: 'Renamed' });
+        } else if (op === 'delete') {
+          await source.remove('users', 'u04');
+        } else {
+          await source.insert('users', user(5));
+        }
+        await eventually(() => expect(seen).toHaveLength(1));
+        expect(seen[0]).toMatchObject({ seq: 1, collection: 'users', op });
+        if (op === 'count') {
+          expect(seen[0]).toMatchObject({ previous: 4, count: 5 });
+        } else if (op === 'insert') {
+          expect(seen[0]).toMatchObject({ id: 'u05', before: null, after: { name: 'User 5' } });
+        } else {
+          expect(seen[0]).toMatchObject({
+            id: 'u04',
+            before: { name: 'User 4' },
+            after: op === 'delete' ? null : { name: 'Renamed' },
+          });
+        }
+      } finally {
+        stop();
+      }
+    },
+  );
+
+  it.each(['snapshot', 'error', 'unsubscribe', 'close'] as const)(
+    'holds a write during live startup and releases it on %s',
+    async (finish) => {
+      let finishCount!: (n: number) => void;
+      const counts = new Promise<number>((resolve) => {
+        finishCount = resolve;
+      });
+      let subscribed!: () => void;
+      const watching = new Promise<void>((resolve) => {
+        subscribed = resolve;
+      });
+      let next!: (rows: Record<string, unknown>[]) => void;
+      let fail!: (error: unknown) => void;
+      let writes = 0;
+      let disposed = 0;
+      const users = {
+        count: () => counts,
+        live: () => ({
+          subscribe(emit: typeof next, error: typeof fail) {
+            next = emit;
+            fail = error;
+            subscribed();
+            return () => {};
+          },
+          dispose() {
+            disposed++;
+          },
+        }),
+        insertMany() {
+          writes++;
+          return Promise.resolve([]);
+        },
+      };
+      const source = await createStudioSource(
+        { users },
+        {
+          schema: { users: schema.users },
+          mode: 'offline',
+          title: 'test',
+          write: true,
+        },
+      );
+      cleanup.push(() => source.close());
+      const errors: unknown[] = [];
+      const seen: StudioChange[] = [];
+      const stop = source.changes(
+        (c) => seen.push(c),
+        (error) => errors.push(error),
+      );
+      const writing = source.insert('users', user(1));
+      finishCount(0);
+      await watching;
+      expect(writes).toBe(0);
+      if (finish === 'snapshot') next([]);
+      if (finish === 'error') fail(new Error('first read failed'));
+      if (finish === 'unsubscribe') stop();
+      if (finish === 'close') source.close();
+      await writing;
+      expect(writes).toBe(1);
+      if (finish === 'snapshot') next([user(1)]);
+      expect(seen.map((c) => c.id)).toEqual(finish === 'snapshot' ? ['u01'] : []);
+      expect(errors).toHaveLength(finish === 'error' ? 1 : 0);
+      stop();
+      expect(disposed).toBe(1);
+    },
+  );
+
+  it('releases startup when the database disposes the query before its first value', async () => {
+    const { db } = await seeded();
+    const users = {
+      count: () => Promise.resolve(0),
+      live() {
+        const query = db.users.live({});
+        db.close();
+        return query;
+      },
+    };
+    const source = await createStudioSource(
+      { users },
+      { schema: { users: schema.users }, mode: 'offline', title: 'test' },
+    );
+    cleanup.push(() => source.close());
+    const stop = source.changes(() => {});
+    await stop.ready;
+    stop();
+  });
+
+  it('releases a stopped feed without skipping another listener still starting', async () => {
+    const { source } = await seeded({ write: true });
+    const cancelled: StudioChange[] = [];
+    const seen: StudioChange[] = [];
+    const stop = source.changes((c) => cancelled.push(c));
+    const active = source.changes((c) => seen.push(c));
+    const writing = source.insert('users', user(6));
+    stop();
+    await stop.ready;
+    await writing;
+    await eventually(() => expect(seen.map((c) => c.id)).toEqual(['u06']));
+    expect(cancelled).toEqual([]);
+    active();
+  });
+
   it('streams changes from live queries when there is no change log', async () => {
     const { source, db } = await seeded();
     const seen: StudioChange[] = [];
     const stop = source.changes((c) => seen.push(c));
-    await new Promise((r) => setTimeout(r, 50));
+    await stop.ready;
     await db.users.update({ id: 'u01' }, { name: 'Changed' });
     await db.posts.insert(post(9, 'u02'));
     await db.posts.delete({ id: 'p01' });
@@ -243,7 +379,7 @@ describe('createStudioSource over a main-process handle', () => {
     const { source, db } = await seeded({ liveDiffLimit: 3 });
     const seen: StudioChange[] = [];
     const stop = source.changes((c) => seen.push(c));
-    await new Promise((r) => setTimeout(r, 50));
+    await stop.ready;
     await db.users.insert(user(7));
     await eventually(() => expect(seen).toHaveLength(1));
     stop();

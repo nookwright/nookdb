@@ -48,7 +48,7 @@ export const schema = {
 
 With a schema, queries run in the database engine and use your indexes, `describe_schema` reports exact fields, constraints and indexes, and `explain` and `aggregate` are available.
 
-Without a schema the server still works, read-only: `describe_schema` reports field names and JSON types sampled from up to 50 stored documents per collection, and `find` / `count` read every document of the collection and evaluate the filter and sort in the server, with the same operators and rules as the engine. That is fine for app-sized data; pass `--schema` for large collections.
+Without a schema the server opens the file read-only. It samples up to 50 documents per collection for `describe_schema`. For unencrypted collections it reads entries in batches and stops an unsorted `find` after the requested page and one extra match to detect truncation. Counts and sorted queries scan the whole collection. Encrypted collections require a full read to restore key order. Pass `--schema` to use indexes.
 
 ## Tools
 

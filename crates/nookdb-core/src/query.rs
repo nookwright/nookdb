@@ -1,6 +1,9 @@
 //! Query-shaping options (`sort` / `limit` / `offset` / `include`) applied
 //! by `find`.
+use std::cmp::Ordering;
+
 use serde::Deserialize;
+use serde_json::Value;
 
 /// Sort direction for one sort key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -42,7 +45,7 @@ impl QueryOptions {
         }
     }
 
-    /// `true` when no sort keys are set.
+    /// `true` when sort keys are set.
     #[must_use]
     pub fn has_sort(&self) -> bool {
         !self.sort.is_empty()
@@ -114,24 +117,13 @@ impl QueryOptions {
         id_field: &str,
         field_ty: impl Fn(&str) -> Option<&'f crate::schema::ir::FieldType>,
     ) -> Result<Vec<T>, crate::error::NookError> {
-        use std::cmp::Ordering;
-
         self.validate_sort_fields(field_ty)?;
 
         if self.has_sort() {
             items.sort_by(|a, b| {
                 let (a, b) = (doc(a), doc(b));
                 for (field, dir) in &self.sort {
-                    let av = a.get(field);
-                    let bv = b.get(field);
-                    let ord = cmp_values(av, bv);
-                    // Desc flips only present-vs-present ordering; null/missing
-                    // stays LAST in both directions (handled via `is_absent`).
-                    let ord = if matches!(dir, SortDir::Desc) && !is_absent(av) && !is_absent(bv) {
-                        ord.reverse()
-                    } else {
-                        ord
-                    };
+                    let ord = cmp_field(*dir, a.get(field), b.get(field));
                     if ord != Ordering::Equal {
                         return ord;
                     }
@@ -157,6 +149,112 @@ impl QueryOptions {
     }
 }
 
+/// Retain only sort fields and storage keys until the page is known.
+/// Partition in batches, so even a reverse-ordered input takes linear
+/// selection work. No allocation is sized from an untrusted limit.
+pub(crate) struct SortedPage<'a> {
+    opts: &'a QueryOptions,
+    id_field: &'a str,
+    keep: usize,
+    seen: usize,
+    rows: Vec<SortRow>,
+}
+
+struct SortRow {
+    fields: Vec<Value>,
+    id: Option<String>,
+    key: Vec<u8>,
+    ordinal: usize,
+}
+
+impl<'a> SortedPage<'a> {
+    pub(crate) const fn new(opts: &'a QueryOptions, id_field: &'a str, limit: usize) -> Self {
+        Self {
+            opts,
+            id_field,
+            keep: opts.offset.saturating_add(limit),
+            seen: 0,
+            rows: Vec::new(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, key: &[u8], mut doc: Value) {
+        // Move each value once. Later occurrences of a sort field (including
+        // the implicit ID tie-break) can only be reached after it tied.
+        let mut take = |field: &str| doc.get_mut(field).map_or(Value::Null, Value::take);
+        self.rows.push(SortRow {
+            fields: self
+                .opts
+                .sort
+                .iter()
+                .map(|(field, _)| take(field))
+                .collect(),
+            id: match take(self.id_field) {
+                Value::String(id) => Some(id),
+                _ => None,
+            },
+            key: key.to_vec(),
+            ordinal: self.seen,
+        });
+        self.seen += 1;
+        if self.rows.len() >= self.keep.saturating_mul(2) {
+            self.trim();
+        }
+    }
+
+    fn trim(&mut self) {
+        if self.rows.len() > self.keep {
+            self.rows
+                .select_nth_unstable_by(self.keep, self.opts.compare_rows());
+            self.rows.truncate(self.keep);
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<Vec<u8>> {
+        let start = self.opts.offset;
+        if self.rows.len() <= start {
+            return Vec::new();
+        }
+        self.trim();
+        if start > 0 {
+            self.rows
+                .select_nth_unstable_by(start, self.opts.compare_rows());
+        }
+        self.rows[start..].sort_unstable_by(self.opts.compare_rows());
+        self.rows
+            .into_iter()
+            .skip(start)
+            .map(|row| row.key)
+            .collect()
+    }
+}
+
+impl QueryOptions {
+    fn compare_rows(&self) -> impl Fn(&SortRow, &SortRow) -> Ordering + '_ {
+        |a, b| {
+            for (i, (_, dir)) in self.sort.iter().enumerate() {
+                let ord = cmp_field(*dir, Some(&a.fields[i]), Some(&b.fields[i]));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            // Preserve the full sort's stable tie order even for raw data
+            // with missing or repeated document IDs.
+            a.id.cmp(&b.id).then_with(|| a.ordinal.cmp(&b.ordinal))
+        }
+    }
+}
+
+fn cmp_field(dir: SortDir, a: Option<&Value>, b: Option<&Value>) -> Ordering {
+    let ord = cmp_values(a, b);
+    // Descending still puts null and missing fields last.
+    if dir == SortDir::Desc && !is_absent(a) && !is_absent(b) {
+        ord.reverse()
+    } else {
+        ord
+    }
+}
+
 /// `true` when a sort value is null or the field is missing — such values
 /// sort LAST regardless of direction. The single definition both
 /// `cmp_values` and `apply`'s desc-reversal consult, so the null-last rule
@@ -172,8 +270,6 @@ const fn is_absent(v: Option<&serde_json::Value>) -> bool {
 /// ordering via string/bool/number arms. Mixed present types fall back to a
 /// stable type-rank so the sort never panics.
 fn cmp_values(a: Option<&serde_json::Value>, b: Option<&serde_json::Value>) -> std::cmp::Ordering {
-    use serde_json::Value;
-    use std::cmp::Ordering;
     match (is_absent(a), is_absent(b)) {
         (true, true) => Ordering::Equal,
         (true, false) => Ordering::Greater, // null/missing sorts last
@@ -195,7 +291,6 @@ fn cmp_values(a: Option<&serde_json::Value>, b: Option<&serde_json::Value>) -> s
 /// the integer, and only two floats compare as `f64`. Values above `2^53`
 /// therefore never collapse to `Equal`, and the order stays transitive.
 pub(crate) fn cmp_numbers(x: &serde_json::Number, y: &serde_json::Number) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
     let int = |n: &serde_json::Number| {
         n.as_i64()
             .map(i128::from)
@@ -227,7 +322,6 @@ fn cmp_int_float(i: i128, f: f64) -> std::cmp::Ordering {
 
 /// Stable rank for mixed present types (keeps `sort_by` total + panic-free).
 const fn type_rank(v: &serde_json::Value) -> u8 {
-    use serde_json::Value;
     match v {
         Value::Bool(_) => 0,
         Value::Number(_) => 1,
@@ -285,6 +379,65 @@ mod tests {
     fn num_ty(_f: &str) -> Option<&'static FieldType> {
         // leaked once; fine for tests
         Some(Box::leak(Box::new(FieldType::Number)))
+    }
+
+    #[test]
+    fn limited_sort_keeps_a_bounded_window_and_matches_stable_full_sort() {
+        let docs: Vec<_> = (0..307)
+            .map(|i| {
+                // Repeated and missing document IDs exercise stable ties. The
+                // storage key must still identify the exact input row.
+                let mut doc = json!({"id": format!("row{}", i % 4), "b": i % 3});
+                if i % 7 != 0 {
+                    doc["n"] = if i % 5 == 0 {
+                        json!(null)
+                    } else {
+                        json!((i * 11) % 23)
+                    };
+                }
+                if i % 9 == 0 {
+                    doc.as_object_mut().unwrap().remove("id");
+                }
+                doc
+            })
+            .collect();
+        for (offset, limit) in [
+            (0, 1),
+            (2, 11),
+            (187, 48),
+            (292, 20),
+            (307, 1),
+            (usize::MAX, 10),
+        ] {
+            let opts = QueryOptions {
+                sort: vec![
+                    ("n".into(), SortDir::Desc),
+                    ("b".into(), SortDir::Asc),
+                    ("n".into(), SortDir::Asc),
+                ],
+                offset,
+                limit: Some(limit),
+                ..Default::default()
+            };
+            let keys: Vec<_> = (0..docs.len()).map(|i| i.to_be_bytes().to_vec()).collect();
+            let mut page = SortedPage::new(&opts, "id", limit);
+            for (doc, key) in docs.iter().zip(&keys) {
+                page.push(key, doc.clone());
+                assert!(page.rows.len() <= offset.saturating_add(limit).saturating_mul(2));
+            }
+            let expected = opts
+                .apply_by(
+                    docs.iter().cloned().zip(keys).collect(),
+                    |(doc, _)| doc,
+                    "id",
+                    num_ty,
+                )
+                .unwrap()
+                .into_iter()
+                .map(|(_, key)| key)
+                .collect::<Vec<_>>();
+            assert_eq!(page.finish(), expected);
+        }
     }
 
     #[test]
@@ -432,7 +585,6 @@ mod tests {
 
     #[test]
     fn compares_integers_and_floats_exactly() {
-        use std::cmp::Ordering;
         let n = |s: &str| serde_json::from_str::<serde_json::Number>(s).unwrap();
         assert_eq!(
             cmp_numbers(&n("9007199254740993"), &n("9007199254740992.0")),

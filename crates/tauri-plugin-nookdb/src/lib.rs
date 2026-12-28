@@ -272,24 +272,43 @@ impl Builder {
                     }
                 }
             })
-            .on_event(|app, event| match event {
-                RunEvent::WindowEvent {
-                    label,
-                    event: WindowEvent::Destroyed,
-                    ..
-                } => {
-                    if let Some(nook) = app.try_state::<Nook>() {
-                        nook.engine.release_owner(label);
-                    }
-                }
-                RunEvent::Exit => {
-                    if let Some(nook) = app.try_state::<Nook>() {
-                        nook.engine.shutdown();
-                    }
-                }
-                _ => {}
-            })
+            .on_event(handle_event)
             .build()
+    }
+}
+
+fn handle_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &RunEvent) {
+    match event {
+        #[cfg(mobile)]
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Suspended,
+            ..
+        } => {
+            if let Some(nook) = app.try_state::<Nook>() {
+                // Invalidate handles now, before resume can start new
+                // transactions. Free large overlays off the event loop.
+                let pending = nook.engine.detach_owner_txs(label);
+                if !pending.is_empty() {
+                    tauri::async_runtime::spawn_blocking(move || drop(pending));
+                }
+            }
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } => {
+            if let Some(nook) = app.try_state::<Nook>() {
+                nook.engine.release_owner(label);
+            }
+        }
+        RunEvent::Exit => {
+            if let Some(nook) = app.try_state::<Nook>() {
+                nook.engine.shutdown();
+            }
+        }
+        _ => {}
     }
 }
 

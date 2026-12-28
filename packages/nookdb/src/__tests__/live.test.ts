@@ -68,14 +68,7 @@ describe('LiveQuery', () => {
     emit({ ok: false, error: '[storage] disk gone' });
     await vi.waitFor(() => expect(onError).toHaveBeenCalled());
     expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
-    // Terminal → cancelled. The error arrives synchronously (before the
-    // async native registration `.then` resolves), so `dispose()` cannot
-    // yet see `subscriptionId`; the load-bearing constructor `.then`
-    // branch performs the cancel once registration settles. That settle
-    // is a later microtask than the (already-synchronous) `onError`, so
-    // wait for it the same behavior-subject way the other tests await
-    // async settling — the assertion (terminal => liveCancel) is intact.
-    await vi.waitFor(() => expect(liveCancel).toHaveBeenCalled());
+    expect(liveCancel).toHaveBeenCalledExactlyOnceWith('s1');
   });
 
   it('dispose is idempotent and stops delivery', async () => {
@@ -314,5 +307,155 @@ describe('LiveQuery registration errors', () => {
     };
     const lq = new LiveQuery(native, 'u', {});
     await expect(lq.ready()).rejects.toBe(thrown);
+  });
+});
+
+describe('LiveQuery cleanup', () => {
+  it('serves concurrent reads in order and ends every pending read on return', async () => {
+    const { native, emit, liveCancel } = stubNative([1]);
+    const lq = new LiveQuery<number>(native, 'u', {});
+    const iter = lq[Symbol.asyncIterator]();
+    const other = lq[Symbol.asyncIterator]();
+    const reads = [iter.next(), iter.next(), iter.next(), iter.next()];
+    emit({ ok: true, value: [2] });
+    await lq.ready();
+    const done = { done: true, value: undefined };
+    await expect(iter.return?.()).resolves.toEqual(done);
+    await iter.return?.();
+    await expect(Promise.all(reads)).resolves.toEqual([
+      { done: false, value: [1] },
+      { done: false, value: [2] },
+      done,
+      done,
+    ]);
+    await expect(other.next()).resolves.toEqual(done);
+    expect(liveCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards buffered snapshots on dispose and never replays them to late iterators', async () => {
+    const { native } = stubNative([1]);
+    const lq = new LiveQuery<number>(native, 'u', {});
+    await lq.ready();
+    const iter = lq[Symbol.asyncIterator]();
+    lq.dispose();
+    await expect(iter.next()).resolves.toEqual({ done: true, value: undefined });
+    await expect(lq[Symbol.asyncIterator]().next()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+    expect(lq.value).toEqual([1]);
+  });
+
+  it('ignores a late registration failure after an early return', async () => {
+    const lq = new LiveQuery<number>(
+      {
+        live: () => Promise.reject(new Error('[storage] gone')),
+        liveCancel: vi.fn(),
+      },
+      'u',
+      {},
+    );
+    const ready = lq.ready();
+    await lq[Symbol.asyncIterator]().return?.();
+    await ready;
+    await expect(lq.ready()).resolves.toBeUndefined();
+    await expect(lq[Symbol.asyncIterator]().next()).resolves.toMatchObject({ done: true });
+  });
+
+  it('cancels exactly once when registration succeeds after return', async () => {
+    const { native, emit, liveCancel } = stubNative([1]);
+    const lq = new LiveQuery<number>(native, 'u', {});
+    const seen = vi.fn();
+    lq.subscribe(seen);
+    const iter = lq[Symbol.asyncIterator]();
+    const pending = iter.next();
+    emit({ ok: true, value: [2] });
+    await iter.return?.();
+    lq.dispose();
+    await expect(pending).resolves.toMatchObject({ done: true });
+    expect(liveCancel).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it('replays once to listeners and iterators created during delivery', async () => {
+    const { native, emit } = stubNative([1]);
+    const lq = new LiveQuery<number>(native, 'u', {});
+    const seen = vi.fn();
+    let iter: AsyncIterator<number[]>;
+    const off = lq.subscribe(() => {
+      off();
+      lq.subscribe(seen);
+      iter = lq[Symbol.asyncIterator]();
+    });
+    await lq.ready();
+    emit({ ok: true, value: [2] });
+    expect(seen.mock.calls).toEqual([[[1]], [[2]]]);
+    await expect(iter!.next()).resolves.toEqual({ done: false, value: [1] });
+    await expect(iter!.next()).resolves.toEqual({ done: false, value: [2] });
+    lq.dispose();
+  });
+
+  it('removes a subscriber if synchronous replay throws before returning an unsubscribe', async () => {
+    const { native, emit } = stubNative([]);
+    const lq = new LiveQuery<number>(native, 'u', {});
+    await lq.ready();
+    const next = vi.fn(() => {
+      throw new Error('render');
+    });
+    expect(() => lq.subscribe(next)).toThrow('render');
+    emit({ ok: true, value: [1] });
+    expect(next).toHaveBeenCalledTimes(1);
+    lq.dispose();
+  });
+
+  it('keeps delivering snapshots when a subscriber throws during registration or updates', async () => {
+    using report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { native, emit } = stubNative([]);
+    const lq = new LiveQuery<number>(native, 'u', {});
+    const seen = vi.fn();
+    const off = lq.subscribe(() => {
+      throw new Error('render');
+    });
+    lq.subscribe(seen);
+    await lq.ready();
+    emit({ ok: true, value: [1] });
+    off();
+    off();
+    emit({ ok: true, value: [2] });
+    expect(seen.mock.calls).toEqual([[[]], [[1]], [[2]]]);
+    expect(report).toHaveBeenCalledTimes(2);
+    lq.dispose();
+  });
+
+  it('rejects every pending read and cancels once even if error handlers throw or dispose', async () => {
+    using report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { native, emit, liveCancel } = stubNative([]);
+    const lq = new LiveQuery<number>(native, 'u', {});
+    lq.subscribe(
+      () => {},
+      () => {
+        throw new Error('handler');
+      },
+    );
+    lq.subscribe(
+      () => {},
+      () => lq.dispose(),
+    );
+    const onError = vi.fn();
+    lq.subscribe(() => {}, onError);
+    const iter = lq[Symbol.asyncIterator]();
+    await iter.next();
+    const reads = Promise.allSettled([iter.next(), iter.next()]);
+    emit({ ok: false, error: '[storage] disk gone' });
+    expect(liveCancel).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledOnce();
+    const error = onError.mock.calls[0]?.[0];
+    expect(error).toMatchObject({ name: 'NookStorageError' });
+    for (const read of await reads) {
+      expect(read).toEqual({ status: 'rejected', reason: error });
+    }
+    await expect(iter.next()).rejects.toBe(error);
+    await expect(lq.ready()).rejects.toBe(error);
   });
 });

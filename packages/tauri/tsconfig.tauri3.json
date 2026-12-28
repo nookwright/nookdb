@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.eslint.json",
+  "compilerOptions": {
+    "paths": {
+      "@tauri-apps/api/*": [
+        "./node_modules/@tauri-apps/api-v3/*.d.ts",
+        "./node_modules/@tauri-apps/api-v3/*"
+      ]
+    }
+  }
+}

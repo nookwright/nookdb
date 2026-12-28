@@ -1,6 +1,11 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: true
   push:
     branches: [main]
   pull_request:
@@ -14,7 +19,13 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    if: ${{ !inputs.full }}
+    uses: ./.github/workflows/ci-scope.yml
+
   rust:
+    needs: scope
+    if: ${{ !cancelled() && (inputs.full || needs.scope.result != 'success' || needs.scope.outputs.rust != 'false') }}
     name: Rust (fmt + clippy + test)
     runs-on: ubuntu-latest
     steps:
@@ -35,7 +46,7 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest
 
@@ -53,6 +64,8 @@ jobs:
         run: cargo nextest run --workspace --exclude nookdb-napi
 
   msrv:
+    needs: scope
+    if: ${{ !cancelled() && (inputs.full || needs.scope.result != 'success' || needs.scope.outputs.rust != 'false') }}
     name: Rust MSRV (nookdb-core)
     runs-on: ubuntu-latest
     steps:
@@ -80,9 +93,9 @@ jobs:
         run: cargo +1.85 check -p nookdb-core --locked
 
   js:
+    needs: scope
+    if: ${{ !cancelled() && (inputs.full || needs.scope.result != 'success' || needs.scope.outputs.js != 'false') }}
     name: JS (build + test + lint + typecheck)
-    needs: rust
-    # Pinned: Playwright 1.60 has no browsers for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,6 +107,10 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Test CI path selection
+        if: inputs.full
+        run: node --test .github/scripts/ci-scope.test.mjs
+
       - name: Install Rust toolchain (needed for napi build)
         run: rustup toolchain install
 
@@ -104,9 +121,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-napi-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-napi-cargo-
 
       - name: Install JS deps
         run: pnpm install --frozen-lockfile
@@ -117,8 +134,11 @@ jobs:
       - name: Build TS packages
         run: pnpm build:ts
 
-      - name: Typecheck examples
-        run: pnpm -r --filter "./examples/**" --if-present typecheck
+      - name: Typecheck examples and benchmarks
+        run: pnpm -r --filter "./examples/**" --filter @nookdb/benchmarks --if-present typecheck
+
+      - name: Test benchmark reporting
+        run: pnpm --filter @nookdb/benchmarks test
 
       - name: Lint + typecheck
         run: pnpm lint:ts
@@ -126,8 +146,9 @@ jobs:
       - name: Test
         run: pnpm test:ts
 
-      - name: Install Playwright browsers
-        run: pnpm --filter @nookdb/electron exec playwright install --with-deps
+      # The tests launch Electron itself, which bundles Chromium.
+      - name: Install Electron system dependencies
+        run: pnpm --filter @nookdb/electron exec playwright install-deps chromium
 
       - name: E2E (Electron under xvfb)
         run: xvfb-run --auto-servernum --server-args='-screen 0 1280x960x24' pnpm --filter @nookdb/electron test:e2e

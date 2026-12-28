@@ -56,6 +56,12 @@ override that default. The applications signal readiness after startup.
   requires a positive check for this host's app directory. It does not verify
   account ownership or the other platforms.
 
+Pushing to the `todesktop-test` branch uploads Electron Notes as a ToDesktop
+[test build](https://www.todesktop.com/v2/docs/test-builds), which can never be
+released. ToDesktop installs it on clean machines, updates it in place and
+relaunches it. After that update the sidebar should read `opened 2 times`,
+which shows the database survived.
+
 ## Moving data
 
 Development keeps using the original Electron database beside

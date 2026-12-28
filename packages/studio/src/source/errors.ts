@@ -68,7 +68,11 @@ export function errorKind(err: unknown): string {
 
 /** Serializes `err` for the wire. */
 export function toWireError(err: unknown): WireError {
-  return { kind: errorKind(err), message: err instanceof Error ? err.message : String(err) };
+  const kind = errorKind(err);
+  if (kind === 'internal' || !(err instanceof Error)) {
+    return { kind: 'internal', message: 'Internal error' };
+  }
+  return { kind, message: err.message };
 }
 
 /** Rebuilds a typed error from its wire form. */

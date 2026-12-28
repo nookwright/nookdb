@@ -9,7 +9,7 @@
  * Uses: Collection.find({ field: value }).
  */
 
-import { Bench } from 'tinybench';
+import { benchmarkRow, createBench } from '../result.js';
 import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,9 +44,10 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
   const targetId = `u${Math.floor(seed / 2)}`;
   const sqliteByPk = sqlite.prepare('SELECT * FROM users WHERE id = ?');
   const sqliteByRole = sqlite.prepare('SELECT * FROM users WHERE role = ?');
+  const sqliteFirst = sqlite.prepare('SELECT * FROM users ORDER BY id LIMIT 1');
   const sqliteScan = sqlite.prepare('SELECT * FROM users');
 
-  const bench = new Bench({ time: 1500 });
+  const bench = createBench(1500);
   bench
     .add('nookdb · find by id', async () => {
       await nook.users.find({ id: targetId });
@@ -59,6 +60,12 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
     })
     .add('better-sqlite3 · by indexed role', () => {
       sqliteByRole.all('admin');
+    })
+    .add('nookdb · first row', async () => {
+      await nook.users.find({}, { limit: 1 });
+    })
+    .add('better-sqlite3 · first row', () => {
+      sqliteFirst.get();
     })
     .add('nookdb · full scan', async () => {
       await nook.users.find();
@@ -76,11 +83,6 @@ export async function runFindSuite(seed: number): Promise<SuiteResult> {
   return {
     case: 'find',
     seed,
-    rows: bench.tasks.map((t) => ({
-      name: t.name,
-      hz: t.result?.hz ?? 0,
-      meanMs: t.result?.mean ?? 0, // tinybench 2.x already reports mean in ms
-      samples: t.result?.samples.length ?? 0,
-    })),
+    rows: bench.tasks.map(benchmarkRow),
   };
 }

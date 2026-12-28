@@ -1,3 +1,5 @@
+import api from '@tauri-apps/api/package.json' with { type: 'json' };
+import manifest from '../../package.json' with { type: 'json' };
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Channel } from '@tauri-apps/api/core';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
@@ -7,6 +9,7 @@ import {
   NookConflictError,
   NookEncryptionError,
   NookError,
+  NookInvalidArgError,
   NookMigrationError,
   NookSchemaError,
   s,
@@ -63,6 +66,13 @@ afterEach(() => {
   delete (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
 });
 
+it('declares the tested Tauri API as a peer and pins the alpha', ({ task }) => {
+  const alpha = task.file.projectName === 'tauri-3-alpha';
+  if (!alpha) return expect(api.version).toMatch(/^2\./);
+  expect(api.version).toBe('3.0.0-alpha.4');
+  expect(manifest.peerDependencies['@tauri-apps/api']).toBe(`^2.0.0 || ${api.version}`);
+});
+
 describe('connectNook', () => {
   it('opens with the schema descriptor and runs collection operations over the plugin', async () => {
     const p = plugin({
@@ -88,6 +98,23 @@ describe('connectNook', () => {
     const find = p.calls.find((c) => c.cmd === 'find')!;
     expect(JSON.parse(find.args['filterJson'] as string)).toEqual({ done: false });
     expect(await db.todos.count()).toBe(1);
+  });
+
+  it('rejects undefined mutation predicates before sending a broader filter to the plugin', async () => {
+    const p = plugin({ begin_tx: () => 11, commit_tx: () => null });
+    const db = await connectNook({ schema });
+    const filter = { id: undefined } as never;
+    await expect(db.todos.delete(filter)).rejects.toBeInstanceOf(NookInvalidArgError);
+    await expect(db.todos.update(filter, { done: true })).rejects.toBeInstanceOf(
+      NookInvalidArgError,
+    );
+    await db.transaction(async (tx) => {
+      await expect(tx.todos.delete(filter)).rejects.toBeInstanceOf(NookInvalidArgError);
+      await expect(tx.todos.update(filter, { done: true })).rejects.toBeInstanceOf(
+        NookInvalidArgError,
+      );
+    });
+    expect(p.names().slice(2)).toEqual(['begin_tx', 'commit_tx']);
   });
 
   it('refuses to run outside a Tauri webview', async () => {
@@ -249,6 +276,19 @@ describe('live queries', () => {
     live.dispose();
     await vi.waitFor(() => expect(p.names()).toContain('live_cancel'));
     expect(p.calls.find((c) => c.cmd === 'live_cancel')!.args).toEqual({ subscriptionId: 's1' });
+  });
+
+  it('ends pending reads when the connection closes', async () => {
+    const p = plugin({
+      live: () => ({ subscriptionId: 's1', initialJson: '{"ok":true,"value":[]}' }),
+    });
+    const db = await connectNook({ schema });
+    const iter = db.todos.live()[Symbol.asyncIterator]();
+    await iter.next();
+    const pending = iter.next();
+    db.close();
+    await expect(pending).resolves.toMatchObject({ done: true });
+    expect(p.names()).not.toContain('live_cancel');
   });
 
   it('count queries pass their kind', async () => {

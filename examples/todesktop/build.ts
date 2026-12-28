@@ -90,6 +90,8 @@ if (name === 'tauri-todo') {
       dir: app,
       out: join(temp, 'built'),
       name: config.productName,
+      // The packager picks .ico or .icns for the host platform.
+      icon: join(import.meta.dirname, 'icons/icon'),
       appBundleId: 'dev.nookdb.example.' + name,
       appVersion: config.version,
       electronVersion: require('electron/package.json').version,

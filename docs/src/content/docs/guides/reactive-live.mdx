@@ -55,7 +55,11 @@ for await (const admins of db.users.live({ role: 'admin' })) {
 }
 ```
 
-The iterator yields the same snapshots the `subscribe()` callback would receive. Exiting the loop disposes the subscription.
+The iterator yields snapshots in order, even with multiple `next()` calls in flight. Breaking out of the loop or calling `return()` disposes the entire query, including its other iterators and subscribers. Call the unsubscribe function returned by `subscribe()` to remove just one listener.
+
+After `dispose()`, pending and future reads finish with `done: true`. Buffered snapshots are discarded. Closing a local or Tauri database also ends its live queries. A query failure rejects pending and future reads with the same `NookError` passed to `onError`.
+
+If a callback throws while `subscribe()` is replaying the current snapshot, the exception reaches the caller and the callback is removed. During native updates, synchronous callback exceptions are logged to the console. Other listeners still receive the update.
 
 ## Sync access
 

@@ -1,3 +1,5 @@
 /target/
 /gen/schemas
 /binaries/todesktop-updater-*
+/gen/android/
+/gen/apple/

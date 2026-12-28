@@ -8,10 +8,6 @@ interface App {
   whenReady(): Promise<unknown>;
 }
 
-export function rendererURL(app: Pick<App, 'isPackaged'>, server: string | undefined) {
-  return app.isPackaged ? undefined : server;
-}
-
 export function loadUpdater(): typeof import('@todesktop/updater/electron') {
   return createRequire(import.meta.url)('@todesktop/updater/electron');
 }

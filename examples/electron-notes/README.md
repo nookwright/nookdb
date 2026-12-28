@@ -24,6 +24,7 @@ Two windows open side by side. Both connect to the same `notes.db` via the `@noo
 - The schema handshake on connect (the renderer's schema must match the main process).
 - React `useLive` driving the sidebar + the editor body.
 - `Collection.update()` for edits from the renderer.
+- A launch history the main process writes and renderers may only watch. The sidebar shows the app version and how often it was opened, so lost data would be visible after an update.
 - Full-text search: `title`, `body` and `tags` are `.searchable()`, and the sidebar's search box drives `liveSearch()` (results stay current while either window edits).
 
 For a simpler single-window demo, see [`examples/electron-todo`](../electron-todo/).

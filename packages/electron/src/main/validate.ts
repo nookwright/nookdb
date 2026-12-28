@@ -8,7 +8,7 @@
  * `invalid_arg` (or drops, when there is no usable `id` to answer to).
  */
 
-import type { QueryOptions } from 'nookdb/schema';
+import { NookInvalidArgError, serializeMutationFilter, type QueryOptions } from 'nookdb/schema';
 import type { BridgeSearch, HistoryAction, LiveKind, QueryOp, TxAction } from '../shared/wire.js';
 
 const QUERY_OPS: ReadonlySet<string> = new Set<QueryOp>([
@@ -359,6 +359,7 @@ function parseEnvelope(raw: unknown): ParsedRequest {
           const filter = args.filter;
           const update = args.ops;
           if (!isRecord(filter)) throw new Invalid("the update's filter must be an object");
+          serializeMutationFilter(filter);
           if (!isRecord(update)) throw new Invalid("the update's ops must be an object");
           return {
             kind: 'query',
@@ -423,6 +424,7 @@ function parseEnvelope(raw: unknown): ParsedRequest {
           'argsJson',
           op === 'insert' || op === 'upsert' ? 'the document' : 'the filter',
         );
+        if (op === 'delete') serializeMutationFilter(payload);
         return {
           kind: 'query',
           id: reqId,
@@ -516,7 +518,7 @@ function parseEnvelope(raw: unknown): ParsedRequest {
         return { kind: 'invalid', type, id, message: `unknown envelope type '${type}'` };
     }
   } catch (err) {
-    if (!(err instanceof Invalid)) throw err;
+    if (!(err instanceof Invalid || err instanceof NookInvalidArgError)) throw err;
     return { kind: 'invalid', type, id, message: `malformed ${type} envelope: ${err.message}` };
   }
 }

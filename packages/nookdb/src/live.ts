@@ -65,6 +65,24 @@ export interface LiveNative {
   liveCancel(subscriptionId: string): void;
 }
 
+// Native close cancels the entire connection without sending a final
+// envelope. Finish the JS readers without calling a closed adapter.
+interface LiveConnection {
+  queries: Set<{ dispose(): void }>;
+  closed: boolean;
+}
+
+const connections = new WeakMap<LiveNative, LiveConnection>();
+
+export function trackLiveQueries(native: LiveNative): () => void {
+  const connection: LiveConnection = { queries: new Set(), closed: false };
+  connections.set(native, connection);
+  return () => {
+    connection.closed = true;
+    for (const query of connection.queries) query.dispose();
+  };
+}
+
 type Envelope = { ok: true; value: unknown } | { ok: false; error: string };
 
 interface Subscriber<V> {
@@ -74,8 +92,7 @@ interface Subscriber<V> {
 
 interface IterDriver<V> {
   push: (v: V) => void;
-  fail: (e: unknown) => void;
-  end: () => void;
+  end: (error?: NookError) => void;
 }
 
 /** The value a query of `kind` holds before its first snapshot. */
@@ -145,7 +162,6 @@ export class LiveQuery<T, V = T[]> {
   #iterDrivers = new Set<IterDriver<V>>();
   #subscriptionId: string | undefined;
   #disposed = false;
-  #errored = false;
   #native: LiveNative | undefined;
   #received = false;
   #failure: NookError | undefined;
@@ -176,25 +192,24 @@ export class LiveQuery<T, V = T[]> {
       kind === 'list'
         ? native.live(collection, filterJson, optionsJson, onEmit)
         : native.live(collection, filterJson, optionsJson, onEmit, kind);
+    this.#native = native;
+    const connection = connections.get(native);
+    connection?.queries.add(this);
     void registration
       .then(({ subscriptionId, initialJson }) => {
-        this.#subscriptionId = subscriptionId;
         if (this.#disposed) {
-          // LOAD-BEARING: dispose() ran before the async native
-          // registration resolved. Cancel the core subscription now or
-          // it leaks (dispose() could not see #subscriptionId yet).
-          native.liveCancel(subscriptionId);
+          // Disposal ran before we had an ID to cancel.
+          if (!connection?.closed) native.liveCancel(subscriptionId);
           return;
         }
-        this.#native = native;
+        this.#subscriptionId = subscriptionId;
         const early = this.#early ?? [];
         this.#early = null;
         this.#onEnvelope(initialJson);
         for (const env of early) this.#onEnvelope(env);
       })
       .catch((err: unknown) => {
-        this.#early = null;
-        this.#fail(err instanceof NookError ? err : mapNativeError(err));
+        this.#close(err instanceof NookError ? err : mapNativeError(err));
       });
   }
 
@@ -237,7 +252,15 @@ export class LiveQuery<T, V = T[]> {
     if (this.#disposed) return () => {};
     const rec: Subscriber<V> = { next, onError };
     this.#subs.add(rec);
-    if (this.#received) next(this.#value);
+    if (this.#received) {
+      try {
+        next(this.#value);
+      } catch (error) {
+        // The caller never received an unsubscribe function.
+        this.#subs.delete(rec);
+        throw error;
+      }
+    }
     return () => {
       this.#subs.delete(rec);
     };
@@ -245,72 +268,84 @@ export class LiveQuery<T, V = T[]> {
 
   [Symbol.asyncIterator](): AsyncIterator<V> {
     const queue: V[] = [];
-    let pending: ((r: IteratorResult<V>) => void) | undefined;
-    let pendingReject: ((e: unknown) => void) | undefined;
-    let failWith: unknown = this.#failure;
-    let ended = false;
-    const driver: IterDriver<V> = {
-      push: (v: V) => {
-        if (pending) {
-          pending({ value: v, done: false });
-          pending = undefined;
-          pendingReject = undefined;
-        } else queue.push(v);
-      },
-      fail: (e: unknown) => {
-        failWith = e;
-        if (pendingReject) {
-          pendingReject(e);
-          pending = undefined;
-          pendingReject = undefined;
-        }
-      },
-      end: () => {
-        ended = true;
-        if (pending) {
-          pending({ value: undefined, done: true });
-          pending = undefined;
-          pendingReject = undefined;
-        }
-      },
-    };
-    this.#iterDrivers.add(driver);
-    if (this.#received) driver.push(this.#value);
+    const pending: {
+      resolve: (result: IteratorResult<V>) => void;
+      reject: (error: NookError) => void;
+    }[] = [];
+    const done = { done: true, value: undefined } as const;
+    if (!this.#disposed) {
+      if (this.#received) queue.push(this.#value);
+      this.#iterDrivers.add({
+        push: (value) => {
+          const reader = pending.shift();
+          if (reader) reader.resolve({ done: false, value });
+          else queue.push(value);
+        },
+        end: (error) => {
+          queue.length = 0;
+          for (const reader of pending) {
+            if (error) reader.reject(error);
+            else reader.resolve(done);
+          }
+          pending.length = 0;
+        },
+      });
+    }
     return {
-      next: () =>
-        new Promise<IteratorResult<V>>((resolve, reject) => {
-          if (failWith !== undefined) {
-            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the failure as the stream raised it
-            reject(failWith);
-            return;
-          }
-          if (queue.length) {
-            resolve({ value: queue.shift() as V, done: false });
-            return;
-          }
-          if (ended) {
-            resolve({ value: undefined, done: true });
-            return;
-          }
-          pending = resolve;
-          pendingReject = reject;
-        }),
+      next: () => {
+        if (this.#failure) return Promise.reject(this.#failure);
+        if (this.#disposed) return Promise.resolve(done);
+        if (queue.length) return Promise.resolve({ done: false, value: queue.shift() as V });
+        return new Promise<IteratorResult<V>>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        });
+      },
       return: () => {
-        this.#iterDrivers.delete(driver);
         this.dispose();
-        return Promise.resolve({ value: undefined as unknown as V, done: true });
+        return Promise.resolve(done);
       },
     };
   }
 
   dispose(): void {
+    this.#close();
+  }
+
+  #close(error?: NookError): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    for (const d of this.#iterDrivers) d.end();
+    this.#failure = error;
+    this.#early = null;
+    for (const driver of this.#iterDrivers) driver.end(error);
     this.#iterDrivers.clear();
-    this.#subs.clear();
     this.#settleReady();
-    if (this.#subscriptionId && this.#native) this.#native.liveCancel(this.#subscriptionId);
+    try {
+      if (error) this.#notify((sub) => sub.onError?.(error));
+    } finally {
+      this.#subs.clear();
+      const native = this.#native;
+      this.#native = undefined;
+      if (native) {
+        const connection = connections.get(native);
+        connection?.queries.delete(this);
+        if (!connection?.closed && this.#subscriptionId !== undefined) {
+          native.liveCancel(this.#subscriptionId);
+        }
+      }
+    }
+  }
+
+  #notify(deliver: (sub: Subscriber<V>) => void): void {
+    // New listeners already get the current snapshot via subscribe().
+    for (const sub of [...this.#subs]) {
+      if (!this.#subs.has(sub)) continue;
+      try {
+        deliver(sub);
+      } catch (error) {
+        // A callback exception is not a native query failure.
+        console.error('LiveQuery subscriber threw', error);
+      }
+    }
   }
 
   #settleReady(): void {
@@ -323,32 +358,22 @@ export class LiveQuery<T, V = T[]> {
   }
 
   #onEnvelope(envelopeJson: string): void {
-    if (this.#disposed || this.#errored) return;
+    if (this.#disposed) return;
     let env: Envelope;
     try {
       env = JSON.parse(envelopeJson) as Envelope;
     } catch {
-      this.#fail(mapNativeError(new Error('[corruption] malformed live envelope')));
+      this.#close(mapNativeError(new Error('[corruption] malformed live envelope')));
       return;
     }
     if (env.ok) {
       this.#value = env.value as V;
       this.#received = true;
       this.#settleReady();
-      for (const s of this.#subs) s.next(this.#value);
-      for (const d of this.#iterDrivers) d.push(this.#value);
+      for (const driver of this.#iterDrivers) driver.push(this.#value);
+      if (this.#subs.size) this.#notify((sub) => sub.next(this.#value));
     } else {
-      this.#fail(mapNativeError(new Error(env.error)));
+      this.#close(mapNativeError(new Error(env.error)));
     }
-  }
-
-  #fail(err: NookError): void {
-    if (this.#errored) return;
-    this.#errored = true;
-    this.#failure = err;
-    this.#settleReady();
-    for (const s of this.#subs) s.onError?.(err);
-    for (const d of this.#iterDrivers) d.fail(err);
-    this.dispose();
   }
 }

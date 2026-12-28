@@ -36,6 +36,12 @@ for (const name of ['electron-todo', 'electron-notes'] as const) {
             .getByText(todo ? 'Persist me' : 'Untitled', { exact: true })
             .first()
             .waitFor({ timeout: 10000 });
+          // Written before the previous exit, so it proves the data came back.
+          if (!todo) {
+            await page
+              .getByText(first ? 'opened 1 time' : 'opened 2 times')
+              .waitFor({ timeout: 10000 });
+          }
         } finally {
           await app.close();
         }

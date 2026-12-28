@@ -5,9 +5,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: {
     alias: {
-      'svelte/store': fileURLToPath(
-        new URL('./node_modules/svelte4/src/runtime/store/index.js', import.meta.url),
-      ),
+      'svelte/store': fileURLToPath(new URL('./tests/fixtures/svelte4/store.mjs', import.meta.url)),
     },
   },
   test: {

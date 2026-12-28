@@ -143,6 +143,43 @@ async function withBridge(
   }
 }
 
+describe('renderer mutation filters', () => {
+  it.each([
+    ['explicit undefined', undefined],
+    ['undefined field', { id: undefined }],
+    ['nested undefined', { $or: [{ title: undefined }] }],
+    ['non-plain object', new Map([['id', 'other']])],
+  ] as const)('rejects %s before posting a query, including in transactions', async (_, filter) => {
+    await withBridge(async ({ db, remote, pair }) => {
+      const note = { id: 'a', title: 'A' };
+      await db.notes.insert(note);
+      const invalid = filter as never;
+      const patch = { title: 'changed' };
+      await expect(remote.notes.delete(invalid)).rejects.toBeInstanceOf(NookInvalidArgError);
+      await expect(remote.notes.update(invalid, patch)).rejects.toBeInstanceOf(NookInvalidArgError);
+      await remote.transaction(async (tx) => {
+        await expect(tx.notes.delete(invalid)).rejects.toBeInstanceOf(NookInvalidArgError);
+        await expect(tx.notes.update(invalid, patch)).rejects.toBeInstanceOf(NookInvalidArgError);
+      });
+      expect(pair.sent.filter((e) => e.type === 'query')).toEqual([]);
+      expect(await db.notes.find()).toEqual([note]);
+    });
+  });
+
+  it('preserves intentional all-row writes', async () => {
+    await withBridge(async ({ db, remote }) => {
+      await db.notes.insert({ title: 'A' });
+      expect(await remote.notes.update({}, { title: 'B' })).toBe(1);
+      expect(await remote.notes.delete()).toBe(1);
+      await remote.transaction(async (tx) => {
+        await tx.notes.insert({ title: 'C' });
+        expect(await tx.notes.delete({})).toBe(1);
+      });
+      expect(await db.notes.count()).toBe(0);
+    });
+  });
+});
+
 describe('renderer transactions', () => {
   it('commits every write of the callback together and returns its result', async () => {
     await withBridge(async ({ db, remote }) => {

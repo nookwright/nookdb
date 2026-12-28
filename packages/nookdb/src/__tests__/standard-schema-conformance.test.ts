@@ -103,9 +103,11 @@ const corpus: [string, Record<string, unknown>][] = [
   ['tags not an array', { ...base, tags: 'a' }],
   ['tags item too short', { ...base, tags: ['ok', ''] }],
   ['tags item null (not nullable)', { ...base, tags: [null] }],
+  ['tags array hole', { ...base, tags: new Array<string>(1) }],
   ['scores item not an integer', { ...base, scores: [1.5] }],
   ['matrix inner not an array', { ...base, matrix: ['x'] }],
   ['matrix inner bad variant', { ...base, matrix: [['x', 'q']] }],
+  ['matrix inner array hole', { ...base, matrix: [['x'], new Array<string>(1)] }],
   ['unknown field', { ...base, extra: 1 }],
   ['nested object for a string', { ...base, name: { a: 1 } }],
   ['array for a number', { ...base, count: [1] }],
@@ -185,12 +187,15 @@ describe('inputs JSON would silently turn into null', () => {
     expect((await db.items.findOne({ id: 'nan' }))?.scores).toEqual([null]);
   });
 
-  it('rejects undefined array items, which insert stores as null', async () => {
-    const doc = { id: 'undef-item', ...base, scores: [undefined] };
+  it.each([
+    { id: 'undefined-item', scores: [undefined] },
+    { id: 'array-hole', scores: new Array<number>(1) },
+  ])('rejects $id, which insert stores as null', async ({ id, scores }) => {
+    const doc = { id, ...base, scores };
     const result = await schema.items['~standard'].validate(doc);
-    expect(result.issues?.[0]?.path).toEqual(['scores', 0]);
     await db.items.insert(doc as never);
-    expect((await db.items.findOne({ id: 'undef-item' }))?.scores).toEqual([null]);
+    expect((await db.items.findOne({ id }))?.scores).toEqual([null]);
+    expect(result.issues?.[0]?.path).toEqual(['scores', 0]);
   });
 });
 

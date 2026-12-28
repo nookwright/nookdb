@@ -70,7 +70,9 @@ await s.boolean().default(false)['~standard'].validate(undefined); // { value: f
 
 ### Same rules as the database
 
-The Rust core validates every write and stays the authority. The TypeScript validator applies the same rules, and the test suite runs one corpus of documents through both and requires the same accept / reject result. Two inputs are rejected by the validator on purpose, although `insert` accepts them: `NaN` / `Infinity` and `undefined` array items. JSON serialisation would turn them into `null`, which usually hides a bug.
+The Rust core validates every write. Standard Schema also rejects values that JSON would silently turn into `null`, including `NaN`, `Infinity`, `undefined` array items and missing array entries.
+
+For example, `s.array(s.string().nullable())` accepts `[null]` and `[]`. Both `[undefined]` and `Array(1)` produce an issue at index `0`. This also applies inside nested arrays and to defaults. A direct `insert` still follows JSON serialization, so it can store those missing entries as `null` when the item schema allows it.
 
 Patterns from `.regex()` are compiled as JavaScript regular expressions in TypeScript and as Rust regular expressions in the core. Plain patterns behave the same; the two dialects differ in a few places (`\d`, `\w` and `\b` are Unicode-aware in Rust and ASCII-only in JavaScript, and Rust has no lookaround or backreferences). Keep patterns to the common subset.
 

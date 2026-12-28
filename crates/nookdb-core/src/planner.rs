@@ -17,7 +17,8 @@
 //!    is set, unless another index pins the result to one document
 //!    (unique, every field equal). With no other constraint the whole
 //!    index is walked (`ordered`).
-//! 4. Otherwise every document is read (`scan`).
+//! 4. Otherwise walk the collection (`scan`), seeking past a direct id
+//!    `$gt` bound when storage preserves id order.
 //!
 //! Candidates are always re-checked against the full filter. When every
 //! clause is implemented exactly by the scanned key ranges the plan has no
@@ -91,8 +92,8 @@ pub(crate) enum Access<'a> {
         /// component.
         order: Option<(SortDir, usize)>,
     },
-    /// Every document.
-    Scan,
+    /// Walk in primary key order, optionally after an exclusive id.
+    Scan(Option<&'a str>),
 }
 
 /// The chosen plan for one query.
@@ -517,7 +518,16 @@ pub(crate) fn plan<'a>(
             residual: residual_without(&p.exact_fields, p.inexact),
         },
         None => Plan {
-            access: Access::Scan,
+            // A plain primary key is stored in the same byte order used
+            // by string comparisons. Keep the residual for other bounds.
+            access: Access::Scan(if crypto.is_none() {
+                filter
+                    .get(&ir.id_field)
+                    .and_then(|id| id.get("$gt"))
+                    .and_then(Value::as_str)
+            } else {
+                None
+            }),
             kind: PlanKind::Scan,
             residual: residual_without(&[], false),
         },

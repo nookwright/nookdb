@@ -18,6 +18,28 @@ describe('collections whose id field is not named `id`', () => {
     expect(idFieldOf(schema.people)).toBe('uid');
   });
 
+  it.each([false, true])('pages by uid with encryption=%s', async (encrypted) => {
+    const db = await open(':memory:', {
+      schema,
+      ...(encrypted ? { encryption: { key: Buffer.alloc(32, 7) } } : {}),
+    });
+    try {
+      await db.people.insertMany(
+        ['a', 'aa', 'b', 'ç'].map((uid) => ({ uid, name: uid, team: 'blue' })),
+      );
+      const filter = { uid: { $gt: 'a' } };
+      const page = await db.people.find(filter, { limit: 2 });
+      expect(page.map((p) => p.uid)).toEqual(['aa', 'b']);
+      expect(await db.people.count(filter)).toBe(3);
+      expect((await db.people.find({ uid: { $gt: 'b' } })).map((p) => p.uid)).toEqual(['ç']);
+      if (!encrypted) {
+        expect((await db.people.explain(filter, { limit: 2 })).examined).toBe(2);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it('update patches only the matched doc and keeps every other doc', async () => {
     const db = await open(':memory:', { schema });
     try {

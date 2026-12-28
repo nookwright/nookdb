@@ -1,0 +1,76 @@
+name: iOS simulator
+on:
+  workflow_call:
+  push:
+    branches: [main, codex/tauri-mobile]
+    paths: &mobile-paths
+      - '.github/workflows/ios-simulator.yml'
+      - '.github/scripts/ios-test.sh'
+      - 'examples/tauri-todo/**'
+      - 'crates/nookdb-core/**'
+      - 'crates/tauri-plugin-nookdb/**'
+      - 'crates/tauri-plugin-nookdb-v3/**'
+      - 'packages/nookdb/**'
+      - 'packages/react/**'
+      - 'packages/tauri/**'
+      - 'pnpm-lock.yaml'
+      - 'rust-toolchain.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  pull_request:
+    branches: [main]
+    paths: *mobile-paths
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-apple-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    name: iOS simulator (Tauri 2 and 3-alpha)
+    runs-on: macos-26
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Prepare the Apple toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          command -v xcodegen || brew install xcodegen
+          command -v pod || brew install cocoapods
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - name: Build workspace libraries
+        id: workspace
+        run: |
+          pnpm install --frozen-lockfile --filter @nookdb/example-tauri-todo...
+          pnpm --filter nookdb build
+          pnpm --filter @nookdb/tauri build
+          pnpm --filter @nookdb/react build
+          pnpm --filter @nookdb/example-tauri-todo typecheck
+      - name: Test Tauri 2 on iOS
+        timeout-minutes: 45
+        working-directory: examples/tauri-todo
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ios-test.sh"
+
+      # Preserve fail-fast: false from the original two-runner matrix.
+      - name: Test Tauri 3 preview on iOS
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' }}
+        timeout-minutes: 45
+        working-directory: examples/tauri-todo
+        run: |
+          node prepare-v3.mjs
+          npm install --prefix .alpha --no-audit --no-fund
+          cd .alpha
+          bash "$GITHUB_WORKSPACE/.github/scripts/ios-test.sh"

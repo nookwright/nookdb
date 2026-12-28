@@ -4,13 +4,15 @@
 
 Electron bridge for [`nookdb`](https://www.npmjs.com/package/nookdb): the main process (or a utility process) owns the database file, and every window gets a typed handle with the same API, live queries and transactions included. No IPC code to write.
 
+Upgrade `nookdb` and `@nookdb/electron` together. Mutation filters must be checked before the client serializes them, since JSON drops undefined fields.
+
 ## Install
 
 ```sh
 npm install @nookdb/electron nookdb
 ```
 
-Peer dependencies: `nookdb ^2.0.0`, `electron >= 28`. Requires Node 22 or newer, and an ES module app (`"type": "module"`): there is no CommonJS build.
+Peer dependencies: `nookdb ^2.1.0`, `electron >= 28`. Requires Node 22 or newer, and an ES module app (`"type": "module"`): there is no CommonJS build.
 
 There is no root (`@nookdb/electron`) import: each entry point targets one Electron process, so import from `/main`, `/preload`, `/renderer` or `/utility` explicitly. This keeps main-process code out of preload and renderer bundles.
 

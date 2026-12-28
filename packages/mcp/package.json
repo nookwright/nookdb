@@ -1,6 +1,6 @@
 {
   "name": "@nookdb/mcp",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Model Context Protocol server for nookdb — let an MCP client query a local database, read-only by default.",
   "homepage": "https://nookdb.js.org/guides/mcp/",
   "bugs": {
@@ -48,7 +48,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.eslint.json"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "nookdb": "workspace:*",
     "zod": "^4.6.7"
   },

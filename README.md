@@ -17,6 +17,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
 </p>
 
+<p align="center">
+  Supported by&nbsp;
+  <a href="https://www.todesktop.com/"><img src="./.github/assets/todesktop.png" width="24" height="24" align="center" alt="" />&nbsp;<strong>ToDesktop</strong></a>
+</p>
+
 Define your schema once and types, validation, queries and live updates flow from it. In Electron, renderers talk to the database directly, with no IPC code to write; in Tauri, the webview does the same through a Rust plugin. Durability comes from a Rust core on [redb](https://www.redb.org/), loaded into Node with NAPI-rs.
 
 > **2.0.** The public API follows semver. Coming from 1.x? Read [Upgrading from 1.x](https://nookdb.js.org/guides/upgrading-to-2/) first.
@@ -55,7 +60,7 @@ nookdb is for the data a desktop app keeps about itself. It is deliberately smal
 
 ## Status
 
-**Stable, 2.0.0.** [CHANGELOG.md](./CHANGELOG.md) lists what each release changed. Prebuilt native binaries ship for 7 targets: Linux x64 (glibc and musl) and arm64 (glibc), macOS x64 and arm64, Windows x64 and arm64. Requires **Node 22+** (Electron 28+ for the Electron bridge, Tauri 2 for the Tauri plugin).
+**Stable, 2.1.0.** [CHANGELOG.md](./CHANGELOG.md) lists what each release changed. Prebuilt native binaries ship for 7 targets: Linux x64 (glibc and musl) and arm64 (glibc), macOS x64 and arm64, Windows x64 and arm64. Requires **Node 22+** (Electron 28+ for the Electron bridge, Tauri 2 for the Tauri plugin).
 
 ## Docs & examples
 

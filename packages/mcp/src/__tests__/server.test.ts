@@ -2,10 +2,10 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { NookInvalidArgError, NookStorageError, open, s } from 'nookdb';
+import { Database, NookInvalidArgError, NookStorageError, open, s } from 'nookdb';
 import { createNookMcpServer, type NookMcpServer, type NookMcpServerOptions } from '../index.js';
 
 const schema = {
@@ -90,6 +90,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await client?.close();
   await handle?.close();
   client = undefined;
@@ -407,6 +408,69 @@ describe('without a schema', () => {
     );
   });
 
+  it('pages raw matches in key order, skipping non-documents and stopping after lookahead', async () => {
+    const db = await open(dbPath, { schema });
+    await db.posts.insertMany(
+      Array.from({ length: 300 }, (_, i) => ({
+        id: String(i).padStart(3, '0'),
+        title: i === 299 ? 'z' : i % 60 === 0 ? 'hit' : 'miss',
+      })),
+    );
+    db.close();
+    const raw = await open(dbPath);
+    for (const text of ['not JSON', '[]', 'null']) {
+      await raw.put('posts', Buffer.from('!' + text), Buffer.from(text));
+    }
+    raw.close();
+
+    await connect();
+    const reads = vi.spyOn(Database.prototype, 'listCollection');
+    const query = { collection: 'posts', filter: { title: 'hit' }, offset: 2, limit: 1 };
+    expect(await ok('find', query)).toMatchObject({
+      documents: [{ id: '120' }],
+      truncated: true,
+      nextOffset: 3,
+    });
+    expect(reads.mock.calls).toEqual([
+      ['posts', { limit: 128 }],
+      ['posts', { limit: 128, after: Buffer.from('124') }],
+    ]);
+    expect(await ok('find', { ...query, offset: 4 })).toMatchObject({
+      documents: [{ id: '240' }],
+      truncated: false,
+    });
+    expect(await ok('find', { ...query, offset: 5 })).toMatchObject({
+      documents: [],
+      truncated: false,
+    });
+    expect(await ok('count', { collection: 'posts' })).toEqual({ collection: 'posts', count: 300 });
+    expect(await ok('count', { collection: 'posts', filter: query.filter })).toMatchObject({
+      count: 5,
+    });
+    expect(
+      await ok('find', {
+        collection: 'posts',
+        sort: [{ field: 'title', direction: 'desc' }],
+        limit: 2,
+      }),
+    ).toMatchObject({ documents: [{ id: '299' }, { id: '001' }] });
+  });
+
+  it('does not count a repeated batch from a legacy one-argument listCollection', async () => {
+    await connect();
+    const batch = Array.from({ length: 128 }, (_, i) => ({
+      key: Buffer.from([i]),
+      value: Buffer.from('{}'),
+    }));
+    const reads = vi
+      .spyOn(Database.prototype, 'listCollection')
+      .mockResolvedValueOnce(batch)
+      .mockResolvedValueOnce(batch)
+      .mockRejectedValue(new Error('cursor did not advance'));
+    expect(await ok('count', { collection: 'users' })).toEqual({ collection: 'users', count: 128 });
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
   it('describe_schema samples field names and types', async () => {
     await connect();
     const res = await ok<{
@@ -453,6 +517,21 @@ describe('without a schema', () => {
     expect(err).toBeInstanceOf(NookInvalidArgError);
     expect(String(err)).toMatch(/write access needs the app schema/);
   });
+});
+
+it('reads an encrypted raw collection once, in document key order', async () => {
+  const key = Buffer.alloc(32, 43);
+  const db = await open(dbPath, { encryption: { key } });
+  await db.put('notes', Buffer.from('b'), Buffer.from('{"n":2}'));
+  await db.put('notes', Buffer.from('a'), Buffer.from('{"n":1}'));
+  db.close();
+  await connect({ encryptionKey: key });
+  const reads = vi.spyOn(Database.prototype, 'listCollection');
+  expect(await ok('find', { collection: 'notes', limit: 1 })).toMatchObject({
+    documents: [{ n: 1 }],
+    truncated: true,
+  });
+  expect(reads.mock.calls).toEqual([['notes']]);
 });
 
 describe('opening', () => {

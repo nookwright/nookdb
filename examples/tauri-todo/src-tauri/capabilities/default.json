@@ -3,5 +3,33 @@
   "identifier": "default",
   "description": "The main window reads and writes the todo database.",
   "windows": ["main"],
-  "permissions": ["core:default", "nookdb:default"]
+  "permissions": [
+    "nookdb:allow-open",
+    "nookdb:allow-verify-references",
+    "nookdb:allow-close",
+    "nookdb:allow-undo-state",
+    "nookdb:allow-watch-commits",
+    "nookdb:allow-unwatch-commits",
+    "nookdb:allow-find",
+    "nookdb:allow-live",
+    "nookdb:allow-live-cancel",
+    "nookdb:allow-insert",
+    "nookdb:allow-delete-many",
+    "nookdb:allow-update",
+    "nookdb:allow-begin-tx",
+    "nookdb:allow-commit-tx",
+    "nookdb:allow-rollback-tx",
+    "nookdb:allow-tx-insert",
+    "nookdb:allow-tx-count",
+    "nookdb:allow-undo",
+    "nookdb:allow-redo",
+    {
+      "identifier": "nookdb:scope",
+      "allow": [
+        {
+          "collection": "todos"
+        }
+      ]
+    }
+  ]
 }

@@ -1,6 +1,6 @@
 {
   "name": "@nookdb/binding",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "NAPI-rs binding for nookdb-core. Platform-dispatch loader; binary lives in @nookdb/binding-<triple> sibling packages.",
   "keywords": [
     "nookdb",
@@ -52,6 +52,6 @@
     "build:debug": "napi build --platform --js index.js --dts index.d.ts"
   },
   "devDependencies": {
-    "@napi-rs/cli": "^3.11.1"
+    "@napi-rs/cli": "^3.13.0"
   }
 }
