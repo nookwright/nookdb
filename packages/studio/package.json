@@ -68,12 +68,12 @@
     }
   },
   "devDependencies": {
-    "@fontsource/architects-daughter": "^5.3.1",
-    "@fontsource/big-shoulders-display": "^5.3.1",
-    "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/architects-daughter": "^6.0.0",
+    "@fontsource/big-shoulders-display": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@fontsource/ibm-plex-sans": "^6.0.0",
     "@nookdb/electron": "workspace:*",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "electron": "^45.8.2",
     "jsdom": "^31.3.0",
     "preact": "^11.3.0",
