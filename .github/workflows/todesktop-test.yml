@@ -1,0 +1,62 @@
+name: ToDesktop test build
+
+# Uploads unsigned Electron Notes packages for ToDesktop's install and launch
+# checks. Test builds can never be released. Runs only on the scratch branch.
+on:
+  push:
+    branches: [todesktop-test]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: todesktop-test
+  cancel-in-progress: true
+
+env:
+  TODESKTOP_ELECTRON_NOTES_APP_ID: 26122133oe5nh
+
+jobs:
+  package:
+    if: github.repository == 'nookwright/nookdb'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: rustup toolchain install
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:napi
+      - run: pnpm build:ts
+      - run: pnpm --filter @nookdb/example-todesktop typecheck
+      - run: pnpm --filter @nookdb/example-todesktop test
+      - run: pnpm --filter @nookdb/example-electron-notes build:todesktop
+      - uses: ToDesktop/upload-action@70483dd6c008585a58f5c71c2f94ce903a3cca69 # v1.11.0
+        with:
+          config: examples/electron-notes/todesktop.config.ts
+          test: 'true'
+
+  report:
+    needs: package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 95
+    permissions:
+      id-token: write
+    steps:
+      - uses: ToDesktop/upload-action@70483dd6c008585a58f5c71c2f94ce903a3cca69 # v1.11.0
+        with:
+          wait: only
+          app: ${{ env.TODESKTOP_ELECTRON_NOTES_APP_ID }}
+          comment: 'false'

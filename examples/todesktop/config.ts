@@ -27,7 +27,8 @@ export function configFor(name: Example, appId: string | undefined) {
     linux: {
       apps: { x64: 'out/linux-x64' },
       executable: binary,
-      formats: ['tar.gz'],
+      // ToDesktop smoke tests Linux builds through the AppImage only.
+      formats: tauri ? ['tar.gz'] : ['appimage', 'tar.gz'],
     },
     mac: {
       apps: { arm64: 'out/mac-arm64/' + productName + '.app' },

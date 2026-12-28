@@ -57,6 +57,8 @@ if (name === 'tauri-todo') {
       JSON.stringify({
         name: config.productName,
         version: config.version,
+        // The packager needs a company name for the Windows executable.
+        author: config.maintainer,
         type: 'module',
         main: 'dist-electron/main.js',
       }),

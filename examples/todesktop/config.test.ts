@@ -17,3 +17,10 @@ test('each desktop target checks hourly, downloads automatically and installs on
     assert.throws(() => configFor(name, undefined), /app ID/);
   }
 });
+
+test('Electron apps ship the AppImage that ToDesktop smoke tests on Linux', () => {
+  for (const name of ['electron-todo', 'electron-notes'] as const) {
+    assert.deepEqual(configFor(name, 'local-check').linux.formats, ['appimage', 'tar.gz']);
+  }
+  assert.deepEqual(configFor('tauri-todo', 'local-check').linux.formats, ['tar.gz']);
+});
