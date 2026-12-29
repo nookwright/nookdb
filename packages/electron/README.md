@@ -12,7 +12,7 @@ Upgrade `nookdb` and `@nookdb/electron` together. Mutation filters must be check
 npm install @nookdb/electron nookdb
 ```
 
-Peer dependencies: `nookdb ^2.1.0`, `electron >= 28`. Requires Node 22 or newer, and an ES module app (`"type": "module"`): there is no CommonJS build.
+Peer dependencies: `nookdb ^2.1.1`, `electron >= 28`. Requires Node 22 or newer, and an ES module app (`"type": "module"`): there is no CommonJS build.
 
 There is no root (`@nookdb/electron`) import: each entry point targets one Electron process, so import from `/main`, `/preload`, `/renderer` or `/utility` explicitly. This keeps main-process code out of preload and renderer bundles.
 

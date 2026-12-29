@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-nookdb"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2021"
 publish = false
 license = "MIT"
@@ -18,7 +18,7 @@ name = "engine"
 path = "../tauri-plugin-nookdb/tests/engine.rs"
 
 [dependencies]
-nookdb-core = { version = "2.1.0", path = "../nookdb-core" }
+nookdb-core = { version = "2.1.1", path = "../nookdb-core" }
 tauri = { version = "=3.0.0-alpha.7", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"

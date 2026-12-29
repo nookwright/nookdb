@@ -20,7 +20,7 @@ npm install @nookdb/tauri nookdb @tauri-apps/api@2
 cargo add tauri-plugin-nookdb   # in src-tauri
 ```
 
-Requires `nookdb ^2.1.0`. The default setup above targets Tauri 2.
+Requires `nookdb ^2.1.1`. The default setup above targets Tauri 2.
 For a Tauri 3 preview app, use the local Rust plugin in
 `crates/tauri-plugin-nookdb-v3` as a Cargo path dependency and run
 `npm install --save-exact @tauri-apps/api@3.0.0-alpha.4`. This is the only
