@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.1]
+
+### Changed
+
+- The native binding now builds with napi 3.18 and Tokio 1.55.
+
 ### Fixed
 
 - Electron now uses cryptographically random session and upload identifiers.
@@ -298,7 +304,8 @@ First stable release.
 - Node 20+ supported. Node 18 explicitly not supported.
 - Electron 28+ supported (MessagePortMain modern API requirement).
 
-[Unreleased]: https://github.com/nookwright/nookdb/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/nookwright/nookdb/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/nookwright/nookdb/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/nookwright/nookdb/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/nookwright/nookdb/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/nookwright/nookdb/compare/v1.1.0...v2.0.0
