@@ -1,6 +1,6 @@
 {
   "name": "@nookdb/tauri",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Tauri client for nookdb: the typed database handle, live queries and transactions in the webview, over tauri-plugin-nookdb.",
   "homepage": "https://nookdb.js.org/guides/tauri/",
   "bugs": {

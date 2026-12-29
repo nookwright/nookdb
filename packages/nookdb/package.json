@@ -1,6 +1,6 @@
 {
   "name": "nookdb",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Schema-first, reactive, local-first database for Electron and Tauri desktop apps.",
   "type": "module",
   "sideEffects": false,
