@@ -96,7 +96,7 @@ export function DocDrawer({
   }, [write, stored]);
 
   const dirty = stored !== undefined && (stored === null ? true : text !== pretty(stored));
-  const valid = issues !== null && issues.length === 0;
+  const valid = issues?.length === 0;
 
   const save = async (): Promise<void> => {
     setBusy(true);

@@ -117,8 +117,8 @@ export function describeCollection(name: string, raw: RawCollection): Collection
         as: f.ref.as ?? relationNameOf(f.name),
       };
     }
-    if (ts !== null && ts.createdAt === f.name) info.timestamp = 'createdAt';
-    if (ts !== null && ts.updatedAt === f.name) info.timestamp = 'updatedAt';
+    if (ts?.createdAt === f.name) info.timestamp = 'createdAt';
+    if (ts?.updatedAt === f.name) info.timestamp = 'updatedAt';
     return info;
   });
 

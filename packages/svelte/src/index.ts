@@ -18,8 +18,12 @@ export interface LiveStore<T, V = T[]> extends Readable<V> {
   readonly ready: Readable<boolean>;
 }
 
-/** One store or a non-empty array of stores, as accepted by `derived`. */
+/**
+ * One store or a non-empty array of stores, as accepted by `derived`. The
+ * tuple makes TypeScript infer the type of each store in an array literal.
+ */
 export type DependencyStores =
+  // eslint-disable-next-line @typescript-eslint/no-redundant-type-constituents
   Readable<unknown> | [Readable<unknown>, ...Readable<unknown>[]] | readonly Readable<unknown>[];
 
 /** The value(s) of `DependencyStores`, as passed to the factory. */

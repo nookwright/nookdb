@@ -204,7 +204,7 @@ describe('useLive', () => {
     const b = fakeLive([1, 2]);
     const make = (k: string): LiveQuery<number> => (k === 'a' ? a.lq : b.lq);
     const { rerender } = render(<SelfCatching k="a" make={make} />);
-    act(() => a.triggerError(new Error('boom') as unknown as NookError));
+    act(() => a.triggerError(new Error('boom')));
     expect(screen.getByTestId('err').textContent).toBe('boom');
     rerender(<SelfCatching k="b" make={make} />);
     expect(screen.getByTestId('n').textContent).toBe('2');

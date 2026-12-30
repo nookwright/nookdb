@@ -57,7 +57,7 @@
   },
   "devDependencies": {
     "nookdb": "workspace:*",
-    "solid-js": "^1.9.20",
+    "solid-js": "^1.9.21",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   }
